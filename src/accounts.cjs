@@ -64,47 +64,47 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     }));
     return services.get(phone);
   }
+  function updateAccount(phone,changes){save({...getConfig(),accounts:list().map(a=>a.phone===phone?{...a,...changes}:a)});}
   function put(input,selected){
     const config=getConfig(),previous=selected?find(selected):undefined;
     if(selected&&!previous)throw Error('账号不存在');
-    if(input.kind==='native'){
+    if(!previous&&list().length>=50)throw Error('账号数量过多');
+    const kind=input.kind==='native'||input.kind==='gateway'?input.kind:'cloud';
+    if(previous&&(previous.kind||'cloud')!==kind)throw Error('不可修改接入类型');
+    const shared={rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
+    const persist=a=>{save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});return publicAccount(a);};
+    function newPhone(prefix){let phone=previous?.phone;if(!phone){do{phone=prefix+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}return phone;}
+    if(kind==='native'){
       if(!nativeLoader)throw Error('请安装含内置扫码引擎的新基础版本');
-      if(previous&&previous.kind!=='native')throw Error('不可修改接入类型');
-      if(!previous&&list().length>=50)throw Error('账号数量过多');
-      let phone=previous?.phone;if(!phone){do{phone='98'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}
+      const phone=newPhone('98');
       const network=networkValue(input,previous);
-      const a={phone,kind:'native',...network,nativeRunning:previous?.nativeRunning===true,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||'WhatsApp').slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
-      save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});return publicAccount(a);
+      const a={phone,kind:'native',...network,nativeRunning:previous?.nativeRunning===true,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||'WhatsApp').slice(0,100),...shared,legacy:false};
+      const result=persist(a);if(previous&&network.networkProxy!==(previous.networkProxy||''))releaseTransport(phone);return result;
     }
-    if(input.kind==='gateway'){
-      if(previous&&previous.kind!=='gateway')throw Error('不可修改接入类型');
+    if(kind==='gateway'){
       const g=gateway.validate(input,previous?.gateway);if(previous?.archived)g.autoReconnect=false;
       if(previous&&(g.port!==previous.gateway.port||g.session!==previous.gateway.session))throw Error('请新增账号，避免不同会话混用历史记录');
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.port===g.port&&a.gateway.session===g.session))throw Error('网关会话已存在');
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.secret===g.secret))throw Error('每个网关账号需使用独立回调密钥');
-      if(!previous&&list().length>=50)throw Error('账号数量过多');
-      let phone=previous?.phone;
-      if(!phone){do{phone='99'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}
-      const a={phone,kind:'gateway',gateway:g,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||g.session).slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
-      save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});monitor.reset(phone);monitor.activate(phone);return publicAccount(a);
+      const phone=newPhone('99');
+      const a={phone,kind:'gateway',gateway:g,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||g.session).slice(0,100),...shared,legacy:false};
+      const result=persist(a);monitor.reset(phone);monitor.activate(phone);return result;
     }
-    if(previous?.kind&&previous.kind!=='cloud')throw Error('不可修改接入类型');
     const settings=validateSettings(input,previous);
     if(previous&&settings.phone!==previous.phone)throw Error('号码 ID 不可修改，请新增账号');
     if(!previous&&find(settings.phone))throw Error('号码 ID 已存在');
-    if(!previous&&list().length>=50)throw Error('账号数量过多');
     const label=String(input.label||previous?.label||settings.phone).trim().slice(0,100);
     const network=networkValue(input,previous);
-    const account={...settings,...network,enabled:!previous?.archived&&settings.enabled,label,rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
-    save({...config,accounts:previous?list().map(a=>a.phone===selected?account:a):[...list(),account]});
+    const account={...settings,...network,enabled:!previous?.archived&&settings.enabled,label,...shared};
+    const result=persist(account);
     if(previous&&network.networkProxy!==(previous.networkProxy||''))releaseTransport(previous.phone);
-    return publicAccount(account);
+    return result;
   }
   function archive(phone,archived){
     const a=find(phone);if(!a||typeof archived!=='boolean')throw Error('无效账号');
     const instance=services.get(phone);if(!native.idle()||!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
-    save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,archived,enabled:false,nativeRunning:false,...(x.gateway?{gateway:{...x.gateway,autoReconnect:false}}:{})}:x)});
+    updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
     if(!archived)monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
@@ -139,7 +139,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function setRules(phone,rules){
     const a=find(phone);
     if(!a)throw Error('账号不存在');
-    save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,rules}:x)});
+    updateAccount(phone,{rules});
   }
   function challenge(token){return list().some(a=>a.verifyToken&&equal(token,a.verifyToken));}
   function receive(raw,signature){
@@ -159,13 +159,13 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   async function gatewayAction(phone,command,callback){
     const a=find(phone);if(!['gateway','native'].includes(a?.kind))throw Error('非扫码账号');if(a.archived&&!['stop','logout'].includes(command))throw Error('账号已归档');
     if(a.kind==='native'){
-      const running=!['stop','logout'].includes(command);if(!running)save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,nativeRunning:false}:x)});
+      const running=!['stop','logout'].includes(command);if(!running)updateAccount(phone,{nativeRunning:false});
       const result=await native.action(phone,command);
-      if(running&&find(phone)&&!find(phone).archived)save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,nativeRunning:true}:x)});
+      if(running&&find(phone)&&!find(phone).archived)updateAccount(phone,{nativeRunning:true});
       return result;
     }
     if(command==='stop'||command==='logout'){
-      const config=getConfig();save({...config,accounts:list().map(x=>x.phone===phone?{...x,gateway:{...x.gateway,autoReconnect:false}}:x)});
+      updateAccount(phone,{gateway:{...a.gateway,autoReconnect:false}});
       monitor.reset(phone);
     }
     try{return await gateway.action(a.gateway,command,callback,fetchImpl);}finally{monitor.activate(phone);}

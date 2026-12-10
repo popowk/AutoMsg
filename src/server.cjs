@@ -55,6 +55,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
   let settingUp = false;
+  async function verifyPassword(req,res,password,limitedMessage){
+    const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');json(res,429,{error:limitedMessage});return false;}
+    const original=config.password;let valid=false;
+    try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
+    if(!valid)json(res,401,{error:'密码错误'});return valid;
+  }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
@@ -122,10 +128,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!config.password) return json(res,403,{error:'尚未设置密码'});
         const {password}=await body(req);
         if(typeof password!=='string'||password.length>1024) return json(res,400,{error:'请输入密码'});
-        const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');return json(res,429,{error:'登录尝试过多，请稍后重试'});}
-        let valid=false;const original=config.password;
-        try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
-        if(!valid)return json(res,401,{error:'密码错误'});
+        if(!await verifyPassword(req,res,password,'登录尝试过多，请稍后重试'))return;
         if(sid) sessions.delete(sid);
         const token=crypto.randomBytes(32).toString('hex');
         while(sessions.size>=256){sessions.delete(sessions.keys().next().value);}sessions.set(token,now+SESSION_MS);
@@ -158,9 +161,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account?.archived)return json(res,400,{error:'请先归档账号'});
         const {password,confirmation}=await body(req);
         if(confirmation!=='DELETE'||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入密码和删除确认'});
-        const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');return json(res,429,{error:'尝试过多，请稍后重试'});}
-        let valid=false;const original=config.password;try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
-        if(!valid)return json(res,401,{error:'密码错误'});
+        if(!await verifyPassword(req,res,password,'尝试过多，请稍后重试'))return;
         return json(res,200,accounts.deleteAccount(accountId));
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return json(res,200,{ok:true});}
