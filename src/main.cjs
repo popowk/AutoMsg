@@ -87,7 +87,7 @@ else {
       server=service.server;
       port=await service.listen();
       menu();setupUpdates();
-      open();
+      // Remain in the tray; open the browser only on explicit user interaction.
     }catch(e){dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
   });
 }

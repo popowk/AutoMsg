@@ -6,6 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
+const {verifySignature,extract,validateSettings,publicSettings,createReception,equal}=require('./whatsapp.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -22,7 +23,7 @@ function json(res,status,value) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(value));
 }
-async function body(req) {
+async function rawBody(req) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) throw Error('需要 JSON');
   const chunks = []; let size=0;
   for await (const chunk of req) {
@@ -30,7 +31,9 @@ async function body(req) {
     if(size>1024*1024) throw Error('请求过大');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  return Buffer.concat(chunks);
+}
+async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
 function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'})}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -40,6 +43,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const sessions = new Map();
   let settingUp = false;
   const save = next => {writeAtomic(file,next);config=next;};
+  const reception=createReception({file:path.join(dataDir,'messages.sqlite'),getSettings:()=>config.whatsapp,getRules:()=>config.rules});
   const server = http.createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -47,6 +51,20 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
     try {
+      // Public callback is deliberately separate from password-authenticated management.
+      if(req.url==='/webhook/whatsapp'||req.url.startsWith('/webhook/whatsapp?')){
+        const settings=config.whatsapp;
+        if(!settings?.secret)return json(res,404,{error:'未配置'});
+        const callback=new URL(req.url,'http://localhost');
+        if(req.method==='GET'&&callback.searchParams.get('hub.mode')==='subscribe'&&equal(callback.searchParams.get('hub.verify_token'),settings.verifyToken)){
+          res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});return res.end(callback.searchParams.get('hub.challenge')||'');
+        }
+        if(req.method!=='POST')return json(res,403,{error:'验证失败'});
+        const raw=await rawBody(req);
+        if(!verifySignature(raw,req.headers['x-hub-signature-256'],settings.secret))return json(res,403,{error:'签名无效'});
+        reception.enqueue(extract(JSON.parse(raw.toString('utf8')),settings.phone));
+        return json(res,200,{ok:true});
+      }
       const actualPort = server.address().port;
       const host = req.headers.host || '';
       const validHosts = ['localhost',...addresses()].map(x=>x+':'+actualPort);
@@ -97,7 +115,16 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
       }
-      if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:'not_connected'});
+      if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:config.whatsapp?.token?'configured':'not_connected'});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,publicSettings(config.whatsapp));
+      if(method==='POST'&&route==='/api/whatsapp'){
+        const settings=validateSettings(await body(req),config.whatsapp);save({...config,whatsapp:settings});return json(res,200,{ok:true});
+      }
+      if(method==='GET'&&route==='/api/inbox')return json(res,200,reception.summary());
+      if(method==='POST'&&route==='/api/pause'){
+        const {phone,paused}=await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
+        reception.pause(phone,paused);return json(res,200,{ok:true});
+      }
       if(method==='GET' && route==='/api/rules') return json(res,200,{rules:config.rules});
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
@@ -116,6 +143,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     }
   });
   server.requestTimeout=30000;
+  server.on('close',()=>reception.close());
   return {server,listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});

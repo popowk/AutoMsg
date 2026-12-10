@@ -126,3 +126,27 @@ jobs:
           compgen -G 'release/*.zip' >/dev/null
           gh release create "$tag" release/* --target "$GITHUB_SHA" --title "AutoMsg $tag" --generate-notes --draft
           gh release edit "$tag" --draft=false
+
+  preview:
+    needs: [mac, windows]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: preview
+          merge-multiple: true
+      - name: Publish manual preview without update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="v$version-preview"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" preview/*.dmg preview/*.exe --target "$GITHUB_SHA" --title "AutoMsg $version 测试版" --notes "未完成正式双端签名；仅供手动测试，不进入自动更新渠道。" --prerelease --draft
+          gh release edit "$tag" --draft=false

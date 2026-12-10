@@ -1,6 +1,6 @@
 # AutoMsg
 
-WhatsApp 规则自动接待工具。当前为 0.1.0 基础版：托盘、本机及局域网管理、密码登录、规则模拟、正式版更新机制。尚未连接 WhatsApp。
+WhatsApp 规则自动接待工具。当前为 0.1.1：托盘、局域网密码管理、规则模拟、官方 WhatsApp Cloud API 接入、客户和消息记录、人工接管。
 
 ## 开发
 
@@ -20,3 +20,7 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 ## 后续
 
 接入 WhatsApp 官方 Cloud API 或独立通信适配器，再实现消息去重、会话状态、自动回复、人工接管、客户标签和 Webhook。
+
+## WhatsApp Cloud API
+
+在 Meta 开发者后台配置 WhatsApp Business 号码，填写 Phone Number ID、Access Token、App Secret 和自定义 Verify Token。通过独立 HTTPS 反向代理仅转发 `/webhook/whatsapp` 到本地服务（不要开放管理页面）。订阅 messages 事件。默认不自动发送；保存规则并勾选启用自动回复后，仅回复主动来信的客户。回调签名验证、消息 ID 去重、60 秒相同回复防重复、24 小时窗口、人工暂停和 STOP 退订已实现。失败或结果未知的发送不自动重试。凭据目前保存在本地受权限保护的配置文件中，尚未使用系统钥匙串。真实 Meta 账号尚待联调。
