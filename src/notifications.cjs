@@ -10,8 +10,8 @@ function validateNotification(input,previous={}){
 }
 function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'json'};}
 function payload(message,format){
-  const data={event:'whatsapp.inbound',customer_name:message.name,customer_phone:message.phone,message_id:message.id,message:message.body,received_at:message.received?new Date(message.received).toISOString():null};
-  return format==='feishu'?{msg_type:'text',content:{text:['AutoMsg · WhatsApp 新消息','客户：'+data.customer_name,'号码：'+data.customer_phone,'内容：'+(data.message||'非文本消息')].join('\n')}}:data;
+  const data={event:'whatsapp.inbound',account_id:message.account||'',customer_name:message.name,customer_phone:message.phone,message_id:message.id,message:message.body,received_at:message.received?new Date(message.received).toISOString():null};
+  return format==='feishu'?{msg_type:'text',content:{text:['AutoMsg · WhatsApp 新消息','账号：'+(data.account_id||'默认'),'客户：'+data.customer_name,'号码：'+data.customer_phone,'内容：'+(data.message||'非文本消息')].join('\n')}}:data;
 }
 async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
   const response=await fetchImpl(settings.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload(message,settings.format)),redirect:'error',signal:AbortSignal.timeout(8000)});

@@ -6,8 +6,9 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
-const {start,advance}=require('./flows.cjs');
-const {verifySignature,extract,validateSettings,publicSettings,createReception,equal}=require('./whatsapp.cjs');
+const {start}=require('./flows.cjs');
+const {migrate,createAccounts}=require('./accounts.cjs');
+const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
@@ -40,12 +41,12 @@ async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'
 function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'})}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
-  let config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {password:null,rules:[]};
+  let config = migrate(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {password:null,rules:[]});
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();
   let settingUp = false;
   const save = next => {writeAtomic(file,next);config=next;};
-  const reception=createReception({file:path.join(dataDir,'messages.sqlite'),getSettings:()=>config.whatsapp,getRules:()=>config.rules,getNotification:()=>config.notification});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save});
   const server = http.createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -55,16 +56,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     try {
       // Public callback is deliberately separate from password-authenticated management.
       if(req.url==='/webhook/whatsapp'||req.url.startsWith('/webhook/whatsapp?')){
-        const settings=config.whatsapp;
-        if(!settings?.secret)return json(res,404,{error:'未配置'});
+        if(!accounts.list().length)return json(res,404,{error:'未配置'});
         const callback=new URL(req.url,'http://localhost');
-        if(req.method==='GET'&&callback.searchParams.get('hub.mode')==='subscribe'&&equal(callback.searchParams.get('hub.verify_token'),settings.verifyToken)){
+        if(req.method==='GET'&&callback.searchParams.get('hub.mode')==='subscribe'&&accounts.challenge(callback.searchParams.get('hub.verify_token'))){
           res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});return res.end(callback.searchParams.get('hub.challenge')||'');
         }
         if(req.method!=='POST')return json(res,403,{error:'验证失败'});
         const raw=await rawBody(req);
-        if(!verifySignature(raw,req.headers['x-hub-signature-256'],settings.secret))return json(res,403,{error:'签名无效'});
-        reception.enqueue(extract(JSON.parse(raw.toString('utf8')),settings.phone));
+        if(!accounts.receive(raw,req.headers['x-hub-signature-256']))return json(res,403,{error:'签名无效'});
         return json(res,200,{ok:true});
       }
       const actualPort = server.address().port;
@@ -117,31 +116,37 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
       }
-      if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:config.whatsapp?.token?'configured':'not_connected'});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,publicSettings(config.whatsapp));
+      const accountId=url.searchParams.get('account')||'';
+      const account=accountId?accounts.find(accountId):null;
+      if(accountId&&!account)return json(res,404,{error:'账号不存在'});
+      const currentRules=account?.rules||config.rules;
+      if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
+      if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||''});
       if(method==='POST'&&route==='/api/whatsapp'){
-        const settings=validateSettings(await body(req),config.whatsapp);save({...config,whatsapp:settings});return json(res,200,{ok:true});
+        const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
       if(method==='GET'&&route==='/api/notification')return json(res,200,publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});return json(res,200,{ok:true});
       }
-      if(method==='GET'&&route==='/api/inbox')return json(res,200,reception.summary());
+      if(method==='GET'&&route==='/api/inbox')return json(res,200,account?accounts.service(accountId).summary():{contacts:[],messages:[],counts:[]});
       if(method==='POST'&&route==='/api/pause'){
         const {phone,paused}=await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
-        reception.pause(phone,paused);return json(res,200,{ok:true});
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        accounts.service(accountId).pause(phone,paused);return json(res,200,{ok:true});
       }
-      if(method==='GET' && route==='/api/rules') return json(res,200,{rules:config.rules});
+      if(method==='GET' && route==='/api/rules') return json(res,200,{rules:currentRules});
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
-        save({...config,rules:validateRules(rules)});
+        const validated=validateRules(rules);if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
         return json(res,200,{ok:true});
       }
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
         if(typeof message!=='string') return json(res,400,{error:'无效消息'});
-        const match=matchIntent(message,config.rules);
-        const rule=config.rules.find(r=>r.id===match?.id);
+        const match=matchIntent(message,currentRules);
+        const rule=currentRules.find(r=>r.id===match?.id);
         return json(res,200,{match:match?{...match,reply:start(rule,Date.now(),'preview').reply}:null});
       }
       return json(res,404,{error:'接口不存在'});
@@ -151,7 +156,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     }
   });
   server.requestTimeout=30000;
-  server.on('close',()=>reception.close());
+  server.on('close',()=>accounts.close());
   return {server,listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});

@@ -2,3 +2,5 @@
 .stack{display:grid;grid-template-columns:1fr 1fr;gap:10px}.stack label{display:flex;flex-direction:column;gap:5px}.stack .toggle{flex-direction:row;align-items:center}.entry{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid GrayText;overflow-wrap:anywhere}.entry span{flex:1;min-width:160px}@media(max-width:550px){.stack{grid-template-columns:1fr}}
 
 .flow-steps{padding:10px;border:1px solid GrayText;border-radius:8px}.flow-steps .rule{margin:8px 0}.entry small{color:GrayText}
+
+#nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}#nav button[aria-pressed=true]{background:Highlight;color:HighlightText;border-color:Highlight}.accountbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;border:1px solid GrayText;border-radius:8px}.accountbar select{flex:1;min-width:0}.stack input,.stack select,.rule input,.rule select,.rule textarea{width:100%}.stack input[type=checkbox],.rule input[type=checkbox]{width:auto;flex:none}.stack label,.rule label{min-width:0}.rule{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:550px){.rule{grid-template-columns:minmax(0,1fr)}}
