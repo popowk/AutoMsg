@@ -7,15 +7,32 @@ function periods(clock=Date.now()){
 }
 function createWorkbench(db,{getSettings,fetchImpl,now}){
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
+ db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
  let active=0;
  function conversation(phone){
-  const customer=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);
+  const customer=db.prepare("SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   return {customer,inbound:db.prepare('SELECT * FROM messages WHERE phone=? ORDER BY received DESC LIMIT 200').all(phone),outgoing:db.prepare('SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
  }
- function search(q){
-  const t=String(q||'').slice(0,100);
-  return db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone WHERE instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR ?='' ORDER BY c.updated DESC LIMIT 200").all(t,t,t,t);
+ const stages=['new','following','won','closed'];
+ function profile(phone,input){
+  if(!db.prepare('SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
+  if(!input||!Array.isArray(input.tags)||input.tags.length>30||input.tags.some(t=>typeof t!=='string'||!t.trim()||t.length>60)||typeof input.note!=='string'||input.note.length>4000||!stages.includes(input.stage))throw Error('客户资料无效');
+  const tags=[...new Set(input.tags.map(t=>t.trim()))];
+  db.prepare('INSERT INTO profiles(phone,tags,note,stage) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage').run(phone,JSON.stringify(tags),input.note,input.stage);
+ }
+ const base="SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ function search(q,stage='',level='',page=1){
+  const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
+  return db.prepare(base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) ORDER BY c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,stage,stage,level,level,Math.floor(offset));
+ }
+ function exportCustomers(){
+  // JSON avoids spreadsheet formula injection and includes complete records.
+  return db.prepare(base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all();
+ }
+ function diagnostics(){
+  const rows=db.prepare("SELECT id,received AS time,state,error,'automatic' AS source FROM messages WHERE state IN ('failed','uncertain','interrupted') UNION ALL SELECT id,created,state,error,'manual' FROM outgoing WHERE state IN ('failed','uncertain','interrupted') UNION ALL SELECT n.message_id,m.received,n.state,n.error,'webhook' FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted') ORDER BY time DESC LIMIT 200").all();
+  return rows;
  }
  function stats(){
   const result={};
@@ -45,6 +62,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now}){
   finally{active--;}
   return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,stats,reply,active:()=>active};
+ return {conversation,search,stats,reply,profile,diagnostics,exportCustomers,active:()=>active};
 }
 module.exports={periods,createWorkbench};

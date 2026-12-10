@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.cjs",
+    "test": "node scripts/check-syntax.cjs && node --test test/*.test.cjs",
     "build": "electron-builder --publish never"
   },
   "dependencies": {
