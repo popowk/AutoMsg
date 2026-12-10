@@ -3,22 +3,27 @@ const {validateFlow,start}=require('./flows.cjs');
 const {validateSchedule,active:inSchedule}=require('./reply-policy.cjs');
 const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
 function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().trim(); }
-function matchIntent(message, rules = [], {first=false,clock=Date.now()}={}) {
-  const input = normalize(message);
-  const active=[...rules].filter(r=>r.enabled!==false&&inSchedule(r.schedule,clock)).sort((a,b)=>b.priority-a.priority);
-  const result=r=>({id:r.id,intent:r.intent,reply:r.reply,level:r.level||'normal'});
-  for (const rule of active.filter(r=>!['fallback','welcome'].includes(r.mode))) {
-    const terms = rule.keywords.map(normalize).filter(Boolean);
-    const exclusions=(rule.exclusions||[]).map(normalize).filter(Boolean);
-    if(exclusions.some(t=>input.includes(t)))continue;
-    const matches=t=>rule.mode==='exact'?input===t:input.includes(t);
-    if (terms.length && (rule.mode==='all'?terms.every(matches):terms.some(matches))) {
-      return result(rule);
-    }
+function compileRules(rules=[]){
+ const byId=new Map(rules.map(r=>[r.id,r])),ordered=rules.filter(r=>r.enabled!==false).sort((a,b)=>b.priority-a.priority);
+ const result=r=>({id:r.id,intent:r.intent,reply:r.reply,level:r.level||'normal'});
+ const entries=ordered.filter(r=>!['fallback','welcome'].includes(r.mode)).map(rule=>({
+  rule,terms:rule.keywords.map(normalize).filter(Boolean),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean)
+ }));
+ const welcomes=ordered.filter(r=>r.mode==='welcome'),fallbacks=ordered.filter(r=>r.mode==='fallback');
+ function match(message,{first=false,clock=Date.now()}={}){
+  const input=normalize(message);
+  for(const {rule,terms,exclusions} of entries){
+   if(!terms.length||exclusions.some(t=>input.includes(t)))continue;
+   const matches=t=>rule.mode==='exact'?input===t:input.includes(t);
+   if((rule.mode==='all'?terms.every(matches):terms.some(matches))&&inSchedule(rule.schedule,clock))return result(rule);
   }
-  const fallback=(first&&active.find(r=>r.mode==='welcome'))||active.find(r=>r.mode==='fallback');
-  return fallback&&input?result(fallback):null;
+  if(!input)return null;
+  const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
+  return fallback?result(fallback):null;
+ }
+ return {match,find:id=>byId.get(id)};
 }
+function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {
   if (!Array.isArray(rules) || rules.length > 500) throw Error('无效规则列表');
   const ids = new Set(),special=new Set();
@@ -38,4 +43,4 @@ function validateRules(rules) {
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
   });
 }
-module.exports = {matchIntent, validateRules, mediaIds};
+module.exports = {matchIntent, compileRules, validateRules, mediaIds};

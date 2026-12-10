@@ -1,18 +1,19 @@
 'use strict';
-const {matchIntent,validateRules}=require('./rules.cjs');
+const {statement}=require('./sql.cjs');
+const {compileRules,validateRules}=require('./rules.cjs');
 const {start,advance}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages){
- rules=validateRules(rules);
+ rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  let state=null,paused=false,optedOut=false;const result=[],clock=Date.now();
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
-  let rule=state?rules.find(r=>r.id===state.ruleId):null;
+  let rule=state?matcher.find(state.ruleId):null;
   let plan=rule?advance(rule,state,message,clock+i):null;
-  if(!plan){const match=matchIntent(message,rules,{first:i===0,clock:clock+i});rule=rules.find(r=>r.id===match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
+  if(!plan){const match=matcher.match(message,{first:i===0,clock:clock+i});rule=matcher.find(match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
   result.push({message,intent:rule.intent,reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
@@ -21,22 +22,22 @@ function simulate(rules,messages){
 }
 function createUtilities(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS quick_replies(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS diagnostic_log(id INTEGER PRIMARY KEY,source TEXT NOT NULL,event_id TEXT NOT NULL,time INTEGER NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL); CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(time); CREATE TABLE IF NOT EXISTS utility_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
- if(!db.prepare("SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
+ if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
   db.exec("INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'automatic',id,received,state,error FROM messages WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'manual',id,created,state,error FROM outgoing WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'webhook',n.message_id,m.received,n.state,n.error FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted'); INSERT INTO utility_meta VALUES('logs_initialized','1')");
  }
  const time="CAST(unixepoch('subsec')*1000 AS INTEGER)";
  for(const [table,source,id] of [['messages','automatic','id'],['outgoing','manual','id'],['notifications','webhook','message_id']]){
   db.exec("CREATE TRIGGER IF NOT EXISTS log_"+table+" AFTER UPDATE OF state ON "+table+" WHEN NEW.state IN ('failed','uncertain','interrupted') AND NEW.state<>OLD.state BEGIN INSERT INTO diagnostic_log(source,event_id,time,state,error) VALUES('"+source+"',NEW."+id+","+time+",NEW.state,NEW.error); END;");
  }
- function retention(){return Number(db.prepare("SELECT value FROM utility_meta WHERE key='retention'").get()?.value??7);}
- function clean(all=false){const days=retention();if(!all&&days===0)return 0;return Number(db.prepare('DELETE FROM diagnostic_log WHERE time<=?').run(all?Number.MAX_SAFE_INTEGER:now()-days*86400000).changes);}
- function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');db.prepare("INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
- function quick(){return db.prepare('SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
+ function retention(){return Number(statement(db,"SELECT value FROM utility_meta WHERE key='retention'").get()?.value??7);}
+ function clean(all=false){const days=retention();if(!all&&days===0)return 0;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(all?Number.MAX_SAFE_INTEGER:now()-days*86400000).changes);}
+ function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');statement(db,"INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
+ function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
   if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096)||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
-  db.exec('BEGIN IMMEDIATE');try{db.exec('DELETE FROM quick_replies');const put=db.prepare('INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+  db.exec('BEGIN IMMEDIATE');try{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
  }
  clean();
- return {retention,setRetention,clean,quick,setQuick,logs:()=>db.prepare('SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
+ return {retention,setRetention,clean,quick,setQuick,logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
 module.exports={simulate,createUtilities};

@@ -40,3 +40,5 @@ GitHub Actions 自动测试、合并仓库内 automsg/* 分支、发布并清理
 正式签名 Secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。可选 AUTOMSG_RELEASE_TOKEN（本仓库 Contents、Pull requests、Actions 写权限）；不要提交凭据。
 
 真实 WhatsApp 收发、独立代理全链路和双端跨版本更新仍需实际验收。
+
+性能：规则按账号配置版本编译并复用，SQL 预编译语句按连接限量缓存；待处理、未读、冷却和统计查询建立索引。工作台使用合并接口，内容不变时跳过列表和会话重绘。旧接口保留。运行 `npm run benchmark` 查看规则和 SQL 的局部基准，不代表实际 WhatsApp 网络延迟。

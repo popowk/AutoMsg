@@ -9,7 +9,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node scripts/check-syntax.cjs && node --test test/*.test.cjs",
-    "build": "electron-builder --publish never"
+    "build": "electron-builder --publish never",
+    "benchmark": "node scripts/benchmark.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.6.2",

@@ -15,7 +15,7 @@ function migrate(config){
 function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,onChange=()=>{},onInbound=()=>{}}){
   const services=new Map();
   const list=()=>getConfig().accounts;
-  const find=phone=>list().find(a=>a.phone===phone);
+  let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
   const transports=new Map();
   function releaseTransport(phone){const t=transports.get(phone);if(t){transports.delete(phone);t.value.close();}}
   function transport(phone){

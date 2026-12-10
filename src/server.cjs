@@ -149,7 +149,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const endpoint=route.slice(5);
       if(route.startsWith('/api/')){
         if(method==='GET'){
-          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1')}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
+          const contacts=()=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1');
+          if(endpoint==='inbox-view')return ok(account?{contacts:contacts(),counts:service().inboxCounts(),messages:q('selected')?[]:service().recentMessages(),unread:service().unreadCount()}:{contacts:[],counts:[],messages:[],unread:{messages:0,customers:0}});
+          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
         }
