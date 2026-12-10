@@ -30,6 +30,10 @@ jobs:
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
+      - name: Embed hot-update trust key
+        env:
+          AUTOMSG_HOT_KEY: ${{ github.event_name != 'pull_request' && secrets.AUTOMSG_HOT_KEY || '' }}
+        run: node scripts/hot-package.cjs public
       - name: Build universal DMG and ZIP
         shell: bash
         run: |
@@ -78,6 +82,10 @@ jobs:
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
+      - name: Embed hot-update trust key
+        env:
+          AUTOMSG_HOT_KEY: ${{ github.event_name != 'pull_request' && secrets.AUTOMSG_HOT_KEY || '' }}
+        run: node scripts/hot-package.cjs public
       - name: Build Windows x64
         run: npm run build -- --win --x64
       - name: Verify release signing
@@ -119,6 +127,16 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      - name: Sign compatible runtime package
+        env:
+          AUTOMSG_HOT_KEY: ${{ secrets.AUTOMSG_HOT_KEY }}
+          MAC_SIGNED: ${{ needs.mac.outputs.signed }}
+          WIN_SIGNED: ${{ needs.windows.outputs.signed }}
+        shell: bash
+        run: |
+          channel=preview
+          if [[ "$MAC_SIGNED" == true && "$WIN_SIGNED" == true ]]; then channel=stable; fi
+          node scripts/hot-package.cjs bundle "$channel"
       - name: Publish complete release
         id: publish
         env:
@@ -147,6 +165,7 @@ jobs:
           else
             tag="$tag-preview"
             args+=(--prerelease --latest=false)
+            if [[ -s "release/AutoMsg-$version-hot.json" ]]; then files+=("release/AutoMsg-$version-hot.json"); fi
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"

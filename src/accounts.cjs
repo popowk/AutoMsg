@@ -55,6 +55,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
     }catch{return {ok:false,status:0};}
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,challenge,receive,check,close:()=>{for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,challenge,receive,check,idle:()=>[...services.values()].every(s=>s.idle()),close:()=>{for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};

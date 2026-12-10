@@ -64,3 +64,13 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 ## 运行与更新
 
 管理页通过账号独立的 SSE 实时接收变更提示，断线自动重连并使用定时补偿。事件不包含客户正文或凭据，登录过期后关闭连接。Electron 运行时通过 safeStorage 加密 settings.json，旧明文配置在启动时迁移；系统密钥不可用时拒绝明文保存。加密文件依赖本机系统账户，不能直接跨设备复制。后台可选正式版或含测试版的发布检查；测试版只提供手动下载，不允许自动安装无签名包。已签名正式版仍使用原自动更新机制。普通 WhatsApp Web 扫码登录未实现；官方 Business Coexistence 需独立的 Meta 嵌入式注册配置。
+
+## 自动热更新（一次配置）
+
+在本机安装 GitHub CLI 并登录有仓库管理权限的账号，运行：
+
+```sh
+node -e "const c=require('node:crypto');process.stdout.write(c.generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}))" | gh secret set AUTOMSG_HOT_KEY --repo popowk/AutoMsg
+```
+
+仅首次设置。不要反复生成或泄露密钥；更换密钥需要重新安装受信任的基础安装包。Actions 在主分支构建时将公钥嵌入程序，并在发布时生成签名业务包。安装一次含公钥的基础版本后，每 15 分钟检查、下载、验签；兼容版本在收发空闲后自动重启生效。正式签名的原生更新仍保留。普通测试版默认检查含测试版渠道。业务包不覆盖 Electron、主进程启动器或依赖；ABI 不匹配时需完整安装更新。启动试运行失败时保留上一个业务版本，阻止重复尝试。数据库迁移必须向后兼容；破坏性迁移必须同时改变启动 ABI，使用完整安装包。热更新签名并不替代系统级安装包签名。未设置密钥时不会生成或安装热更新包。

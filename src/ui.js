@@ -188,7 +188,7 @@ function connectEvents(){
 }
 async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';}
 $('save-update-channel').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value});$('error').textContent='已保存';});
-$('check-update').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value});const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version,current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=r.preview?' 手动下载测试版':' 查看正式版';box.append(a);}});
+$('check-update').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value});const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}});
 tab('inbox');
 action(init)();
 setInterval(()=>{if(!live&&!$('dashboard').hidden)scheduleRefresh();},10000);
