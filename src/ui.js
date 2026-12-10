@@ -247,6 +247,19 @@ $('archive-account').onclick=action(async()=>{if((dirty||profileDirty)&&!confirm
 $('delete-account').onclick=()=>{$('delete-password').value='';$('delete-confirm').value='';$('delete-result').textContent='';$('delete-account-dialog').showModal();};
 $('delete-cancel').onclick=()=>$('delete-account-dialog').close();
 $('delete-account-form').onsubmit=async e=>{e.preventDefault();const current=account;try{const r=await api('account-delete',{password:$('delete-password').value,confirmation:$('delete-confirm').value});$('delete-account-dialog').close();$('delete-password').value='';if(current===account){account='';dirty=false;profileDirty=false;await loadAccounts();await loadAccount();}if(r.cleanupPending)$('error').textContent='账号已删除，但本地暂存文件清理失败，请检查应用数据目录';}catch(err){$('delete-result').textContent=err.message;}};
+$('portable-export').onclick=action(async()=>{
+ const current=account,password=$('portable-password').value;if(password.length<8)throw Error('备份密码至少 8 个字符');
+ const r=await fetch('/api/portable-export?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+ if(!r.ok)throw Error((await r.json()).error||'导出失败');const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='AutoMsg-'+new Date().toISOString().slice(0,10)+'.amsg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('portable-password').value='';
+});
+$('portable-import').onclick=action(async()=>{
+ const current=account,file=$('portable-file').files[0],password=new TextEncoder().encode($('portable-password').value);
+ if(!archivedAccount||!file||file.size>64*1024*1024||password.length<8||password.length>1024)throw Error('请选择空白归档账号、有效备份文件及密码');
+ if(!confirm('确认备份来自同一 WhatsApp 账号？仅导入空白归档账号，所有恢复规则默认停用。'))return;
+ const header=new Uint8Array(2);new DataView(header.buffer).setUint16(0,password.length);
+ const r=await fetch('/api/portable-import?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob([header,password,file])});
+ const result=await r.json();if(!r.ok)throw Error(result.error||'导入失败');$('portable-password').value='';$('portable-file').value='';if(account===current)await loadAccount();$('error').textContent='导入 '+result.inserted+' 条记录，新增 '+result.addedRules+' 条停用规则';
+});
 $('create-backup').onclick=action(async()=>{await api('backup',{});await loadBackups();});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');

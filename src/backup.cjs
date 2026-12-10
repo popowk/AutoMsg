@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {validateRules,mediaIds}=require('./rules.cjs');
+const portable=require('./portable-backup.cjs');
 const LIMIT=10;
 function createBackups(db,{root,account,now=Date.now}){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -59,6 +60,6 @@ function createBackups(db,{root,account,now=Date.now}){
    return {restored,rules:compatible,skippedRules:rules.length-compatible.length};
   }catch(e){if(begun)db.exec('ROLLBACK');throw e;}finally{db.exec('DETACH DATABASE recovery');}
  }
- return {list,snapshot,restore,remove,limit:LIMIT};
+ return {list,snapshot,restore,remove,limit:LIMIT,portableData:rules=>portable.exportData(db,rules),importData:value=>portable.importData(db,value)};
 }
 module.exports={createBackups};

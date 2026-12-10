@@ -14,6 +14,7 @@ const {createEvents}=require('./events.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
+const portable=require('./portable-backup.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {validateRules:checkRules}=require('./rules.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
@@ -59,7 +60,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
-  let activeRequests=0,lastActivity=0;
+  let activeRequests=0,lastActivity=0,portableBusy=false;
   const server = http.createServer(async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
     res.setHeader('Cache-Control','no-store');
@@ -165,6 +166,22 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return json(res,200,{ok:true});}
       if(method==='GET'&&route==='/api/backups')return json(res,200,{items:account?accounts.service(accountId).backups.list():[]});
+      if(method==='POST'&&route==='/api/portable-export'){
+        if(!account||portableBusy)return json(res,400,{error:'请选择账号或等待备份完成'});
+        portableBusy=true;try{
+         const {password}=await body(req);const bytes=await portable.seal(accounts.portableExport(accountId),password);
+         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="automsg-backup.amsg"','Content-Length':bytes.length});return res.end(bytes);
+        }catch{return json(res,400,{error:'导出失败，请检查密码、数据量和账号状态'});}finally{portableBusy=false;}
+      }
+      if(method==='POST'&&route==='/api/portable-import'){
+        if(!account?.archived||portableBusy)return json(res,400,{error:'请选择空白归档账号或等待备份完成'});
+        portableBusy=true;try{
+         const bytes=await rawBody(req,portable.MAX+2048,/^application\/octet-stream$/i);
+         const n=bytes.readUInt16BE(0);if(n<8||n>1024||bytes.length<=2+n)throw Error('无效数据');
+         const password=bytes.subarray(2,2+n).toString('utf8'),value=await portable.open(bytes.subarray(2+n),password);
+         return json(res,200,accounts.portableImport(accountId,value));
+        }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、空白归档账号及规则状态'});}finally{portableBusy=false;}
+      }
       if(method==='POST'&&route==='/api/backup'){if(!account)return json(res,400,{error:'请选择账号'});return json(res,200,accounts.backup(accountId));}
       if(method==='POST'&&route==='/api/backup-restore'){if(!account)return json(res,400,{error:'请选择账号'});const {id}=await body(req);return json(res,200,accounts.restore(accountId,id));}
       if(method==='POST'&&route==='/api/backup-delete'){if(!account)return json(res,400,{error:'请选择账号'});const {id}=await body(req);accounts.service(accountId).backups.remove(id);return json(res,200,{ok:true});}
