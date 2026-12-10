@@ -24,3 +24,9 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 ## WhatsApp Cloud API
 
 在 Meta 开发者后台配置 WhatsApp Business 号码，填写 Phone Number ID、Access Token、App Secret 和自定义 Verify Token。通过独立 HTTPS 反向代理仅转发 `/webhook/whatsapp` 到本地服务（不要开放管理页面）。订阅 messages 事件。默认不自动发送；保存规则并勾选启用自动回复后，仅回复主动来信的客户。回调签名验证、消息 ID 去重、60 秒相同回复防重复、24 小时窗口、人工暂停和 STOP 退订已实现。失败或结果未知的发送不自动重试。凭据目前保存在本地受权限保护的配置文件中，尚未使用系统钥匙串。真实 Meta 账号尚待联调。
+
+## 自动合并、构建、发布与清理
+
+直接提交 main 自动触发双端测试和构建；仓库内 automsg/* 开发分支的非草稿 PR 只有在双端检查成功且 head/base 未变化时才自动合并，合并后显式触发 main 构建。其他分支与外部 PR 不自动合并。构建版本使用 package.json 的主/次版本与 GitHub Actions 运行编号（patch 不低于源码值），无需每次修改版本号。两端均有有效签名才发布正式版，否则发布仅供手动安装的 preview（无自动更新元数据）。正式版保留最近 4 个、测试版保留最近 2 个，额外保护当前及 GitHub latest；只有发布完整且识别为 AutoMsg 的历史包才会清理其 Release 和关联标签。仅删除已合并且未继续修改的 automsg/* 非保护分支。不删除其他标签或分支。旧工作流附件按 14 天保留。若发布不完整，不执行清理。
+
+正式版 GitHub Actions secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。不要将证书或密码写入代码。没有签名凭据时仍能自动构建和发布手动测试版。仓库允许 Actions，工作流自带最小写权限。

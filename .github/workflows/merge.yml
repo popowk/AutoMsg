@@ -1,0 +1,38 @@
+name: Merge tested AutoMsg development PR
+on:
+  workflow_run:
+    workflows: ["Build AutoMsg"]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: automsg-merge
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge only tested same-repository development branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run="$(jq -c '.workflow_run' "$GITHUB_EVENT_PATH")"
+          test "$(jq -r '.pull_requests | length' <<< "$run")" = 1 || exit 0
+          number="$(jq -r '.pull_requests[0].number' <<< "$run")"
+          tested="$(jq -r '.pull_requests[0].head.sha' <<< "$run")"
+          base="$(jq -r '.pull_requests[0].base.sha' <<< "$run")"
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")"
+          head="$(jq -r .head.ref <<< "$pr")"
+          [[ "$head" == automsg/* ]] || exit 0
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$tested" --arg base "$base" '.state=="open" and .draft==false and .base.ref=="main" and .base.sha==$base and .head.repo.full_name==$repo and .head.sha==$sha' <<< "$pr" >/dev/null || exit 0
+          current="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)"
+          [[ "$current" == "$base" ]] || exit 0
+          # Never check out or execute the PR's code in this privileged job.
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$tested"
+          # GITHUB_TOKEN merges do not trigger ordinary push workflows.
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Set automatic build version
+        run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
       - name: Build universal DMG and ZIP
@@ -58,6 +61,7 @@ jobs:
             dist/*.blockmap
             dist/latest-mac.yml
           if-no-files-found: error
+          retention-days: 14
   windows:
     runs-on: windows-2025
     outputs:
@@ -70,6 +74,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Set automatic build version
+        run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
       - name: Build Windows x64
@@ -95,58 +101,70 @@ jobs:
             dist/*.blockmap
             dist/latest.yml
           if-no-files-found: error
-  release:
+          retention-days: 14
+  publish:
     needs: [mac, windows]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.mac.outputs.signed == 'true' && needs.windows.outputs.signed == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/build-version.cjs
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
-      - name: Publish complete signed release
+      - name: Publish complete release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC_SIGNED: ${{ needs.mac.outputs.signed }}
+          WIN_SIGNED: ${{ needs.windows.outputs.signed }}
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          tag="v$version"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Version $tag already exists; increment package.json version for the next release."
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
+            echo "Superseded main commit; skip publication."
             exit 0
           fi
-          test -s release/latest.yml
-          test -s release/latest-mac.yml
-          compgen -G 'release/*.exe' >/dev/null
-          compgen -G 'release/*.dmg' >/dev/null
-          compgen -G 'release/*.zip' >/dev/null
-          gh release create "$tag" release/* --target "$GITHUB_SHA" --title "AutoMsg $tag" --generate-notes --draft
+          version="$(node -p "require('./package.json').version")"
+          test -s "release/AutoMsg-$version-mac-universal.dmg"
+          test -s "release/AutoMsg-$version-win-x64.exe"
+          tag="v$version"
+          files=("release/AutoMsg-$version-mac-universal.dmg" "release/AutoMsg-$version-win-x64.exe")
+          args=(--title "AutoMsg $version" --notes "AutoMsg automated build. Commit: $GITHUB_SHA")
+          if [[ "$MAC_SIGNED" == true && "$WIN_SIGNED" == true ]]; then
+            test -s release/latest.yml
+            test -s release/latest-mac.yml
+            test -s "release/AutoMsg-$version-mac-universal.zip"
+            files=(release/*)
+            args+=(--latest)
+          else
+            tag="$tag-preview"
+            args+=(--prerelease --latest=false)
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            info="$(gh release view "$tag" --json isDraft,targetCommitish)"
+            if [[ "$(jq -r .isDraft <<< "$info")" == true ]]; then
+              test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
+              gh release upload "$tag" "${files[@]}" --clobber
+            else
+              echo "Already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" "${args[@]}" --draft
+          fi
           gh release edit "$tag" --draft=false
-
-  preview:
-    needs: [mac, windows]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: preview
-          merge-multiple: true
-      - name: Publish manual preview without update metadata
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Clean old automated releases and merged branches
+        if: steps.publish.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          tag="v$version-preview"
-          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$tag" preview/*.dmg preview/*.exe --target "$GITHUB_SHA" --title "AutoMsg $version 测试版" --notes "未完成正式双端签名；仅供手动测试，不进入自动更新渠道。" --prerelease --draft
-          gh release edit "$tag" --draft=false
+          CURRENT_TAG: ${{ steps.publish.outputs.tag }}
+        run: python3 scripts/cleanup.py
