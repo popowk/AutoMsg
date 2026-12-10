@@ -1,0 +1,124 @@
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {promisify} = require('node:util');
+const {matchIntent,validateRules} = require('./rules.cjs');
+const scrypt = promisify(crypto.scrypt);
+const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
+const SESSION_MS = 24 * 60 * 60 * 1000;
+function addresses() {
+  return ['127.0.0.1', ...Object.values(os.networkInterfaces()).flat().filter(x => x && x.family === 'IPv4' && !x.internal).map(x => x.address)];
+}
+async function hashPassword(password,salt) { return (await scrypt(password,salt,64)).toString('hex'); }
+function writeAtomic(file,obj) {
+  const temp = file + '.tmp';
+  fs.writeFileSync(temp,JSON.stringify(obj,null,2),{mode:0o600});
+  fs.renameSync(temp,file);
+}
+function json(res,status,value) {
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
+  res.end(JSON.stringify(value));
+}
+async function body(req) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) throw Error('需要 JSON');
+  const chunks = []; let size=0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if(size>1024*1024) throw Error('请求过大');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'})}) {
+  fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
+  const file = path.join(dataDir,'settings.json');
+  let config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {password:null,rules:[]};
+  if (!Array.isArray(config.rules)) throw Error('配置损坏');
+  const sessions = new Map();
+  let settingUp = false;
+  const save = next => {writeAtomic(file,next);config=next;};
+  const server = http.createServer(async (req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+    try {
+      const actualPort = server.address().port;
+      const host = req.headers.host || '';
+      const validHosts = ['localhost',...addresses()].map(x=>x+':'+actualPort);
+      if (!validHosts.includes(host)) return json(res,403,{error:'无效访问地址'});
+      const url = new URL(req.url,'http://'+host);
+      if (url.origin !== 'http://'+host) return json(res,403,{error:'无效请求'});
+      const route=url.pathname;
+      const method=req.method;
+      if (method === 'POST' && req.headers.origin !== 'http://'+host) return json(res,403,{error:'无效请求来源'});
+      const sid=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('automsg='))?.slice(8);
+      const now=Date.now();
+      for(const [key,expires] of sessions) if(expires<=now) sessions.delete(key);
+      const authed=Boolean(sid && sessions.has(sid));
+      if(method==='GET' && ['/', '/ui.js','/ui.css'].includes(route)) {
+        const name=route==='/'?'index.html':route.slice(1);
+        const type=route==='/'?'text/html':route.endsWith('.js')?'text/javascript':'text/css';
+        res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
+        return res.end(fs.readFileSync(path.join(__dirname,name)));
+      }
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress)});
+      if(method==='POST' && route==='/api/setup') {
+        if(config.password || settingUp || !loopback(req.socket.remoteAddress)) return json(res,403,{error:'请在本机首次设置密码'});
+        settingUp=true;
+        try {
+          const {password}=await body(req);
+          if(typeof password!=='string'||!password.length) return json(res,400,{error:'请输入密码'});
+          const salt=crypto.randomBytes(32).toString('hex');
+          const hash=await hashPassword(password,salt);
+          save({...config,password:{salt,hash}});
+          return json(res,200,{ok:true});
+        } finally {settingUp=false;}
+      }
+      if(method==='POST' && route==='/api/login') {
+        if(!config.password) return json(res,403,{error:'尚未设置密码'});
+        const {password}=await body(req);
+        if(typeof password!=='string') return json(res,400,{error:'请输入密码'});
+        const hash=await hashPassword(password,config.password.salt);
+        if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(config.password.hash,'hex'))) return json(res,401,{error:'密码错误'});
+        if(sid) sessions.delete(sid);
+        const token=crypto.randomBytes(32).toString('hex');
+        sessions.set(token,now+SESSION_MS);
+        res.setHeader('Set-Cookie','automsg='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
+        return json(res,200,{ok:true});
+      }
+      if(!authed) return json(res,401,{error:'请先登录'});
+      if(method==='POST' && route==='/api/logout') {
+        sessions.delete(sid);
+        res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+        return json(res,200,{ok:true});
+      }
+      if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:'not_connected'});
+      if(method==='GET' && route==='/api/rules') return json(res,200,{rules:config.rules});
+      if(method==='POST' && route==='/api/rules') {
+        const {rules}=await body(req);
+        save({...config,rules:validateRules(rules)});
+        return json(res,200,{ok:true});
+      }
+      if(method==='POST' && route==='/api/preview') {
+        const {message}=await body(req);
+        if(typeof message!=='string') return json(res,400,{error:'无效消息'});
+        return json(res,200,{match:matchIntent(message,config.rules)});
+      }
+      return json(res,404,{error:'接口不存在'});
+    } catch(e) {
+      if(!res.headersSent) json(res,400,{error:'请求失败，请检查输入或本地配置'});
+      else res.end();
+    }
+  });
+  server.requestTimeout=30000;
+  return {server,listen:()=>new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});
+  })};
+}
+module.exports={createServer,addresses};

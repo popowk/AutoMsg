@@ -1,0 +1,23 @@
+'use strict';
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
+const {createServer}=require('../src/server.cjs');const {matchIntent,validateRules}=require('../src/rules.cjs');
+const rules=[{id:'one',intent:'产品',keywords:['camera'],priority:1,mode:'contains',reply:'Hello',enabled:true},{id:'two',intent:'询价',keywords:['price'],priority:10,mode:'contains',reply:'Quantity?',enabled:true}];
+test('rules use priority, case normalization and no AI',()=>{assert.equal(matchIntent('CAMERA PRICE',rules).id,'two');assert.equal(matchIntent('other',rules),null);assert.equal(validateRules(rules).length,2);assert.throws(()=>validateRules([rules[0],rules[0]]));});
+test('setup, password-only access, origin protection and persisted rules',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-'));const service=createServer({dataDir:dir,port:0});const port=await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+port;
+ const post=(route,value,cookie='',origin=base)=>fetch(base+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie},body:JSON.stringify(value)});
+ assert.equal((await fetch(base+'/api/status')).status,401);
+ assert.equal((await post('setup',{password:'a'},'','http://evil.test')).status,403);
+ assert.equal((await post('setup',{password:'a'})).status,200);
+ assert.equal((await post('setup',{password:'b'})).status,403);
+ assert.equal((await post('login',{password:'b'})).status,401);
+ const login=await post('login',{password:'a'});assert.equal(login.status,200);
+ const cookie=login.headers.get('set-cookie').split(';')[0];
+ assert.equal((await post('rules',{rules},cookie,'http://evil.test')).status,403);
+ assert.equal((await post('rules',{rules},cookie)).status,200);
+ const preview=await post('preview',{message:'price camera'},cookie);assert.equal((await preview.json()).match.id,'two');
+ const stored=JSON.parse(fs.readFileSync(path.join(dir,'settings.json'),'utf8'));assert.equal(stored.rules.length,2);assert.equal(typeof stored.password.hash,'string');assert.equal(stored.password.hash.length,128);
+ assert.equal((await post('logout',{},cookie)).status,200);
+ assert.equal((await fetch(base+'/api/status',{headers:{Cookie:cookie}})).status,401);
+});

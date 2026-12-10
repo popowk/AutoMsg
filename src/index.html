@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AutoMsg</title><link rel="stylesheet" href="/ui.css"></head>
+<body><main><header><h1>AutoMsg</h1><button id="logout" hidden>退出登录</button></header>
+<section id="login" hidden><h2 id="auth-title">登录</h2><form id="auth-form"><input id="password" type="password" placeholder="访问密码" required autocomplete="current-password"><button id="auth-button">登录</button></form><p id="auth-hint"></p></section>
+<section id="dashboard" hidden><h2>运行状态</h2><div id="status"></div><h2>意向规则</h2><p class="muted">规则立即生效。当前仅支持模拟测试，未接入 WhatsApp。</p><div id="rules"></div><button id="add">新增规则</button> <button id="save">保存规则</button><h2>模拟测试</h2><form id="preview-form"><input id="message" placeholder="输入客户消息" required><button>测试</button></form><pre id="result"></pre></section><p id="error" role="status"></p></main><script src="/ui.js"></script></body></html>
