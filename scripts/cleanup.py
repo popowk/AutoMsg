@@ -17,9 +17,14 @@ def version(tag):
 def complete(r):
     v = r["tag_name"].removesuffix("-preview")[1:]
     names = {a["name"] for a in r["assets"] if a["size"] > 0 and a["state"] == "uploaded"}
-    required = {f"AutoMsg-{v}-mac-universal.dmg", f"AutoMsg-{v}-win-x64.exe"}
+    # New packages are ARM64-only; keep legacy releases eligible for the
+    # normal retention policy until a replacement has been published.
+    mac_arch = "arm64" if f"AutoMsg-{v}-mac-arm64.dmg" in names else "universal"
+    required = {f"AutoMsg-{v}-mac-{mac_arch}.dmg", f"AutoMsg-{v}-win-x64.exe"}
+    if mac_arch == "arm64":
+        required.add(f"AutoMsg-{v}-hot.json")
     if not r["prerelease"]:
-        required |= {"latest.yml", "latest-mac.yml", f"AutoMsg-{v}-mac-universal.zip"}
+        required |= {"latest.yml", "latest-mac.yml", f"AutoMsg-{v}-mac-{mac_arch}.zip"}
     return required <= names
 def owned(r):
     tag = r["tag_name"]

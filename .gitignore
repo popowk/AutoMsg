@@ -5,3 +5,7 @@ dist/
 *.pfx
 *.pem
 .DS_Store
+release/
+src/hot-abi.json
+__pycache__/
+*.pyc

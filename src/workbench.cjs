@@ -38,10 +38,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // JSON avoids spreadsheet formula injection and includes complete records.
   return db.prepare(base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all();
  }
- function diagnostics(){
-  const rows=db.prepare("SELECT id,received AS time,state,error,'automatic' AS source FROM messages WHERE state IN ('failed','uncertain','interrupted') UNION ALL SELECT id,created,state,error,'manual' FROM outgoing WHERE state IN ('failed','uncertain','interrupted') UNION ALL SELECT n.message_id,m.received,n.state,n.error,'webhook' FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted') ORDER BY time DESC LIMIT 200").all();
-  return rows;
- }
  function stats(){
   const result={};
   for(const [key,[from,to]] of Object.entries(periods(now()))){
@@ -76,6 +72,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,stats,reply,profile,diagnostics,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,search,stats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};
