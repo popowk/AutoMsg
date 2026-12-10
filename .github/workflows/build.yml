@@ -1,0 +1,128 @@
+name: Build AutoMsg
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: automsg-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  mac:
+    runs-on: macos-15
+    outputs:
+      signed: ${{ steps.verify.outputs.signed }}
+    env:
+      CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_LINK || '' }}
+      CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+      APPLE_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_ID || '' }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_TEAM_ID || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: Build universal DMG and ZIP
+        shell: bash
+        run: |
+          if [[ -z "$CSC_LINK" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" }}; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npm run build -- --mac --universal
+      - name: Verify release signing
+        id: verify
+        shell: bash
+        run: |
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+          if [[ -n "$CSC_LINK" && -n "$APPLE_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" && -n "$APPLE_TEAM_ID" }}; then
+            bundle="$(find dist -name 'AutoMsg.app' -type d -print -quit)"
+            test -n "$bundle"
+            codesign --verify --deep --strict "$bundle"
+            codesign -dvv "$bundle" 2>&1 | grep -F 'Authority=Developer ID Application:'
+            xcrun stapler validate "$bundle"
+            test -s dist/latest-mac.yml
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-build
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest-mac.yml
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2025
+    outputs:
+      signed: ${{ steps.verify.outputs.signed }}
+    env:
+      CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_LINK || '' }}
+      CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: Build Windows x64
+        run: npm run build -- --win --x64
+      - name: Verify release signing
+        id: verify
+        shell: pwsh
+        run: |
+          "signed=false" >> $env:GITHUB_OUTPUT
+          if ($env:CSC_LINK) {
+            $installer = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
+            if (!$installer -or (Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') { throw 'Installer signature invalid' }
+            $app = Get-ChildItem dist -Recurse -Filter AutoMsg.exe | Where-Object { $_.DirectoryName -like '*win-unpacked*' } | Select-Object -First 1
+            if (!$app -or (Get-AuthenticodeSignature $app.FullName).Status -ne 'Valid') { throw 'Application signature invalid' }
+            if (!(Test-Path dist/latest.yml)) { throw 'Update metadata missing' }
+            "signed=true" >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-build
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+  release:
+    needs: [mac, windows]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.mac.outputs.signed == 'true' && needs.windows.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish complete signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version $tag already exists; increment package.json version for the next release."
+            exit 0
+          fi
+          test -s release/latest.yml
+          test -s release/latest-mac.yml
+          compgen -G 'release/*.exe' >/dev/null
+          compgen -G 'release/*.dmg' >/dev/null
+          compgen -G 'release/*.zip' >/dev/null
+          gh release create "$tag" release/* --target "$GITHUB_SHA" --title "AutoMsg $tag" --generate-notes --draft
+          gh release edit "$tag" --draft=false
