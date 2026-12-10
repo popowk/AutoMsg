@@ -30,10 +30,8 @@ jobs:
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
-      - name: Embed hot-update trust key
-        env:
-          AUTOMSG_HOT_KEY: ${{ github.event_name != 'pull_request' && secrets.AUTOMSG_HOT_KEY || '' }}
-        run: node scripts/hot-package.cjs public
+      - name: Embed hot-update compatibility
+        run: node scripts/hot-package.cjs prepare
       - name: Build universal DMG and ZIP
         shell: bash
         run: |
@@ -82,10 +80,8 @@ jobs:
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - run: npm test
-      - name: Embed hot-update trust key
-        env:
-          AUTOMSG_HOT_KEY: ${{ github.event_name != 'pull_request' && secrets.AUTOMSG_HOT_KEY || '' }}
-        run: node scripts/hot-package.cjs public
+      - name: Embed hot-update compatibility
+        run: node scripts/hot-package.cjs prepare
       - name: Build Windows x64
         run: npm run build -- --win --x64
       - name: Verify release signing
@@ -127,9 +123,8 @@ jobs:
         with:
           path: release
           merge-multiple: true
-      - name: Sign compatible runtime package
+      - name: Package compatible runtime
         env:
-          AUTOMSG_HOT_KEY: ${{ secrets.AUTOMSG_HOT_KEY }}
           MAC_SIGNED: ${{ needs.mac.outputs.signed }}
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
         shell: bash
@@ -153,6 +148,7 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           test -s "release/AutoMsg-$version-mac-universal.dmg"
           test -s "release/AutoMsg-$version-win-x64.exe"
+          test -s "release/AutoMsg-$version-hot.json"
           tag="v$version"
           files=("release/AutoMsg-$version-mac-universal.dmg" "release/AutoMsg-$version-win-x64.exe")
           args=(--title "AutoMsg $version" --notes "AutoMsg automated build. Commit: $GITHUB_SHA")
@@ -165,7 +161,8 @@ jobs:
           else
             tag="$tag-preview"
             args+=(--prerelease --latest=false)
-            if [[ -s "release/AutoMsg-$version-hot.json" ]]; then files+=("release/AutoMsg-$version-hot.json"); fi
+            test -s "release/AutoMsg-$version-hot.json"
+            files+=("release/AutoMsg-$version-hot.json")
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"

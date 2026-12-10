@@ -64,7 +64,7 @@ async function check(){
    if(result.state==='full_required'&&!updater){status('需要完整安装包',{version:result.version});return;}
   }
   if(updater)await updater.checkForUpdates();
-  else status(app.isPackaged?'热更新签名尚未配置':'开发模式');
+  else status(app.isPackaged?'热更新暂不可用':'开发模式');
  }catch{status('更新失败，保留当前版本');}
  finally{busy=false;menu();}
 }
@@ -99,8 +99,8 @@ else {
     tray.on('double-click',open);
     menu();
     try{
-      let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-public.json'),'utf8'));}catch{}
-      if(app.isPackaged&&trust?.key){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
+      let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-abi.json'),'utf8'));}catch{}
+      if(app.isPackaged&&trust?.abi){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
       const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
       service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
       server=service.server;stopEvents=service.stopEvents;
