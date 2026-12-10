@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {addresses}=require('./server.cjs');
 const {createHot,compare}=require('./hot-update.cjs');
+const {createTransport}=require('./proxy-transport.cjs');
 let nativeModules;
 async function nativeLoader(){if(!nativeModules)nativeModules=(async()=>{const entry=require.resolve('baileys').replace(/app\.asar([\\/])/,'app.asar.unpacked$1');const lib=await import(require('node:url').pathToFileURL(entry).href);const qr=require('qrcode');const logger=require('pino')({level:'silent'});return {...lib,logger,qr:value=>qr.toBuffer(value,{type:'png',width:360,margin:2})};})();try{return await nativeModules;}catch(e){nativeModules=null;throw e;}}
 let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
@@ -104,7 +105,7 @@ else {
       let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-abi.json'),'utf8'));}catch{}
       if(app.isPackaged&&trust?.abi){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
       const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
-      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
+      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,transportFactory:createTransport,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
       server=service.server;stopEvents=service.stopEvents;
       port=await service.listen();
       hot?.healthy();trial=false;

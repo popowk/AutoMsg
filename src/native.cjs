@@ -19,11 +19,12 @@ function parse(msg,lib){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
 }
-function createNative({root,load,onMessage,onChange=()=>{}}){
+function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
  const sessions=new Map();let closed=false;
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
- function stop(id){const s=get(id);s.epoch++;clearTimeout(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}onChange(id);}
+ function release(s){const t=s.transport;s.transport=null;try{t?.close();}catch{}}
+ function stop(id){const s=get(id);s.epoch++;clearTimeout(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  async function start(id,reset=false){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
@@ -33,7 +34,8 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
    const {state,saveCreds}=await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
-   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,logger:lib.logger});
+   const transport=network(id);s.transport=transport;
+   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    socket.ev.on('connection.update',u=>{
@@ -41,7 +43,7 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
     if(u.qr){s.qr=u.qr;s.state='SCAN_QR_CODE';}
     if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;}
     if(u.connection==='close'){
-      s.socket=null;s.qr='';const code=u.lastDisconnect?.error?.output?.statusCode;
+      s.socket=null;s.qr='';release(s);const code=u.lastDisconnect?.error?.output?.statusCode;
       if(code===lib.DisconnectReason?.loggedOut||code===401){s.state='LOGGED_OUT';}
       else if(s.attempts>=5){s.state='FAILED';}
       else{s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;s.timer=setTimeout(()=>{if(!closed&&s.epoch===epoch){s.state='STOPPED';void start(id).catch(()=>{});}},delay);s.timer.unref?.();}
@@ -53,7 +55,7 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
     const rows=(event.messages||[]).map(m=>{try{return parse(m,lib);}catch{return null;}}).filter(Boolean);
     if(rows.length)try{onMessage(id,rows);}catch{console.error('AutoMsg native reception failed');}
    });
-  }catch(e){if(s.epoch===epoch){s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
+  }catch(e){if(s.epoch===epoch){release(s);s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  async function action(id,command){
   const s=get(id);
@@ -63,7 +65,7 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
   else if(command==='logout'){
    if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
    const socket=s.socket;s.epoch++;clearTimeout(s.timer);s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
-   try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}s.busy--;}
+   try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
   }else throw Error('操作无效');
   return {ok:true,status:200};
  }
@@ -71,18 +73,18 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
  function status(id){const s=get(id);return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||''};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket)throw Error('扫码账号未连接');
-  let payload={text};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
+  let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
  async function download(id,asset){
   const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
-   const stream=await s.lib.downloadMediaMessage(msg,'stream',{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
+   const stream=await s.lib.downloadMediaMessage(msg,'stream',s.transport?{options:{dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher},dispatcher:s.transport.dispatcher}:{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
    let size=0;const chunks=[];for await(const c of stream){size+=c.length;if(size>16*1048576){stream.destroy?.();throw Error('附件过大');}chunks.push(Buffer.from(c));}
    const mime=String(asset.mime).split(';')[0];return {data:Buffer.concat(chunks),mime:/^(image\/(?:jpeg|png|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(mime)?mime:'application/octet-stream',name:String(asset.name||'attachment').slice(0,120)};
   }finally{s.busy--;}
  }
- return {start,stop,action,qr,status,send,download,idle:()=>[...sessions.values()].every(s=>!s.busy),close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
+ return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED'].includes(s.state);},idle:()=>[...sessions.values()].every(s=>!s.busy),close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
 }
 module.exports={createNative,parse,jid};

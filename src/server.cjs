@@ -13,6 +13,7 @@ const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
+const {publicProxy}=require('./network-proxy.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -44,7 +45,7 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,defaultChannel='stable'}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,defaultChannel='stable'}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
@@ -55,7 +56,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,onChange:events.emit});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,onChange:events.emit});
   let activeRequests=0,lastActivity=0;
   const server = http.createServer(async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
@@ -144,7 +145,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return json(res,200,{version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy)});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
@@ -183,6 +184,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
         try{const bytes=await accounts.gatewayQR(accountId);res.writeHead(200,{'Content-Type':'image/png','Content-Length':bytes.length});return res.end(bytes);}catch{return json(res,404,{error:'二维码暂不可用'});}
       }
+      if(method==='POST'&&route==='/api/network-check')return account?json(res,200,await accounts.networkCheck(accountId)):json(res,400,{error:'请先保存账号'});
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
       if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q'),url.searchParams.get('stage')||'',url.searchParams.get('level')||'',url.searchParams.get('page')||1,url.searchParams.get('unread')==='1'):[]});
