@@ -38,9 +38,8 @@ async function messagePayload({settings,phone,text,asset,fetchImpl}){
 }
 async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
  if(settings.kind==='gateway'){
-  if(asset)throw Error('扫码网关当前仅支持文本');
   if(!canSend())return {cancelled:true};
-  return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl);
+  return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset);
  }
  const payload=await messagePayload({settings,phone,text,asset,fetchImpl});
  if(!canSend())return {cancelled:true};

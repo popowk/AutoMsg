@@ -49,7 +49,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }return result;
  }
  async function reply(phone,text,id,mediaId=''){
-  if(typeof phone!=='string'||!/^\d{5,20}$/.test(phone)||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
+  if(typeof phone!=='string'||!(/^[0-9]{5,20}$/.test(phone)||/^lid:[0-9]{5,25}$/.test(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
@@ -60,7 +60,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||db.prepare("SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
-  if(mediaId&&s.kind==='gateway')throw Error('扫码网关当前仅支持文本');
+  if(phone.startsWith('lid:')&&s.kind!=='gateway')throw Error('无效客户地址');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   db.prepare("INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;

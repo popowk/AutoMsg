@@ -244,7 +244,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET' && route==='/api/rules') return json(res,200,{rules:currentRules});
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
-        const validated=validateRules(rules);const available=new Set(account?accounts.service(accountId).media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id)))||(account?.kind==='gateway'&&validated.some(r=>mediaIds(r).length)))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
+        const validated=validateRules(rules);const available=new Set(account?accounts.service(accountId).media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id))))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
         return json(res,200,{ok:true});
       }
       if(method==='POST' && route==='/api/preview') {

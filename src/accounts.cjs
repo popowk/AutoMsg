@@ -61,7 +61,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
   function restore(phone,id){
     const a=find(phone),s=service(phone);if(!a.archived||!s.idle())throw Error('请先归档账号并等待消息处理结束');
     const result=s.backups.restore(id),ids=new Set(a.rules.map(r=>r.id)),special=new Set(a.rules.filter(r=>['welcome','fallback'].includes(r.mode)).map(r=>r.mode));
-    const rules=[...a.rules];for(const r of result.rules){if(ids.has(r.id)||(['welcome','fallback'].includes(r.mode)&&special.has(r.mode))||(a.kind==='gateway'&&mediaIds(r).length))continue;rules.push({...r,enabled:false});if(['welcome','fallback'].includes(r.mode))special.add(r.mode);}
+    const rules=[...a.rules];for(const r of result.rules){if(ids.has(r.id)||(['welcome','fallback'].includes(r.mode)&&special.has(r.mode)))continue;rules.push({...r,enabled:false});if(['welcome','fallback'].includes(r.mode))special.add(r.mode);}
     setRules(phone,rules);onChange(phone);return {restored:result.restored,addedRules:rules.length-a.rules.length,skippedRules:result.rules.length-(rules.length-a.rules.length)+result.skippedRules};
   }
   function recover(){for(const a of list())if(!a.archived)try{service(a.phone).recover();}catch{console.error('AutoMsg account recovery failed');}}
