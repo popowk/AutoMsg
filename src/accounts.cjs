@@ -7,7 +7,7 @@ function migrate(config){
   const {whatsapp,...rest}=config;
   return {...rest,accounts:legacy?[{...whatsapp,label:'WhatsApp',rules:config.rules,legacy:true}]:[]};
 }
-function createAccounts({dataDir,getConfig,save,fetchImpl}){
+function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
   const services=new Map();
   const list=()=>getConfig().accounts;
   const find=phone=>list().find(a=>a.phone===phone);
@@ -17,7 +17,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl}){
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
       getSettings:()=>find(phone),getRules:()=>find(phone)?.rules||[],
-      getNotification:()=>getConfig().notification,account:phone,...(fetchImpl?{fetchImpl}:{}),
+      getNotification:()=>getConfig().notification,account:phone,onChange:()=>onChange(phone),...(fetchImpl?{fetchImpl}:{}),
     }));
     return services.get(phone);
   }

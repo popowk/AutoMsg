@@ -1,9 +1,9 @@
 'use strict';
-const {app,Tray,Menu,nativeImage,shell,dialog}=require('electron');
+const {app,Tray,Menu,nativeImage,shell,dialog,safeStorage}=require('electron');
 const fs=require('node:fs');
 const path=require('node:path');
 const {createServer,addresses}=require('./server.cjs');
-let tray,server,port=8765,timer;
+let tray,server,port=8765,timer,stopEvents;
 let updater=null, busy=false, update={state:'initializing'};
 let quitting=false;
 function icon() {
@@ -75,7 +75,7 @@ if(!app.requestSingleInstanceLock())app.quit();
 else {
   app.on('second-instance',open);
   app.on('window-all-closed',()=>{});
-  app.on('before-quit',()=>{quitting=true;clearInterval(timer);server?.close();tray?.destroy();tray=null;});
+  app.on('before-quit',()=>{quitting=true;clearInterval(timer);stopEvents?.();server?.close();tray?.destroy();tray=null;});
   app.whenReady().then(async()=>{
     if(process.platform==='darwin')app.dock?.hide();
     tray=new Tray(icon());
@@ -83,8 +83,8 @@ else {
     tray.on('double-click',open);
     menu();
     try{
-      const service=createServer({dataDir:app.getPath('userData'),port,version:app.getVersion(),getUpdate:()=>update});
-      server=service.server;
+      const service=createServer({dataDir:app.getPath('userData'),port,version:app.getVersion(),getUpdate:()=>update,requestUpdate:check,vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
+      server=service.server;stopEvents=service.stopEvents;
       port=await service.listen();
       menu();setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.
