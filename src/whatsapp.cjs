@@ -9,6 +9,7 @@ const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
 const {createBackups}=require('./backup.cjs');
+const {renderReply}=require('./reply-policy.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 function verifySignature(raw,signature,secret){return !!secret&&equal(signature,'sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex'));}
 function extract(payload,phone){
@@ -96,7 +97,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         const current=state&&state.account===s?.phone?rules.find(r=>r.id===state.ruleId):null;
         const continuation=state&&current?advance(current,state,m.body,now()):null;
         if(existing&&!continuation)clearFlow.run(m.phone);
-        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules,{first:db.prepare('SELECT COUNT(*) AS n FROM messages WHERE phone=? AND (received<? OR (received=? AND id<?))').get(m.phone,m.received,m.received,m.id).n===0});
+        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules,{clock:now(),first:db.prepare('SELECT COUNT(*) AS n FROM messages WHERE phone=? AND (received<? OR (received=? AND id<?))').get(m.phone,m.received,m.received,m.id).n===0});
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!c.paused)db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',match?.intent||'');continue;
@@ -115,7 +116,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
         if(plan.mediaId&&!asset){set('failed',rule.intent,'','','素材不存在');continue;}
-        const text=plan.reply.slice(0,asset?1024:4096);
+        const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);continue;}
         if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);continue;}

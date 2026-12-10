@@ -4,7 +4,7 @@ const gateway=require('./gateway.cjs');
 const {createMonitor}=require('./gateway-monitor.cjs');
 const {mediaIds}=require('./rules.cjs');
 const {createNative}=require('./native.cjs');
-const {validateProxy,detectExit}=require('./network-proxy.cjs');
+const {validateProxy,detectExit,publicProxy}=require('./network-proxy.cjs');
 const {createReception,validateSettings,publicSettings,verifySignature,extract,equal}=require('./whatsapp.cjs');
 function migrate(config){
   if(Array.isArray(config.accounts))return config;
@@ -29,14 +29,23 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(a?.kind!=='gateway'&&['graph.facebook.com','lookaside.fbsbx.com'].includes(host)&&a?.networkProxy)return transport(phone).fetch(url,{...opts,redirect:'error'});
     return (fetchImpl||globalThis.fetch)(url,opts);
   }
+  const profiles=()=>getConfig().proxyProfiles||[];
+  function proxyList(){return profiles().map(p=>({id:p.id,label:p.label,address:publicProxy(p.url).networkProxyLabel,accounts:list().filter(a=>a.proxyProfile===p.id).length}));}
+  function proxyAdd(input){const label=String(input.label||'').trim();if(!label||label.length>80||profiles().length>=50)throw Error('代理名称无效或数量已达上限');const url=validateProxy({networkMode:'proxy',networkProxy:input.url});const id=crypto.randomUUID();save({...getConfig(),proxyProfiles:[...profiles(),{id,label,url}]});return {id};}
+  function proxyDelete(id){if(list().some(a=>a.proxyProfile===id))throw Error('代理正在被账号使用');save({...getConfig(),proxyProfiles:profiles().filter(p=>p.id!==id)});}
+  async function proxyCheck(id){const p=profiles().find(p=>p.id===id);if(!p||!transportFactory)throw Error('代理不可用');const t=transportFactory(p.url);try{return await detectExit(t.fetch);}finally{t.close();}}
   function networkValue(input,previous){
-    const value=validateProxy(input,previous?.networkProxy||'');
+    let profile=input.proxyProfile||'';
+    if(input.networkMode===undefined)profile=previous?.proxyProfile||'';
+    if(input.networkMode==='system')profile='';
+    const saved=profile?profiles().find(p=>p.id===profile):null;if(profile&&!saved)throw Error('代理配置不存在');
+    const value=saved?saved.url:validateProxy(input,previous?.networkProxy||'');
     if(value&&!transportFactory)throw Error('当前基础版本不支持网络代理');
     if(previous&&value!==(previous.networkProxy||'')){
       if(services.get(previous.phone)&&!services.get(previous.phone).idle())throw Error('账号正在处理消息，请稍后修改代理');
       if(previous.kind==='native'&&!native.canConfigure(previous.phone))throw Error('请先停止扫码会话再修改代理');
     }
-    return value;
+    return {networkProxy:value,proxyProfile:profile};
   }
   async function networkCheck(phone){
     const a=find(phone);if(!a||a.kind==='gateway')return {ok:false,reason:'external_gateway'};
@@ -63,8 +72,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
       if(previous&&previous.kind!=='native')throw Error('不可修改接入类型');
       if(!previous&&list().length>=50)throw Error('账号数量过多');
       let phone=previous?.phone;if(!phone){do{phone='98'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}
-      const networkProxy=networkValue(input,previous);
-      const a={phone,kind:'native',networkProxy,nativeRunning:previous?.nativeRunning===true,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||'WhatsApp').slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
+      const network=networkValue(input,previous);
+      const a={phone,kind:'native',...network,nativeRunning:previous?.nativeRunning===true,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||'WhatsApp').slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
       save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});return publicAccount(a);
     }
     if(input.kind==='gateway'){
@@ -85,10 +94,10 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!previous&&find(settings.phone))throw Error('号码 ID 已存在');
     if(!previous&&list().length>=50)throw Error('账号数量过多');
     const label=String(input.label||previous?.label||settings.phone).trim().slice(0,100);
-    const networkProxy=networkValue(input,previous);
-    const account={...settings,networkProxy,enabled:!previous?.archived&&settings.enabled,label,rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
+    const network=networkValue(input,previous);
+    const account={...settings,...network,enabled:!previous?.archived&&settings.enabled,label,rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
     save({...config,accounts:previous?list().map(a=>a.phone===selected?account:a):[...list(),account]});
-    if(previous&&networkProxy!==(previous.networkProxy||''))releaseTransport(previous.phone);
+    if(previous&&network.networkProxy!==(previous.networkProxy||''))releaseTransport(previous.phone);
     return publicAccount(account);
   }
   function archive(phone,archived){
@@ -150,6 +159,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     }catch{return {ok:false,status:0};}
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,backup,restore,recover,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,backup,restore,recover,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};
