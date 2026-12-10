@@ -32,6 +32,8 @@ jobs:
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
+      - name: Verify hot package generation
+        run: node scripts/hot-package.cjs bundle preview
       - name: Build universal DMG and ZIP
         shell: bash
         run: |
@@ -82,6 +84,8 @@ jobs:
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
+      - name: Verify hot package generation
+        run: node scripts/hot-package.cjs bundle preview
       - name: Build Windows x64
         run: npm run build -- --win --x64
       - name: Verify release signing

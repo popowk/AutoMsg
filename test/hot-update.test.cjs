@@ -9,7 +9,7 @@ test('checksum, traversal, incompatible ABI and missing files',()=>{
  const bytes=pack();
  assert.equal(verify(bytes,trust,digest(bytes)).version,'0.1.2');
  assert.throws(()=>verify(bytes,{abi:'wrong'},digest(bytes)),/Incompatible/);
- const invalid=pack('0.1.2',['../evil.js']);assert.throws(()=>verify(invalid,trust,digest(invalid)),/Invalid file/);
+ const invalid=pack('0.1.2', ['../evil.js']);assert.throws(()=>verify(invalid,trust,digest(invalid)),/Invalid file/);
  assert.throws(()=>verify(bytes,trust,'sha256:'+'0'.repeat(64)),/checksum/);
  assert.throws(()=>verify(bytes,trust),/checksum/);
 });

@@ -12,7 +12,7 @@ function verify(bytes,trust,expected){
  if(p.format!==2||p.abi!==trust.abi||!version(p.version)||!['stable','preview'].includes(p.channel)||!Array.isArray(p.files)||!p.files.length||p.files.length>100)throw Error('Incompatible hot update');
  const names=new Set();let total=0;
  for(const file of p.files){
-  if(!file||typeof file.name!=='string'||!allowed(file.name)||names.has(file.name)||typeof file.data!=='string'||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.data))throw Error('Invalid file');
+  if(!file||typeof file.name!=='string'||!allowed(file.name)||names.has(file.name)||typeof file.data!=='string'||file.data.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(file.data))throw Error('Invalid file');
   names.add(file.name);const data=Buffer.from(file.data,'base64');total+=data.length;if(total>MAX)throw Error('Package too large');
  }
  for(const name of ['server.cjs','index.html','ui.js','ui.css'])if(!names.has(name))throw Error('Incomplete runtime');
