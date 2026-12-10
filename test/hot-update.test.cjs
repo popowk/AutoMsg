@@ -8,7 +8,7 @@ function signed(version='0.1.2',names=['server.cjs','index.html','ui.js','ui.css
 }
 test('verify signatures and reject traversal or incompatible ABI',()=>{
  assert.equal(verify(signed(),trust).version,'0.1.2');assert.throws(()=>verify(signed(),{...trust,abi:'wrong'}),/Incompatible/);
- assert.throws(()=>verify(signed('0.1.2',['../evil.js']),trust),/Invalid file/);
+ assert.throws(()=>verify(signed('0.1.2', ['../evil.js']),trust),/Invalid file/);
  const e=JSON.parse(signed());e.signature=Buffer.alloc(64).toString('base64');assert.throws(()=>verify(Buffer.from(JSON.stringify(e)),trust),/signature/);
 });
 test('stage, trial rollback and successful activation',async()=>{
