@@ -1,5 +1,6 @@
 'use strict';
 const {createHash}=require('node:crypto');
+const validMedia=v=>typeof v==='string'&&(!v||/^[0-9a-f-]{36}$/.test(v));
 const normalize=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
 function validateFlow(rule){
   const steps=rule.steps??[];
@@ -11,17 +12,19 @@ function validateFlow(rule){
     if(!Array.isArray(choices)||choices.length>20||choices.some(c=>typeof c!=='string'||!c.trim()||c.length>120)||new Set(choices.map(normalize)).size!==choices.length|| (s.type==='choice'&&choices.length<2))throw Error('选项无效');
     const branches=s.branches??[];
     if(!Array.isArray(branches)||branches.length>20||branches.some(b=>!b||typeof b.answer!=='string'||typeof b.target!=='string'||!choices.some(c=>normalize(c)===normalize(b.answer)))||new Set(branches.map(b=>normalize(b.answer))).size!==branches.length||(branches.length&&s.type!=='choice'))throw Error('条件分支无效');
+    const mediaId=s.mediaId??'';if(!validMedia(mediaId)||(mediaId&&s.question.length+choices.join('\n').length+choices.length*5>1024))throw Error('问答附件无效或说明过长');
     keys.add(s.field.trim());
-    return {field:s.field.trim(),question:s.question.trim(),type:s.type,choices:s.type==='choice'?choices.map(c=>c.trim()):[],branches:branches.map(b=>({answer:b.answer.trim(),target:b.target.trim()}))};
+    return {field:s.field.trim(),question:s.question.trim(),type:s.type,mediaId,choices:s.type==='choice'?choices.map(c=>c.trim()):[],branches:branches.map(b=>({answer:b.answer.trim(),target:b.target.trim()}))};
   });
   for(const [i,s] of cleaned.entries())for(const b of s.branches)if(b.target!=='@end'&&cleaned.findIndex(x=>x.field===b.target)<=i)throw Error('分支只能跳转到后续步骤或结束');
   const completion=rule.completion??'';
   if(typeof completion!=='string'||completion.length>2000)throw Error('结束话术无效');
+  const completionMediaId=rule.completionMediaId??'';if(!validMedia(completionMediaId)||(completionMediaId&&completion.length>1024))throw Error('结束附件无效');
   const level=rule.level??'normal';
   if(!['normal','medium','high'].includes(level))throw Error('意向级别无效');
-  return {steps:cleaned,completion:completion.trim(),handoff:rule.handoff===true,level};
+  return {steps:cleaned,completion:completion.trim(),completionMediaId,handoff:rule.handoff===true,level};
 }
-function fingerprint(rule){return createHash('sha256').update(JSON.stringify([rule.id,rule.intent,rule.reply,rule.steps,rule.completion,rule.handoff,rule.level])).digest('hex');}
+function fingerprint(rule){return createHash('sha256').update(JSON.stringify([rule.id,rule.intent,rule.reply,rule.steps,rule.completion,rule.completionMediaId,rule.mediaId,rule.handoff,rule.level])).digest('hex');}
 function question(step){
   return step.question+(step.type==='choice'?'\n'+step.choices.map((c,i)=>(i+1)+'. '+c).join('\n'):'');
 }
@@ -36,8 +39,8 @@ function answer(step,body){
   return v;
 }
 function start(rule,clock,account){
-  if(!rule?.steps?.length)return {reply:rule?.reply||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
-  return {reply:[rule.reply,question(rule.steps[0])].filter(Boolean).join('\n\n'),state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account},fields:[],done:false,handoff:false};
+  if(!rule?.steps?.length)return {reply:rule?.reply||'',mediaId:rule?.mediaId||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
+  return {reply:[rule.reply,question(rule.steps[0])].filter(Boolean).join('\n\n'),mediaId:rule.mediaId||rule.steps[0].mediaId||'',state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account},fields:[],done:false,handoff:false};
 }
 function advance(rule,state,body,clock){
   if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
@@ -47,7 +50,7 @@ function advance(rule,state,body,clock){
   const target=step.branches?.find(b=>normalize(b.answer)===normalize(value))?.target;
   const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+1;
   if(index<=state.index)return null;
-  if(index===rule.steps.length)return {reply:rule.completion||'',state:null,fields,done:true,handoff:!!rule.handoff};
-  return {reply:question(rule.steps[index]),state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
+  if(index===rule.steps.length)return {reply:rule.completion||'',mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
+  return {reply:question(rule.steps[index]),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
 }
 module.exports={validateFlow,start,advance};

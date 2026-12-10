@@ -5,7 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
-const {matchIntent,validateRules} = require('./rules.cjs');
+const {matchIntent,validateRules,mediaIds} = require('./rules.cjs');
 const {start}=require('./flows.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
@@ -62,8 +62,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
     try {
+      if(req.url==='/webhook/gateway'){
+        if(req.method!=='POST')return json(res,405,{error:'仅 POST'});
+        const raw=await rawBody(req);
+        if(!accounts.receiveGateway(raw,req.headers['x-webhook-hmac'],req.headers['x-webhook-hmac-algorithm']))return json(res,403,{error:'签名无效'});
+        return json(res,200,{ok:true});
+      }
       // Public callback is deliberately separate from password-authenticated management.
       if(req.url==='/webhook/whatsapp'||req.url.startsWith('/webhook/whatsapp?')){
         if(!accounts.list().length)return json(res,404,{error:'未配置'});
@@ -136,7 +142,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||''});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default'});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
@@ -152,6 +158,18 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
         if(config.password!==old)return json(res,409,{error:'密码已变更'});
         save({...config,password:{salt,hash:nextHash}});sessions.clear();events.revoke();return json(res,200,{ok:true});
+      }
+      if(method==='POST'&&route==='/api/gateway-action'){
+        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        const {command}=await body(req);
+        // WAHA in Docker reaches the host via host.docker.internal (Docker Desktop).
+        const callback='http://host.docker.internal:'+actualPort+'/webhook/gateway';
+        if(!['create','start','restart','stop','logout'].includes(command))return json(res,400,{error:'操作无效'});
+        return json(res,200,await accounts.gatewayAction(accountId,command,callback));
+      }
+      if(method==='GET'&&route==='/api/gateway-qr'){
+        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        try{const bytes=await accounts.gatewayQR(accountId);res.writeHead(200,{'Content-Type':'image/png','Content-Length':bytes.length});return res.end(bytes);}catch{return json(res,404,{error:'二维码暂不可用'});}
       }
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
@@ -182,6 +200,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media')return json(res,200,{items:account?accounts.service(accountId).media.list():[]});
+      if(method==='GET'&&route==='/api/media-file'){
+        const asset=account?accounts.service(accountId).media.get(url.searchParams.get('id')||''):null;
+        if(!asset)return json(res,404,{error:'素材不存在'});
+        res.writeHead(200,{'Content-Type':asset.mime,'Content-Disposition':'attachment','Content-Length':asset.size});return res.end(Buffer.from(asset.data));
+      }
       if(method==='POST'&&route==='/api/media-upload'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const bytes=await rawBody(req,MAX,/^application\/octet-stream$/i);
@@ -191,14 +214,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/media-delete'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {id}=await body(req);
-        if(accounts.find(accountId).rules.some(r=>r.mediaId===id))return json(res,409,{error:'该素材仍被规则使用'});
+        if(accounts.find(accountId).rules.some(r=>mediaIds(r).includes(id)))return json(res,409,{error:'该素材仍被规则使用'});
         return json(res,200,{ok:accounts.service(accountId).media.remove(id)});
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,text,id,mediaId}=await body(req);
         try{return json(res,200,await accounts.service(accountId).manualReply(phone,text,id,mediaId));}
-        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在'].includes(e.message)?e.message:'发送失败'});}
+        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','扫码网关当前仅支持文本'].includes(e.message)?e.message:'发送失败'});}
       }
       if(method==='GET'&&route==='/api/inbox')return json(res,200,account?accounts.service(accountId).summary():{contacts:[],messages:[],counts:[]});
       if(method==='POST'&&route==='/api/pause'){
@@ -209,7 +232,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET' && route==='/api/rules') return json(res,200,{rules:currentRules});
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
-        const validated=validateRules(rules);const available=new Set(account?accounts.service(accountId).media.list().map(m=>m.id):[]);if(validated.some(r=>r.mediaId&&!available.has(r.mediaId)))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
+        const validated=validateRules(rules);const available=new Set(account?accounts.service(accountId).media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id)))||(account?.kind==='gateway'&&validated.some(r=>mediaIds(r).length)))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
         return json(res,200,{ok:true});
       }
       if(method==='POST' && route==='/api/preview') {

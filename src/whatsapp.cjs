@@ -5,7 +5,7 @@ const {matchIntent}=require('./rules.cjs');
 const {start,advance}=require('./flows.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
-const {createMedia,messagePayload}=require('./media.cjs');
+const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
@@ -107,20 +107,18 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
           else db.prepare("INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.handoff)pauseContact.run(1,m.phone);
         };
-        const asset=rule.mediaId&&!rule.steps?.length?media.get(rule.mediaId):null;
-        if(rule.mediaId&&!asset){set('failed',rule.intent,'','','素材不存在');continue;}
+        const asset=plan.mediaId?media.get(plan.mediaId):null;
+        if(plan.mediaId&&!asset){set('failed',rule.intent,'','','素材不存在');continue;}
         const text=plan.reply.slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);continue;}
         if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);continue;}
         set('sending',match.intent,reply);
         try{
-          const payload=await messagePayload({settings:s,phone:m.phone,text,asset,fetchImpl});
-          if(db.prepare('SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||!getSettings()?.enabled){set('paused',match.intent,reply);continue;}
-          const response=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
-          const value=await response.json();
-          if(!response.ok){set('failed',match.intent,reply,'','HTTP '+response.status);continue;}
-          const id=value?.messages?.[0]?.id;
+          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused&&!!getSettings()?.enabled});
+          if(result.cancelled){set('paused',match.intent,reply);continue;}
+          if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);continue;}
+          const id=result.id;
           if(id)commitPlan();
           else if(rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'');

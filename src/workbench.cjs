@@ -1,5 +1,5 @@
 'use strict';
-const {messagePayload}=require('./media.cjs');
+const {deliver}=require('./media.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
  const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
@@ -49,21 +49,21 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const prior=db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
-  if(!c||!s?.token)throw Error('客户或账号不存在');
+  if(!c||(!s?.token&&s?.kind!=='gateway'))throw Error('客户或账号不存在');
   if(!c.paused)throw Error('请先人工接管');
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||db.prepare("SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
+  if(mediaId&&s.kind==='gateway')throw Error('扫码网关当前仅支持文本');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   db.prepare("INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;
   const mark=(state,remote='',error='')=>db.prepare('UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
-   const payload=await messagePayload({settings:s,phone,text,asset,fetchImpl});
-   if(!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(phone).paused){mark('failed','','客户已恢复自动回复');return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);}
-   const r=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
-   if(!r.ok)mark('failed','','HTTP '+r.status);
-   else{const data=await r.json(),remote=data?.messages?.[0]?.id;mark(remote?'sent':'uncertain',remote||'');}
+   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>!!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(phone).paused});
+   if(r.cancelled)mark('failed','','客户已恢复自动回复');
+   else if(!r.ok)mark('failed','','HTTP '+r.status);
+   else mark(r.id?'sent':'uncertain',r.id||'');
   }catch{mark('uncertain','','发送结果未知，避免重复发送');}
   finally{active--;}
   return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);

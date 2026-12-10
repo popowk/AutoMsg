@@ -1,5 +1,6 @@
 'use strict';
-const {validateFlow}=require('./flows.cjs');
+const {validateFlow,start}=require('./flows.cjs');
+const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
 function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().trim(); }
 function matchIntent(message, rules = [], {first=false}={}) {
   const input = normalize(message);
@@ -30,9 +31,10 @@ function validateRules(rules) {
     if(!Array.isArray(exclusions)||exclusions.length>100||exclusions.some(k=>typeof k!=='string'||!normalize(k)))throw Error('无效排除词');
     if(['welcome','fallback'].includes(r.mode)){if(special.has(r.mode))throw Error('欢迎及默认规则各只能有一条');special.add(r.mode);}
     const mediaId=r.mediaId??'';
-    if(typeof mediaId!=='string'||(mediaId&&!/^[0-9a-f-]{36}$/.test(mediaId))||(mediaId&&(r.steps?.length||r.reply.length>1024)))throw Error('附件规则仅支持单轮回复，说明最多 1024 字符');
+    if(typeof mediaId!=='string'||(mediaId&&!/^[0-9a-f-]{36}$/.test(mediaId))||(mediaId&&r.reply.length>1024))throw Error('附件说明最多 1024 字符');
     ids.add(r.id);
-    return {...validateFlow(r),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
+    const rule={...validateFlow(r),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
+    const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
   });
 }
-module.exports = {matchIntent, validateRules};
+module.exports = {matchIntent, validateRules, mediaIds};

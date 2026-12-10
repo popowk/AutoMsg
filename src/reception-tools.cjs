@@ -13,7 +13,7 @@ function simulate(rules,messages){
   if(!plan){const match=matchIntent(message,rules,{first:i===0});rule=rules.find(r=>r.id===match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reply:plan.reply,mediaId:rule.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,intent:rule.intent,reply:plan.reply,mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }
