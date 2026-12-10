@@ -1,8 +1,9 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let setup=false,rules=[],account='',dirty=false,refreshing=false;
-async function api(path,data){
-  const response=await fetch('/api/'+path+(account?'?account='+encodeURIComponent(account):''),data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0;
+async function api(path,data,params={}){
+  const query=new URLSearchParams(params);if(account)query.set('account',account);
+  const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const value=await response.json();
   if(!response.ok)throw Error(value.error||'请求失败');
   return value;
@@ -38,8 +39,19 @@ function render(){
       field(block,'问题',step.question,v=>step.question=v,'textarea');
       const label=document.createElement('label');label.textContent='回答类型';const kind=document.createElement('select');
       for(const [v,t] of [['text','文本'],['number','正整数'],['choice','选择题']])kind.add(new Option(t,v));
-      kind.value=step.type;kind.onchange=()=>{dirty=true;step.type=kind.value;render();};label.append(kind);block.append(label);
-      if(step.type==='choice')field(block,'选项（逗号分隔）',(step.choices||[]).join(', '),v=>step.choices=v.split(/[,，]/).map(s=>s.trim()).filter(Boolean));
+      kind.value=step.type;kind.onchange=()=>{dirty=true;step.type=kind.value;if(step.type!=='choice')step.branches=[];render();};label.append(kind);block.append(label);
+      if(step.type==='choice'){
+        field(block,'选项（逗号分隔）',(step.choices||[]).join(', '),v=>step.choices=v.split(/[,，]/).map(s=>s.trim()).filter(Boolean));
+        step.branches??=[];
+        for(const [k,b] of step.branches.entries()){
+          field(block,'匹配答案',b.answer,v=>b.answer=v);
+          const label=document.createElement('label');label.textContent='跳转到';const target=document.createElement('select');
+          target.add(new Option('结束流程','@end'));for(const dest of r.steps.slice(j+1))if(dest.field)target.add(new Option(dest.field,dest.field));
+          target.value=b.target;target.onchange=()=>{dirty=true;b.target=target.value;};label.append(target);block.append(label);
+          const rm=document.createElement('button');rm.textContent='删除条件';rm.onclick=()=>{dirty=true;step.branches.splice(k,1);render();};block.append(rm);
+        }
+        const add=document.createElement('button');add.textContent='添加条件跳转';add.onclick=()=>{dirty=true;step.branches.push({answer:'',target:'@end'});render();};block.append(add);
+      }
       const remove=document.createElement('button');remove.textContent='删除步骤 '+(j+1);remove.onclick=()=>{dirty=true;r.steps.splice(j,1);render();};block.append(remove);steps.append(block);
     });
     const addStep=document.createElement('button');addStep.textContent='添加问答步骤';addStep.onclick=()=>{dirty=true;r.steps.push({field:'',question:'',type:'text',choices:[]});render();};steps.append(addStep);node.append(steps);
@@ -64,17 +76,49 @@ $('add').onclick=()=>{dirty=true;rules.push({id:Date.now().toString(36)+Math.ran
 $('save').onclick=action(async()=>{await api('rules',{rules});dirty=false;$('error').textContent='已保存';});
 $('preview-form').onsubmit=action(async()=>{const r=await api('preview',{message:$('message').value});$('result').textContent=r.match?'意向：'+r.match.intent+'\n回复：'+r.match.reply:'无匹配规则';});
 async function loadWA(){const w=await api('whatsapp');$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
-async function loadInbox(){if(refreshing)return;refreshing=true;const selected=account;try{const data=await api('inbox');if(selected!==account)return;$('counts').textContent=data.counts.map(x=>x.state+': '+x.total).join(' · ')||'暂无消息';$('contacts').replaceChildren();$('messages').replaceChildren();
-  for(const c of data.contacts){const row=document.createElement('div');row.className='entry';const s=document.createElement('span');s.textContent=c.name+' · '+c.phone+' · '+(c.intent||'未分类')+' · '+({normal:'普通',medium:'中意向',high:'高意向'}[c.level]||'普通');const b=document.createElement('button');b.textContent=c.paused?'恢复自动回复':'人工接管';b.onclick=action(async()=>{await api('pause',{phone:c.phone,paused:!c.paused});await loadInbox();});const fields=JSON.parse(c.fields||'[]');if(fields.length){const detail=document.createElement('small');detail.textContent=fields.map(x=>x.field+'：'+x.value).join(' · ')+(c.completed?' · 已完成':' · 收集中');s.append(document.createElement('br'),detail);}row.append(s,b);$('contacts').append(row);}
-  for(const m of data.messages){const row=document.createElement('div');row.className='entry';const s=document.createElement('span');s.textContent=m.name+' · '+m.body+' → '+(m.reply||'未回复')+' · '+m.state+(m.notification_state?' · 通知 '+m.notification_state:'');row.append(s);$('messages').append(row);}
-  }finally{refreshing=false;}
+async function loadStats(){
+ const current=account,data=await api('stats');if(current!==account)return;const box=$('stats');box.replaceChildren();
+ const table=document.createElement('table'),head=document.createElement('tr');for(const text of ['周期','客户','消息','自动回复','人工回复','异常']){const th=document.createElement('th');th.textContent=text;head.append(th);}table.append(head);
+ for(const [key,label] of Object.entries({all:'总计',today:'今日',week:'本周',lastWeek:'上周',month:'本月',lastMonth:'上月'})){const d=data[key]||{},row=document.createElement('tr');for(const value of [label,d.customers||0,d.messages||0,d.automatic||0,d.manual||0,d.errors||0]){const td=document.createElement('td');td.textContent=value;row.append(td);}table.append(row);}box.append(table);
 }
+async function loadInbox(){
+ if(refreshing)return;refreshing=true;const current=account,seq=++epoch;
+ try{
+  const [data,search]=await Promise.all([api('inbox'),api('customers',undefined,{q:$('customer-search').value})]);if(current!==account||seq!==epoch)return;
+  $('counts').textContent=data.counts.map(x=>x.state+': '+x.total).join(' · ')||'暂无消息';$('contacts').replaceChildren();$('messages').replaceChildren();
+  for(const c of search.contacts){
+   const row=document.createElement('div');row.className='entry';
+   const b=document.createElement('button');b.className='contact-button';b.textContent=c.name+' · '+c.phone+' · '+(c.intent||'未分类')+' · '+({normal:'普通',medium:'中意向',high:'高意向'}[c.level]||'普通');b.onclick=action(async()=>{selectedCustomer=c.phone;await loadConversation();});
+   const p=document.createElement('button');p.textContent=c.paused?'恢复自动回复':'人工接管';p.onclick=action(async()=>{await api('pause',{phone:c.phone,paused:!c.paused});await loadInbox();});
+   row.append(b,p);const fields=JSON.parse(c.fields||'[]');if(fields.length){const el=document.createElement('small');el.textContent=fields.map(x=>x.field+'：'+x.value).join(' · ');row.append(el);}$('contacts').append(row);
+  }
+  if(selectedCustomer)await loadConversation();else for(const m of data.messages){const row=document.createElement('div');row.className='entry';row.textContent=m.name+' · '+m.body+' → '+(m.reply||'未回复')+' · '+m.state+(m.notification_state?' · 通知 '+m.notification_state:'');$('messages').append(row);}
+ }finally{refreshing=false;}
+}
+async function loadConversation(){
+ const current=account,phone=selectedCustomer;if(!phone)return;
+ const data=await api('conversation',undefined,{phone});if(current!==account||phone!==selectedCustomer)return;
+ $('conversation').hidden=false;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+phone;
+ const history=$('chat-history');history.replaceChildren();const items=[];
+ for(const m of data.inbound){items.push({time:m.received,text:m.body||'非文本消息',kind:'incoming'});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+m.state,kind:'outgoing'});}
+ for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+m.state,kind:'outgoing'});
+ for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;history.append(el);}
+ $('manual-form').hidden=!data.customer.paused;$('reply-hint').textContent=data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';
+}
+let searchTimer;
+$('customer-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInbox().catch(()=>{}),250);};
+$('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,phone=selectedCustomer,current=account;if(!text.trim())return;const b=$('manual-form').querySelector('button');b.disabled=true;
+ try{const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const r=await api('reply',{phone,text,id});
+ if(current!==account||phone!==selectedCustomer)return;if(r.state==='sent')$('manual-text').value='';$('error').textContent=r.state==='sent'?'已发送':'发送状态：'+r.state+'，请勿重复发送。';await loadConversation();}finally{b.disabled=false;}
+});
+$('check-account').onclick=action(async()=>{const r=await api('account-check',{});$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接失败 · '+(r.status||'网络异常');});
+$('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
 $('wa-form').onsubmit=action(async()=>{const result=await api('whatsapp',{label:$('wa-label').value,phone:$('wa-phone').value,version:$('wa-version').value,token:$('wa-token').value,secret:$('wa-secret').value,verifyToken:$('wa-verify').value,enabled:$('wa-enabled').checked});account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';});
 $('refresh-inbox').onclick=action(loadInbox);
 async function loadNotification(){const n=await api('notification');$('notify-url').value='';$('notify-format').value=n.format;$('notify-enabled').checked=n.enabled;$('notify-status').textContent=n.configured?'已配置地址。启用后会将客户姓名、号码和消息发送到该地址。':'尚未配置。';}
 $('notification-form').onsubmit=action(async()=>{await api('notification',{url:$('notify-url').value,format:$('notify-format').value,enabled:$('notify-enabled').checked});await loadNotification();$('error').textContent='已保存';});
 $('notify-clear').onclick=action(async()=>{await api('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
-function tab(name){for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
+function tab(name){if(name==='overview'&&!$('dashboard').hidden)loadStats().catch(()=>{});for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
 async function loadAccounts(){
   const old=account;account='';
@@ -84,7 +128,7 @@ async function loadAccounts(){
   if(!list.some(a=>a.phone===account))account=list[0]?.phone||'';
   sel.value=account;
 }
-async function loadAccount(){rules=(await api('rules')).rules;dirty=false;render();await loadWA();await loadInbox();}
+async function loadAccount(){selectedCustomer='';epoch++;$('conversation').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();rules=(await api('rules')).rules;dirty=false;render();await loadWA();await loadInbox();await loadStats();
 async function choose(id){if(dirty&&!confirm('未保存的规则将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;await loadAccount();if(!id)tab('accounts');}
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));

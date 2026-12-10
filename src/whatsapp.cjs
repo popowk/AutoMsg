@@ -4,6 +4,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {matchIntent}=require('./rules.cjs');
 const {start,advance}=require('./flows.cjs');
 const {sendNotification}=require('./notifications.cjs');
+const {createWorkbench}=require('./workbench.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 function verifySignature(raw,signature,secret){return !!secret&&equal(signature,'sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex'));}
 function extract(payload,phone){
@@ -36,9 +37,10 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const saveFlow=db.prepare('INSERT INTO flows(phone,state) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET state=excluded.state');
   const saveLead=db.prepare('INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const pauseContact=db.prepare('UPDATE contacts SET paused=? WHERE phone=?');
-  let running=false,notifying=false,closed=false;
+  const workbench=createWorkbench(db,{getSettings,fetchImpl,now});
+  let running=false,notifying=false,closed=false,dbClosed=false;
   const queueNotification=db.prepare("INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
-  const finish=()=>{if(closed&&!running&&!notifying)db.close();};
+  const finish=()=>{if(closed&&!running&&!notifying&&!workbench.active()&&!dbClosed){dbClosed=true;db.close();}};
   async function notify(){
     if(notifying||closed)return;notifying=true;
     try{
@@ -113,6 +115,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       }
     }finally{running=false;finish();}
   }
-  return {enqueue,drain,summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
+  return {enqueue,drain,conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
