@@ -25,3 +25,12 @@ test('stage, rollback failed trial, activate new version and reject corrupted ca
  fs.writeFileSync(path.join(root,v+'.bundle'),'corrupt');assert.equal(create().boot().version,'0.1.1');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('HTTPS mirror fallback retains GitHub digest validation',async()=>{
+ const {proxyURL}=require('../src/proxy.cjs');
+ assert.equal(proxyURL('https://mirror.example/proxy'),'https://mirror.example/proxy/');
+ for(const url of ['http://mirror.example','https://127.0.0.1','https://user:pass@mirror.example','https://mirror.example/?x=1'])assert.throws(()=>proxyURL(url));
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-mirror-'));const bytes=pack('0.1.2');let calls=[];
+ const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('network');return new Response(bytes);};
+ try{const h=createHot({root,trust,installed:'0.1.1',fetchImpl});assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.match(calls[2],/^https:\/\/mirror\.example\/https:\/\/github\.com\/popowk\/AutoMsg/);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});

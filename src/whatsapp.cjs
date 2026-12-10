@@ -84,7 +84,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       for(;;){
         if(closed)break;
         const m=db.prepare("SELECT * FROM messages WHERE state='pending' ORDER BY received,id LIMIT 1").get();if(!m)break;
-        const s=getSettings(),c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(m.phone);
+        const s=getSettings(),c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(m.phone);if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
         const set=(state,intent='',reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
         if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){db.prepare('UPDATE contacts SET opted_out=1,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_out');continue;}
         if(/^(start|subscribe|重新订阅)$/i.test(m.body.trim())&&c.opted_out){db.prepare('UPDATE contacts SET opted_out=0,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_in');continue;}

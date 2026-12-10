@@ -7,9 +7,8 @@ function parse(msg,lib){
  const r=/^(\d{5,25})@(s\.whatsapp\.net|lid)$/.exec(remote);if(!r||(r[2]!=='lid'&&r[1].length>20))return null;
  const from=r[2]==='lid'?'lid:'+r[1]:r[1];
  const ts=Number(msg.messageTimestamp)*1000;if(!Number.isFinite(ts)||ts<=0)return null;
- const content=m.ephemeralMessage?.message||m.viewOnceMessage?.message||m;
- // Do not retain view-once media.
- const viewOnce=!!(m.viewOnceMessage||m.viewOnceMessageV2||m.viewOnceMessageV2Extension);
+ const content=m.ephemeralMessage?.message||m;
+ const viewOnce=!!(content.viewOnceMessage||content.viewOnceMessageV2||content.viewOnceMessageV2Extension);if(viewOnce)return null;
  const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
  const type=types.find(t=>content[t]),item=type?content[type]:null;
  const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
@@ -27,13 +26,13 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
  function stop(id){const s=get(id);s.epoch++;clearTimeout(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}onChange(id);}
  async function start(id,reset=false){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
-  const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;
+  const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
   if(reset)s.attempts=0;clearTimeout(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
    const {state,saveCreds}=await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
-   const make=lib.default||lib.makeWASocket;
+   const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,logger:lib.logger});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
@@ -59,8 +58,8 @@ function createNative({root,load,onMessage,onChange=()=>{}}){
  async function action(id,command){
   const s=get(id);
   if(command==='start'||command==='create')await start(id,true);
-  else if(command==='restart'){stop(id);await start(id,true);}
-  else if(command==='stop')stop(id);
+  else if(command==='restart'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);await start(id,true);}
+  else if(command==='stop'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);}
   else if(command==='logout'){
    if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
    const socket=s.socket;s.epoch++;clearTimeout(s.timer);s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);

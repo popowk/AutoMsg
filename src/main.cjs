@@ -60,10 +60,10 @@ async function check(){
  if(busy||quitting)return;busy=true;status('检查中');
  try{
   if(hot){
-   const result=await hot.check(runtimeVersion,service?.getChannel()||'preview');
+   const result=await hot.check(runtimeVersion,service?.getChannel()||'preview',service?.getProxy?.()||'');
    if(result.state==='staged'){scheduleRestart(result.version,result.channel);return;}
    if(result.state==='current'){status('已是最新版');return;}
-   if(result.state==='full_required'&&!updater){status('需要完整安装包',{version:result.version});return;}
+   if(result.state==='full_required'&&(!updater||service?.getChannel()==='preview')){status('需要完整安装包',{version:result.version});return;}
   }
   if(updater)await updater.checkForUpdates();
   else status(app.isPackaged?'热更新暂不可用':'开发模式');

@@ -16,13 +16,13 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,onChange=
   const list=()=>getConfig().accounts;
   const find=phone=>list().find(a=>a.phone===phone);
   const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,emit:onChange});
-  const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,onChange,onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
+  const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,onChange:phone=>{onChange(phone);const a=find(phone);if(a&&!a.archived&&native.status(phone).ok)service(phone).recover();},onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
   function service(phone){
     const a=find(phone);
     if(!a)throw Error('账号不存在');
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
-      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:asset=>native.download(phone,asset)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
+      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:asset=>native.download(phone,asset)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
       getNotification:()=>find(phone)?.archived?null:getConfig().notification,account:phone,onChange:()=>onChange(phone),...(fetchImpl?{fetchImpl}:{}),
     }));
     return services.get(phone);
@@ -62,7 +62,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,onChange=
   }
   function archive(phone,archived){
     const a=find(phone);if(!a||typeof archived!=='boolean')throw Error('无效账号');
-    const instance=services.get(phone);if(!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
+    const instance=services.get(phone);if(!native.idle()||!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
     save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,archived,enabled:false,nativeRunning:false,...(x.gateway?{gateway:{...x.gateway,autoReconnect:false}}:{})}:x)});
     if(!archived)monitor.activate(phone);onChange(phone);
@@ -74,7 +74,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,onChange=
     const rules=[...a.rules];for(const r of result.rules){if(ids.has(r.id)||(['welcome','fallback'].includes(r.mode)&&special.has(r.mode)))continue;rules.push({...r,enabled:false});if(['welcome','fallback'].includes(r.mode))special.add(r.mode);}
     setRules(phone,rules);onChange(phone);return {restored:result.restored,addedRules:rules.length-a.rules.length,skippedRules:result.rules.length-(rules.length-a.rules.length)+result.skippedRules};
   }
-  function recover(){for(const a of list())if(!a.archived)try{service(a.phone).recover();if(a.kind==='native'&&a.nativeRunning)void native.start(a.phone).catch(()=>{});}catch{console.error('AutoMsg account recovery failed');}}
+  function recover(){for(const a of list())if(!a.archived)try{if(a.kind==='native'){if(a.nativeRunning)void native.start(a.phone).catch(()=>{});}else service(a.phone).recover();}catch{console.error('AutoMsg account recovery failed');}}
   function setRules(phone,rules){
     const a=find(phone);
     if(!a)throw Error('账号不存在');

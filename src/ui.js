@@ -197,9 +197,10 @@ function connectEvents(){
  stream.onerror=()=>{if(events!==stream)return;live=false;$('live-status').textContent='重连中 · 定时补偿';};
 }
 async function loadUpdateProgress(){const r=await api('status');$('update-live').textContent='当前 '+r.version+' · '+r.update.state+(r.update.version?' · '+r.update.version:'');}
-async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';await loadUpdateProgress();}
-$('save-update-channel').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value});$('error').textContent='已保存';});
-$('check-update').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value});const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}});
+async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('update-proxy').value=r.proxy||'';$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';await loadUpdateProgress();}
+$('system-diagnostics').onclick=action(async()=>downloadJson('automsg-diagnostics.json',await api('system-diagnostics')));
+$('save-update-channel').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value,proxy:$('update-proxy').value.trim()});$('error').textContent='已保存';});
+$('check-update').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value,proxy:$('update-proxy').value.trim()});const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}});
 let previewURL='',qrURL='';
 function showGatewayFields(){
  const gateway=$('wa-kind').value==='gateway',native=$('wa-kind').value==='native';$('cloud-fields').hidden=gateway||native;$('gateway-fields').hidden=!gateway;$('native-hint').hidden=!native;$('gateway-controls').hidden=!(gateway||native)||!account;$('gateway-compose').hidden=!gateway;
@@ -210,9 +211,10 @@ function showGatewayFields(){
 $('wa-kind').onchange=showGatewayFields;
 for(const btn of document.querySelectorAll('[data-gateway]'))btn.onclick=action(async()=>{const command=btn.dataset.gateway;if(command==='logout'&&!confirm('退出 WhatsApp 扫码会话？'))return;const current=account,r=await api('gateway-action',{command});if(current===account)$('gateway-state').textContent=r.ok?'操作已提交':'操作失败 HTTP '+r.status;});
 $('gateway-compose').onclick=action(async()=>{if(!confirm('部署文件包含当前网关 API 密钥，请妥善保管。下载后在该目录运行 docker compose -f compose.json up -d。'))return;downloadJson('compose.json',await api('gateway-compose'));});
-async function showGatewayStatus(){if(!account||!['native','gateway'].includes($('wa-kind').value)||$('gateway-controls').hidden||document.querySelector('[data-panel="accounts"]').hidden)return;const current=account,r=await api('gateway-monitor');if(current===account){$('gateway-state').textContent='状态：'+r.state+(r.lastRestart?' · 重连 '+r.lastRestart:'');if(r.state==='WORKING')$('gateway-qr-image').hidden=true;}}
+async function showGatewayStatus(){if(!account||!['native','gateway'].includes($('wa-kind').value)||$('gateway-controls').hidden||document.querySelector('[data-panel="accounts"]').hidden)return;const current=account,r=await api('gateway-monitor');if(current===account){$('gateway-state').textContent='状态：'+r.state+(r.lastRestart?' · 重连 '+r.lastRestart:'');if(r.state==='WORKING')$('gateway-qr-image').hidden=true;else if(r.state==='SCAN_QR_CODE')await showQR().catch(()=>{});}}
 setInterval(()=>{showGatewayStatus().catch(()=>{});},10000);
-$('gateway-qr').onclick=action(async()=>{const current=account,r=await fetch('/api/gateway-qr?'+new URLSearchParams({account}));if(!r.ok)throw Error('二维码暂不可用，请先创建或启动会话');const b=await r.blob();if(current!==account)return;if(qrURL)URL.revokeObjectURL(qrURL);qrURL=URL.createObjectURL(b);$('gateway-qr-image').src=qrURL;$('gateway-qr-image').hidden=false;});
+async function showQR(){const current=account,r=await fetch('/api/gateway-qr?'+new URLSearchParams({account}));if(!r.ok)throw Error('二维码暂不可用，请先创建或启动会话');const b=await r.blob();if(current!==account)return;if(qrURL)URL.revokeObjectURL(qrURL);qrURL=URL.createObjectURL(b);$('gateway-qr-image').src=qrURL;$('gateway-qr-image').hidden=false;}
+$('gateway-qr').onclick=action(showQR);
 async function previewFile(url,name){
  const current=account,r=await fetch(url);if(!r.ok)throw Error('附件不可用');const b=await r.blob();if(current!==account)return;
  if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(b);const root=$('preview-content');root.replaceChildren();$('preview-title').textContent=name;
