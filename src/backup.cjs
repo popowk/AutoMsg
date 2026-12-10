@@ -52,7 +52,7 @@ function createBackups(db,{root,account,now=Date.now}){
     restored+=Number(db.prepare('INSERT OR IGNORE INTO main.'+table+'('+common.join(',')+') SELECT '+expr.join(',')+' FROM recovery.'+table).run().changes);
    }
    // A restored contact remains in its previous paused state; opt-outs must never be undone.
-   if(columns('contacts').includes('opted_out'))db.exec("UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM recovery.contacts WHERE opted_out=1)");
+   if(columns('contacts').includes('opted_out'))db.exec("UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM recovery.contacts WHERE opted_out=1) AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.phone=contacts.phone AND m.state='opted_in' AND m.received>(SELECT COALESCE(MAX(r.received),0) FROM recovery.messages r WHERE r.phone=m.phone AND r.state='opted_out'))");
    const available=new Set(db.prepare('SELECT id FROM media').all().map(r=>r.id));
    const compatible=rules.filter(r=>mediaIds(r).every(id=>available.has(id)));
    db.exec('COMMIT');begun=false;

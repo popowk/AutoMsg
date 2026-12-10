@@ -37,8 +37,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS flows(phone TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leads(phone TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT 'normal', fields TEXT NOT NULL DEFAULT '[]', completed INTEGER NOT NULL DEFAULT 0);");
-  if(!db.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='opted_out'))db.exec('ALTER TABLE contacts ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0');
-  db.exec("DELETE FROM flows WHERE phone IN (SELECT phone FROM contacts WHERE paused=1); UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM messages m WHERE m.state='opted_out' AND NOT EXISTS(SELECT 1 FROM messages later WHERE later.phone=m.phone AND later.received>m.received AND later.state='opted_in'))");
+  if(!db.prepare('PRAGMA table_info(contacts)').all().some(c=>c.name==='opted_out')){db.exec("BEGIN IMMEDIATE; ALTER TABLE contacts ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0; UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='opted_out'); COMMIT;");}
+  db.exec('DELETE FROM flows WHERE phone IN (SELECT phone FROM contacts WHERE paused=1)');
   const readFlow=db.prepare('SELECT state FROM flows WHERE phone=?');
   const clearFlow=db.prepare('DELETE FROM flows WHERE phone=?');
   const saveFlow=db.prepare('INSERT INTO flows(phone,state) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET state=excluded.state');
@@ -97,7 +97,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         const continuation=state&&current?advance(current,state,m.body,now()):null;
         if(existing&&!continuation)clearFlow.run(m.phone);
         const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules,{first:db.prepare('SELECT COUNT(*) AS n FROM messages WHERE phone=? AND (received<? OR (received=? AND id<?))').get(m.phone,m.received,m.received,m.id).n===0});
-        if(!s?.enabled||c.paused){
+        if(!s?.enabled||s.archived||c.paused){
           if(match&&!c.paused)db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',match?.intent||'');continue;
         }
@@ -121,7 +121,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);continue;}
         set('sending',match.intent,reply);
         try{
-          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused&&!!getSettings()?.enabled});
+          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused&&!!getSettings()?.enabled&&!getSettings()?.archived});
           if(result.cancelled){set('paused',match.intent,reply);continue;}
           if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);continue;}
           const id=result.id;

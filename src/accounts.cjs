@@ -30,14 +30,14 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
     if(selected&&!previous)throw Error('账号不存在');
     if(input.kind==='gateway'){
       if(previous&&previous.kind!=='gateway')throw Error('不可修改接入类型');
-      const g=gateway.validate(input,previous?.gateway);
+      const g=gateway.validate(input,previous?.gateway);if(previous?.archived)g.autoReconnect=false;
       if(previous&&(g.port!==previous.gateway.port||g.session!==previous.gateway.session))throw Error('请新增账号，避免不同会话混用历史记录');
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.port===g.port&&a.gateway.session===g.session))throw Error('网关会话已存在');
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.secret===g.secret))throw Error('每个网关账号需使用独立回调密钥');
       if(!previous&&list().length>=50)throw Error('账号数量过多');
       let phone=previous?.phone;
       if(!phone){do{phone='99'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}
-      const a={phone,kind:'gateway',gateway:g,enabled:input.enabled===true,label:String(input.label||g.session).slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
+      const a={phone,kind:'gateway',gateway:g,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||g.session).slice(0,100),rules:previous?.rules||structuredClone(config.rules),legacy:false,archived:!!previous?.archived};
       save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});monitor.reset(phone);monitor.activate(phone);return publicAccount(a);
     }
     if(previous?.kind==='gateway')throw Error('不可修改接入类型');
@@ -46,13 +46,13 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
     if(!previous&&find(settings.phone))throw Error('号码 ID 已存在');
     if(!previous&&list().length>=50)throw Error('账号数量过多');
     const label=String(input.label||previous?.label||settings.phone).trim().slice(0,100);
-    const account={...settings,label,rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
+    const account={...settings,enabled:!previous?.archived&&settings.enabled,label,rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
     save({...config,accounts:previous?list().map(a=>a.phone===selected?account:a):[...list(),account]});
     return publicAccount(account);
   }
   function archive(phone,archived){
     const a=find(phone);if(!a||typeof archived!=='boolean')throw Error('无效账号');
-    const instance=services.get(phone);if(instance&&!instance.idle())throw Error('账号正在处理消息，请稍后操作');
+    const instance=services.get(phone);if(!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
     monitor.reset(phone);
     save({...getConfig(),accounts:list().map(x=>x.phone===phone?{...x,archived,enabled:false,...(x.gateway?{gateway:{...x.gateway,autoReconnect:false}}:{})}:x)});
     if(!archived)monitor.activate(phone);onChange(phone);
@@ -86,7 +86,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
     return true;
   }
   async function gatewayAction(phone,command,callback){
-    const a=find(phone);if(a?.kind!=='gateway')throw Error('非扫码账号');
+    const a=find(phone);if(a?.kind!=='gateway')throw Error('非扫码账号');if(a.archived&&!['stop','logout'].includes(command))throw Error('账号已归档');
     if(command==='stop'||command==='logout'){
       const config=getConfig();save({...config,accounts:list().map(x=>x.phone===phone?{...x,gateway:{...x.gateway,autoReconnect:false}}:x)});
       monitor.reset(phone);
