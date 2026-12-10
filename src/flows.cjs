@@ -1,0 +1,47 @@
+'use strict';
+const {createHash}=require('node:crypto');
+const normalize=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+function validateFlow(rule){
+  const steps=rule.steps??[];
+  if(!Array.isArray(steps)||steps.length>20)throw Error('问答步骤无效');
+  const keys=new Set();
+  const cleaned=steps.map(s=>{
+    if(!s||typeof s.field!=='string'||!s.field.trim()||s.field.length>60||keys.has(s.field.trim())||typeof s.question!=='string'||!s.question.trim()||s.question.length>2000||!['text','number','choice'].includes(s.type))throw Error('问答步骤无效');
+    const choices=s.choices??[];
+    if(!Array.isArray(choices)||choices.length>20||choices.some(c=>typeof c!=='string'||!c.trim()||c.length>120)||new Set(choices.map(normalize)).size!==choices.length|| (s.type==='choice'&&choices.length<2))throw Error('选项无效');
+    keys.add(s.field.trim());
+    return {field:s.field.trim(),question:s.question.trim(),type:s.type,choices:s.type==='choice'?choices.map(c=>c.trim()):[]};
+  });
+  const completion=rule.completion??'';
+  if(typeof completion!=='string'||completion.length>2000)throw Error('结束话术无效');
+  const level=rule.level??'normal';
+  if(!['normal','medium','high'].includes(level))throw Error('意向级别无效');
+  return {steps:cleaned,completion:completion.trim(),handoff:rule.handoff===true,level};
+}
+function fingerprint(rule){return createHash('sha256').update(JSON.stringify([rule.id,rule.intent,rule.reply,rule.steps,rule.completion,rule.handoff,rule.level])).digest('hex');}
+function question(step){
+  return step.question+(step.type==='choice'?'\n'+step.choices.map((c,i)=>(i+1)+'. '+c).join('\n'):'');
+}
+function answer(step,body){
+  const v=String(body).trim();
+  if(!v||v.length>2000)return null;
+  if(step.type==='number')return /^\d{1,12}$/.test(v)&&Number(v)>0?String(Number(v)):null;
+  if(step.type==='choice'){
+    if(/^\d{1,2}$/.test(v)&&step.choices[Number(v)-1])return step.choices[Number(v)-1];
+    return step.choices.find(c=>normalize(c)===normalize(v))??null;
+  }
+  return v;
+}
+function start(rule,clock,account){
+  if(!rule?.steps?.length)return {reply:rule?.reply||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
+  return {reply:[rule.reply,question(rule.steps[0])].filter(Boolean).join('\n\n'),state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account},fields:[],done:false,handoff:false};
+}
+function advance(rule,state,body,clock){
+  if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
+  const step=rule.steps[state.index],value=answer(step,body);
+  if(value===null)return {reply:'Please provide a valid answer.\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
+  const fields=[...state.fields,{field:step.field,value}],index=state.index+1;
+  if(index===rule.steps.length)return {reply:rule.completion||'',state:null,fields,done:true,handoff:!!rule.handoff};
+  return {reply:question(rule.steps[index]),state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
+}
+module.exports={validateFlow,start,advance};

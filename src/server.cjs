@@ -6,6 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
+const {start,advance}=require('./flows.cjs');
 const {verifySignature,extract,validateSettings,publicSettings,createReception,equal}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
 const scrypt = promisify(crypto.scrypt);
@@ -139,7 +140,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
         if(typeof message!=='string') return json(res,400,{error:'无效消息'});
-        return json(res,200,{match:matchIntent(message,config.rules)});
+        const match=matchIntent(message,config.rules);
+        const rule=config.rules.find(r=>r.id===match?.id);
+        return json(res,200,{match:match?{...match,reply:start(rule,Date.now(),'preview').reply}:null});
       }
       return json(res,404,{error:'接口不存在'});
     } catch(e) {

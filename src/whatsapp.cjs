@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {matchIntent}=require('./rules.cjs');
+const {start,advance}=require('./flows.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 function verifySignature(raw,signature,secret){return !!secret&&equal(signature,'sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex'));}
@@ -29,6 +30,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,fet
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE messages SET state='interrupted' WHERE state IN ('pending','sending');");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state IN ('pending','sending');");
+  db.exec("CREATE TABLE IF NOT EXISTS flows(phone TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leads(phone TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT 'normal', fields TEXT NOT NULL DEFAULT '[]', completed INTEGER NOT NULL DEFAULT 0);");
+  const readFlow=db.prepare('SELECT state FROM flows WHERE phone=?');
+  const clearFlow=db.prepare('DELETE FROM flows WHERE phone=?');
+  const saveFlow=db.prepare('INSERT INTO flows(phone,state) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET state=excluded.state');
+  const saveLead=db.prepare('INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
+  const pauseContact=db.prepare('UPDATE contacts SET paused=? WHERE phone=?');
   let running=false,notifying=false,closed=false;
   const queueNotification=db.prepare("INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
   const finish=()=>{if(closed&&!running&&!notifying)db.close();};
@@ -65,26 +72,47 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,fet
         const m=db.prepare("SELECT * FROM messages WHERE state='pending' ORDER BY received,id LIMIT 1").get();if(!m)break;
         const s=getSettings(),c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(m.phone);
         const set=(state,intent='',reply='',id='',error='')=>update.run(state,intent,reply,id,error,m.id);
-        if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){db.prepare('UPDATE contacts SET paused=1 WHERE phone=?').run(m.phone);set('opted_out');continue;}
+        if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){pauseContact.run(1,m.phone);clearFlow.run(m.phone);set('opted_out');continue;}
         if(!m.body){set('unsupported');continue;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');continue;}
-        const match=matchIntent(m.body,getRules());
-        if(match)db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
-        if(!s?.enabled||c.paused){set(c.paused?'paused':'disabled',match?.intent||'');continue;}
-        if(!match?.reply?.trim()){set('unmatched',match?.intent||'');continue;}
-        const reply=match.reply.slice(0,4096);
-        if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',match.intent,reply);continue;}
+        const rules=getRules(),existing=readFlow.get(m.phone);
+        const state=existing?JSON.parse(existing.state):null;
+        const current=state&&state.account===s?.phone?rules.find(r=>r.id===state.ruleId):null;
+        const continuation=state&&current?advance(current,state,m.body,now()):null;
+        if(existing&&!continuation)clearFlow.run(m.phone);
+        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules);
+        if(!s?.enabled||c.paused){
+          if(match&&!c.paused)db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
+          set(c.paused?'paused':'disabled',match?.intent||'');continue;
+        }
+        const rule=continuation?current:rules.find(r=>r.id===match?.id);
+        if(!rule){set('unmatched');continue;}
+        const plan=continuation||start(rule,now(),s.phone);
+        db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+        const commitPlan=()=>{
+          // An administrator may pause the customer while an outbound request is in flight.
+          if(db.prepare('SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
+          if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
+          if(rule.steps?.length)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
+          else db.prepare("INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
+          if(plan.handoff)pauseContact.run(1,m.phone);
+        };
+        const reply=plan.reply.slice(0,4096);
+        if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);continue;}
+        if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);continue;}
         set('sending',match.intent,reply);
         try{
           const response=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',to:m.phone,type:'text',text:{body:reply}}),signal:AbortSignal.timeout(15000)});
           const value=await response.json();
           if(!response.ok){set('failed',match.intent,reply,'','HTTP '+response.status);continue;}
           const id=value?.messages?.[0]?.id;
+          if(id)commitPlan();
+          else if(rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'');
-        }catch{set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
+        }catch{if(rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
       }
     }finally{running=false;finish();}
   }
-  return {enqueue,drain,summary:()=>({contacts:db.prepare('SELECT * FROM contacts ORDER BY updated DESC LIMIT 200').all(),messages:db.prepare('SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200').all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>db.prepare('UPDATE contacts SET paused=? WHERE phone=?').run(paused?1:0,phone),close:()=>{closed=true;finish();}};
+  return {enqueue,drain,summary:()=>({contacts:db.prepare('SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200').all(),messages:db.prepare('SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200').all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};

@@ -1,4 +1,5 @@
 'use strict';
+const {validateFlow}=require('./flows.cjs');
 function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().trim(); }
 function matchIntent(message, rules = []) {
   const input = normalize(message);
@@ -8,7 +9,7 @@ function matchIntent(message, rules = []) {
     if(exclusions.some(t=>input.includes(t)))continue;
     const matches=t=>rule.mode==='exact'?input===t:input.includes(t);
     if (terms.length && (rule.mode==='all'?terms.every(matches):terms.some(matches))) {
-      return { id: rule.id, intent: rule.intent, reply: rule.reply };
+      return { id: rule.id, intent: rule.intent, reply: rule.reply, level:rule.level||'normal' };
     }
   }
   return null;
@@ -25,7 +26,7 @@ function validateRules(rules) {
     const exclusions=r.exclusions??[];
     if(!Array.isArray(exclusions)||exclusions.length>100||exclusions.some(k=>typeof k!=='string'||!normalize(k)))throw Error('无效排除词');
     ids.add(r.id);
-    return {id:r.id,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
+    return {...validateFlow(r),id:r.id,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
   });
 }
 module.exports = {matchIntent, validateRules};
