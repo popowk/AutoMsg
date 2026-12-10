@@ -82,7 +82,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         const current=state&&state.account===s?.phone?rules.find(r=>r.id===state.ruleId):null;
         const continuation=state&&current?advance(current,state,m.body,now()):null;
         if(existing&&!continuation)clearFlow.run(m.phone);
-        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules);
+        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:matchIntent(m.body,rules,{first:db.prepare('SELECT COUNT(*) AS n FROM messages WHERE phone=? AND (received<? OR (received=? AND id<?))').get(m.phone,m.received,m.received,m.id).n===0});
         if(!s?.enabled||c.paused){
           if(match&&!c.paused)db.prepare('UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',match?.intent||'');continue;
@@ -115,6 +115,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       }
     }finally{running=false;finish();}
   }
-  return {enqueue,drain,conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
+  return {enqueue,drain,conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,profile:workbench.profile,diagnostics:workbench.diagnostics,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};

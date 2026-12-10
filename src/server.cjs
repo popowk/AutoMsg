@@ -6,7 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
-const {start}=require('./flows.cjs');
+const {start,advance}=require('./flows.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -141,7 +141,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
-      if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q')):[]});
+      if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q'),url.searchParams.get('stage')||'',url.searchParams.get('level')||'',url.searchParams.get('page')||1):[]});
+      if(method==='POST'&&route==='/api/profile'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {phone,...profile}=await body(req);accounts.service(accountId).profile(phone,profile);return json(res,200,{ok:true});
+      }
+      if(method==='GET'&&route==='/api/diagnostics')return json(res,200,{rows:account?accounts.service(accountId).diagnostics():[]});
+      if(method==='GET'&&route==='/api/export-customers')return json(res,200,{customers:account?accounts.service(accountId).exportCustomers():[],limit:10000});
+      if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return json(res,200,{rules:validateRules(rules)});}
       if(method==='GET'&&route==='/api/conversation'){
         const data=account?accounts.service(accountId).conversation(url.searchParams.get('phone')||''):null;
         return json(res,data?200:404,data||{error:'客户不存在'});
@@ -167,9 +174,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
         if(typeof message!=='string') return json(res,400,{error:'无效消息'});
-        const match=matchIntent(message,currentRules);
+        const match=matchIntent(message,currentRules,{first:false});
         const rule=currentRules.find(r=>r.id===match?.id);
-        return json(res,200,{match:match?{...match,reply:start(rule,Date.now(),'preview').reply}:null});
+        const plan=rule?start(rule,Date.now(),'preview'):null;
+        return json(res,200,{match:match?{...match,reply:plan.reply}:null});
       }
       return json(res,404,{error:'接口不存在'});
     } catch(e) {
