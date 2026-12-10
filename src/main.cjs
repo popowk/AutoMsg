@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {addresses}=require('./server.cjs');
 const {createHot,compare}=require('./hot-update.cjs');
+const {createTransport}=require('./proxy-transport.cjs');
 let nativeModules;
 async function nativeLoader(){if(!nativeModules)nativeModules=(async()=>{const entry=require.resolve('baileys').replace(/app\.asar([\\/])/,'app.asar.unpacked$1');const lib=await import(require('node:url').pathToFileURL(entry).href);const qr=require('qrcode');const logger=require('pino')({level:'silent'});return {...lib,logger,qr:value=>qr.toBuffer(value,{type:'png',width:360,margin:2})};})();try{return await nativeModules;}catch(e){nativeModules=null;throw e;}}
 let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
@@ -60,10 +61,10 @@ async function check(){
  if(busy||quitting)return;busy=true;status('检查中');
  try{
   if(hot){
-   const result=await hot.check(runtimeVersion,service?.getChannel()||'preview');
+   const result=await hot.check(runtimeVersion,service?.getChannel()||'preview',service?.getProxy?.()||'');
    if(result.state==='staged'){scheduleRestart(result.version,result.channel);return;}
    if(result.state==='current'){status('已是最新版');return;}
-   if(result.state==='full_required'&&!updater){status('需要完整安装包',{version:result.version});return;}
+   if(result.state==='full_required'&&(!updater||service?.getChannel()==='preview')){status('需要完整安装包',{version:result.version});return;}
   }
   if(updater)await updater.checkForUpdates();
   else status(app.isPackaged?'热更新暂不可用':'开发模式');
@@ -104,9 +105,11 @@ else {
       let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-abi.json'),'utf8'));}catch{}
       if(app.isPackaged&&trust?.abi){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
       const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
-      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
+      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,transportFactory:createTransport,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
       server=service.server;stopEvents=service.stopEvents;
+      if(trial){await nativeLoader();service.health();}
       port=await service.listen();
+      const health=await fetch('http://127.0.0.1:'+port+'/api/auth',{signal:AbortSignal.timeout(5000)});if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Health check failed');
       hot?.healthy();trial=false;
       menu();setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.

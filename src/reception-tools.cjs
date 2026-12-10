@@ -1,6 +1,7 @@
 'use strict';
 const {matchIntent,validateRules}=require('./rules.cjs');
 const {start,advance}=require('./flows.cjs');
+const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages){
  rules=validateRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
@@ -11,10 +12,10 @@ function simulate(rules,messages){
   if(paused){result.push({message,state:'paused'});continue;}
   let rule=state?rules.find(r=>r.id===state.ruleId):null;
   let plan=rule?advance(rule,state,message,clock+i):null;
-  if(!plan){const match=matchIntent(message,rules,{first:i===0});rule=rules.find(r=>r.id===match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
+  if(!plan){const match=matchIntent(message,rules,{first:i===0,clock:clock+i});rule=rules.find(r=>r.id===match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reply:plan.reply,mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,intent:rule.intent,reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

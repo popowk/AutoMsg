@@ -1,9 +1,10 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {proxyURL}=require('./proxy.cjs');
 const MAX=4*1024*1024,REPO='popowk/AutoMsg';
 const version=s=>/^\d+\.\d+\.\d+$/.test(String(s))?s.split('.').map(Number):null;
 function compare(a,b){const x=version(a),y=version(b);if(!x||!y)throw Error('Invalid version');for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
-const allowed=name=>/^[a-zA-Z0-9_-]+\.(cjs|js|html|css)$/.test(name)&&!['main.cjs','hot-update.cjs'].includes(name);
+const allowed=name=>/^[a-zA-Z0-9_-]+\.(cjs|js|html|css)$/.test(name)&&!['main.cjs','hot-update.cjs','proxy-transport.cjs'].includes(name);
 const digest=bytes=>'sha256:'+crypto.createHash('sha256').update(bytes).digest('hex');
 function verify(bytes,trust,expected){
  if(!trust?.abi||bytes.length>MAX)throw Error('Update compatibility unavailable or package too large');
@@ -50,7 +51,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   for(const name of fs.readdirSync(root))if(/^runtime-\d+\.\d+\.\d+$/.test(name)&&name!=='runtime-'+state.active)try{fs.rmSync(path.join(root,name),{recursive:true,force:true});}catch{}
  }
  async function bounded(response){if(!response.ok)throw Error('Download HTTP '+response.status);if(Number(response.headers?.get('content-length'))>MAX)throw Error('Package too large');const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>MAX)throw Error('Package too large');chunks.push(Buffer.from(chunk));}return Buffer.concat(chunks);}
- async function check(current,channel){
+ async function check(current,channel,proxy=''){
   if(!trust?.abi)return {state:'unconfigured'};
   const staged=load(state.pending);
   if(staged&&(channel==='preview'||staged.channel==='stable'))return {state:'staged',version:staged.version,channel:staged.channel};
@@ -64,8 +65,14 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   const record=latest.assets?.find(a=>a.name===asset&&a.state==='uploaded'&&a.size>0&&a.size<=MAX);
   if(!record)return {state:'full_required',version:latest.v};
   if(!/^sha256:[0-9a-f]{64}$/.test(record.digest||''))throw Error('GitHub release checksum unavailable');
-  const response=await fetchImpl('https://github.com/'+REPO+'/releases/download/'+latest.tag+'/'+asset,{signal:AbortSignal.timeout(30000)});
-  const bytes=await bounded(response);if(bytes.length!==record.size)throw Error('Update size mismatch');
+  const direct='https://github.com/'+REPO+'/releases/download/'+latest.tag+'/'+asset,mirror=proxyURL(proxy);
+  const choices=mirror?[direct,mirror+direct]:[direct];let bytes,lastError;
+  for(const url of choices){try{
+   const response=await fetchImpl(url,{signal:AbortSignal.timeout(30000)});
+   const candidate=await bounded(response);if(candidate.length!==record.size||digest(candidate)!==record.digest)throw Error('Update checksum or size mismatch');
+   bytes=candidate;break;
+  }catch(e){lastError=e;}}
+  if(!bytes)throw lastError||Error('Download failed');
   let p;try{p=verify(bytes,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return {state:'full_required',version:latest.v};throw e;}
   if(p.version!==latest.v||p.channel!==latest.channel||compare(p.version,current)<=0)throw Error('Update version/channel mismatch');
   atomic(bundle(p.version),bytes);state.digests[p.version]=record.digest;state.pending=p.version;save();return {state:'staged',version:p.version,channel:p.channel};
