@@ -29,6 +29,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,onChange=()=>{}}){
       if(previous&&previous.kind!=='gateway')throw Error('不可修改接入类型');
       const g=gateway.validate(input,previous?.gateway);
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.port===g.port&&a.gateway.session===g.session))throw Error('网关会话已存在');
+      if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.secret===g.secret))throw Error('每个网关账号需使用独立回调密钥');
       if(!previous&&list().length>=50)throw Error('账号数量过多');
       let phone=previous?.phone;
       if(!phone){do{phone='99'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}

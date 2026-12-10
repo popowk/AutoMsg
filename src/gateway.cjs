@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 function validate(input,old={}){
- const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.secret||old.secret||'');
+ const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.gatewaySecret||old.secret||'');
  if(!Number.isInteger(port)||port<1||port>65535||port===8765||!/^[A-Za-z0-9_-]{1,64}$/.test(session)||!key||key.length>8192||secret.length<16||secret.length>8192)throw Error('网关配置无效');
  return {port,session,key,secret};
 }
