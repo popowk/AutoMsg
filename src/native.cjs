@@ -1,0 +1,89 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const jid=id=>/^\d{5,20}$/.test(id)?id+'@s.whatsapp.net':/^lid:\d{5,25}$/.test(id)?id.slice(4)+'@lid':'';
+function parse(msg,lib){
+ const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
+ if(!m||key.fromMe!==false||typeof key.id!=='string')return null;
+ const r=/^(\d{5,25})@(s\.whatsapp\.net|lid)$/.exec(remote);if(!r||(r[2]!=='lid'&&r[1].length>20))return null;
+ const from=r[2]==='lid'?'lid:'+r[1]:r[1];
+ const ts=Number(msg.messageTimestamp)*1000;if(!Number.isFinite(ts)||ts<=0)return null;
+ const content=m.ephemeralMessage?.message||m.viewOnceMessage?.message||m;
+ // Do not retain view-once media.
+ const viewOnce=!!(m.viewOnceMessage||m.viewOnceMessageV2||m.viewOnceMessageV2Extension);
+ const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
+ const type=types.find(t=>content[t]),item=type?content[type]:null;
+ const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
+ let attachment;
+ if(item&&!viewOnce&&Number(item.fileLength||0)<=16*1048576){
+  const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
+  if(raw.length<=256*1024)attachment={provider:'native',raw,mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
+ }
+ return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
+}
+function createNative({root,load,onMessage,onChange=()=>{}}){
+ const sessions=new Map();let closed=false;
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null});return sessions.get(id);}
+ function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
+ function stop(id){const s=get(id);s.epoch++;clearTimeout(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}onChange(id);}
+ async function start(id,reset=false){
+  if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
+  const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;
+  if(reset)s.attempts=0;clearTimeout(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
+  try{
+   const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
+   fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
+   const {state,saveCreds}=await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
+   const make=lib.default||lib.makeWASocket;
+   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,logger:lib.logger});
+   s.socket=socket;
+   socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
+   socket.ev.on('connection.update',u=>{
+    if(closed||s.epoch!==epoch)return;
+    if(u.qr){s.qr=u.qr;s.state='SCAN_QR_CODE';}
+    if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;}
+    if(u.connection==='close'){
+      s.socket=null;s.qr='';const code=u.lastDisconnect?.error?.output?.statusCode;
+      if(code===lib.DisconnectReason?.loggedOut||code===401){s.state='LOGGED_OUT';}
+      else if(s.attempts>=5){s.state='FAILED';}
+      else{s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;s.timer=setTimeout(()=>{if(!closed&&s.epoch===epoch){s.state='STOPPED';void start(id).catch(()=>{});}},delay);s.timer.unref?.();}
+    }
+    onChange(id);
+   });
+   socket.ev.on('messages.upsert',event=>{
+    if(closed||s.epoch!==epoch||event.type!=='notify')return;
+    const rows=(event.messages||[]).map(m=>{try{return parse(m,lib);}catch{return null;}}).filter(Boolean);
+    if(rows.length)try{onMessage(id,rows);}catch{console.error('AutoMsg native reception failed');}
+   });
+  }catch(e){if(s.epoch===epoch){s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
+ }
+ async function action(id,command){
+  const s=get(id);
+  if(command==='start'||command==='create')await start(id,true);
+  else if(command==='restart'){stop(id);await start(id,true);}
+  else if(command==='stop')stop(id);
+  else if(command==='logout'){
+   if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
+   const socket=s.socket;s.epoch++;clearTimeout(s.timer);s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
+   try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}s.busy--;}
+  }else throw Error('操作无效');
+  return {ok:true,status:200};
+ }
+ async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
+ function status(id){const s=get(id);return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||''};}
+ async function send(id,phone,text,asset){
+  const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket)throw Error('扫码账号未连接');
+  let payload={text};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
+  s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
+ }
+ async function download(id,asset){
+  const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
+  const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
+  s.busy++;try{
+   const stream=await s.lib.downloadMediaMessage(msg,'stream',{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
+   let size=0;const chunks=[];for await(const c of stream){size+=c.length;if(size>16*1048576){stream.destroy?.();throw Error('附件过大');}chunks.push(Buffer.from(c));}
+   const mime=String(asset.mime).split(';')[0];return {data:Buffer.concat(chunks),mime:/^(image\/(?:jpeg|png|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(mime)?mime:'application/octet-stream',name:String(asset.name||'attachment').slice(0,120)};
+  }finally{s.busy--;}
+ }
+ return {start,stop,action,qr,status,send,download,idle:()=>[...sessions.values()].every(s=>!s.busy),close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
+}
+module.exports={createNative,parse,jid};

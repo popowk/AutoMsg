@@ -4,16 +4,17 @@ const {start,advance}=require('./flows.cjs');
 function simulate(rules,messages){
  rules=validateRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
- let state=null,paused=false;const result=[],clock=Date.now();
+ let state=null,paused=false,optedOut=false;const result=[],clock=Date.now();
  for(const [i,message] of messages.entries()){
-  if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;state=null;result.push({message,state:'opted_out'});continue;}
+  if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
+  if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
   let rule=state?rules.find(r=>r.id===state.ruleId):null;
   let plan=rule?advance(rule,state,message,clock+i):null;
   if(!plan){const match=matchIntent(message,rules,{first:i===0});rule=rules.find(r=>r.id===match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reply:plan.reply,mediaId:rule.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,intent:rule.intent,reply:plan.reply,mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

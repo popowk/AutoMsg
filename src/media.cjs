@@ -36,4 +36,16 @@ async function messagePayload({settings,phone,text,asset,fetchImpl}){
  const item={id:data.id};if(text.trim())item.caption=text;if(asset.kind==='document')item.filename=asset.name;
  return {...base,type:asset.kind,[asset.kind]:item};
 }
-module.exports={MAX,createMedia,messagePayload};
+async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
+ if(settings.kind==='native'){if(!canSend())return {cancelled:true};return settings.nativeSend(phone,text,asset);}
+ if(settings.kind==='gateway'){
+  if(!canSend())return {cancelled:true};
+  return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset);
+ }
+ const payload=await messagePayload({settings,phone,text,asset,fetchImpl});
+ if(!canSend())return {cancelled:true};
+ const response=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+settings.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+ if(!response.ok)return {ok:false,status:response.status};
+ const value=await response.json();return {ok:true,id:value?.messages?.[0]?.id||''};
+}
+module.exports={MAX,createMedia,messagePayload,deliver};

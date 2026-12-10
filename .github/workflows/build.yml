@@ -29,12 +29,15 @@ jobs:
       - name: Set automatic build version
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
+      - name: Verify native engine import
+        run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
       - name: Verify hot package generation
         run: node scripts/hot-package.cjs bundle preview
       - name: Build universal DMG and ZIP
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           if [[ -z "$CSC_LINK" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
@@ -43,6 +46,7 @@ jobs:
           fi
           npm run build -- --mac --universal
       - name: Verify release signing
+        if: github.event_name != 'pull_request'
         id: verify
         shell: bash
         run: |
@@ -57,6 +61,7 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: mac-build
           path: |
@@ -81,14 +86,18 @@ jobs:
       - name: Set automatic build version
         run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
+      - name: Verify native engine import
+        run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
       - name: Verify hot package generation
         run: node scripts/hot-package.cjs bundle preview
       - name: Build Windows x64
+        if: github.event_name != 'pull_request'
         run: npm run build -- --win --x64
       - name: Verify release signing
+        if: github.event_name != 'pull_request'
         id: verify
         shell: pwsh
         run: |
@@ -102,6 +111,7 @@ jobs:
             "signed=true" >> $env:GITHUB_OUTPUT
           }
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: win-build
           path: |

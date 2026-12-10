@@ -1,5 +1,5 @@
 'use strict';
-const {messagePayload}=require('./media.cjs');
+const {deliver}=require('./media.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
  const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
@@ -9,12 +9,14 @@ function periods(clock=Date.now()){
 function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
+ if(!db.prepare('PRAGMA table_info(messages)').all().some(c=>c.name==='unread'))db.exec("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0");
+ db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread)');
  if(!db.prepare('PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  let active=0;
  function conversation(phone){
   const customer=db.prepare("SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
-  return {customer,inbound:db.prepare('SELECT * FROM messages WHERE phone=? ORDER BY received DESC LIMIT 200').all(phone),outgoing:db.prepare('SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
+  return {customer,inbound:db.prepare('SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone),outgoing:db.prepare('SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
  }
  const stages=['new','following','won','closed'];
  function profile(phone,input){
@@ -23,10 +25,12 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const tags=[...new Set(input.tags.map(t=>t.trim()))];
   db.prepare('INSERT INTO profiles(phone,tags,note,stage) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage').run(phone,JSON.stringify(tags),input.note,input.stage);
  }
- const base="SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
- function search(q,stage='',level='',page=1){
+ const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=db.prepare('UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');let count=0;db.exec('BEGIN IMMEDIATE');try{for(const id of ids)count+=Number(sql.run(phone,id).changes);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return count;}
+ function unreadCount(){return db.prepare('SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get();}
+ function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
-  return db.prepare(base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) ORDER BY c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,stage,stage,level,level,Math.floor(offset));
+  return db.prepare(base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));
  }
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.
@@ -45,29 +49,31 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }return result;
  }
  async function reply(phone,text,id,mediaId=''){
-  if(typeof phone!=='string'||!/^\d{5,20}$/.test(phone)||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
+  if(typeof phone!=='string'||!(/^[0-9]{5,20}$/.test(phone)||/^lid:[0-9]{5,25}$/.test(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
-  if(!c||!s?.token)throw Error('客户或账号不存在');
+  if(!c||(!s?.token&&!['gateway','native'].includes(s?.kind)))throw Error('客户或账号不存在');
+  if(c.opted_out)throw Error('客户已退订');
+  if(s.archived)throw Error('账号已归档');
   if(!c.paused)throw Error('请先人工接管');
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||db.prepare("SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
+  if(phone.startsWith('lid:')&&!['gateway','native'].includes(s.kind))throw Error('无效客户地址');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   db.prepare("INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;
   const mark=(state,remote='',error='')=>db.prepare('UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
-   const payload=await messagePayload({settings:s,phone,text,asset,fetchImpl});
-   if(!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(phone).paused){mark('failed','','客户已恢复自动回复');return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);}
-   const r=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
-   if(!r.ok)mark('failed','','HTTP '+r.status);
-   else{const data=await r.json(),remote=data?.messages?.[0]?.id;mark(remote?'sent':'uncertain',remote||'');}
+   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>!!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(phone).paused});
+   if(r.cancelled)mark('failed','','客户已恢复自动回复');
+   else if(!r.ok)mark('failed','','HTTP '+r.status);
+   else mark(r.id?'sent':'uncertain',r.id||'');
   }catch{mark('uncertain','','发送结果未知，避免重复发送');}
   finally{active--;}
   return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,stats,reply,profile,diagnostics,exportCustomers,active:()=>active};
+ return {conversation,search,stats,reply,profile,diagnostics,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};
