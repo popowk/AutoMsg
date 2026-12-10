@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='';
+let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[];
 async function api(path,data,params={}){
   const query=new URLSearchParams(params);if(account)query.set('account',account);
   const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -26,7 +26,8 @@ function render(){
     field(node,'优先级',r.priority,v=>r.priority=Number(v),'number');
     const wrap=document.createElement('label');wrap.textContent='匹配方式';const select=document.createElement('select');
     for(const [v,t] of [['contains','任一关键词'],['all','全部关键词'],['exact','完全匹配'],['welcome','首次来信（未匹配）'],['fallback','默认回复（未匹配）']]){const opt=new Option(t,v);select.add(opt);}select.value=r.mode;select.onchange=()=>{dirty=true;r.mode=select.value;};wrap.append(select);node.append(wrap);
-    field(node,'回复内容',r.reply,v=>r.reply=v,'textarea');field(node,'启用',r.enabled,v=>r.enabled=v,'checkbox');
+    field(node,'回复内容',r.reply,v=>r.reply=v,'textarea');
+    const mediaLabel=document.createElement('label');mediaLabel.textContent='回复附件（仅单轮）';const mediaSelect=document.createElement('select');fillMedia(mediaSelect,r.mediaId||'');mediaSelect.onchange=()=>{dirty=true;r.mediaId=mediaSelect.value;};mediaLabel.append(mediaSelect);node.append(mediaLabel);field(node,'启用',r.enabled,v=>r.enabled=v,'checkbox');
     const levelWrap=document.createElement('label');levelWrap.textContent='意向等级';const rank=document.createElement('select');
     for(const [v,t] of [['normal','普通'],['medium','中意向'],['high','高意向']])rank.add(new Option(t,v));rank.value=r.level||'normal';rank.onchange=()=>{dirty=true;r.level=rank.value;};levelWrap.append(rank);node.append(levelWrap);
     field(node,'流程完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');
@@ -121,9 +122,9 @@ $('import-rules').onclick=()=>$('rule-file').click();
 $('rule-file').onchange=action(async()=>{const file=$('rule-file').files[0];if(!file)return;try{if(file.size>1024*1024)throw Error('规则文件过大');const value=JSON.parse(await file.text());const validated=await api('validate-rules',{rules:value.rules});if(!confirm('替换当前编辑中的规则？保存后才生效。'))return;rules=validated.rules;dirty=true;render();}finally{$('rule-file').value='';}});
 async function loadDiagnostics(){const current=account,r=await api('diagnostics');if(current!==account)return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=new Date(row.time).toLocaleString()+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
 $('refresh-logs').onclick=action(loadDiagnostics);
-$('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,phone=selectedCustomer,current=account;if(!text.trim())return;const b=$('manual-form').querySelector('button');b.disabled=true;
- try{const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const r=await api('reply',{phone,text,id});
- if(current!==account||phone!==selectedCustomer)return;if(r.state==='sent')$('manual-text').value='';$('error').textContent=r.state==='sent'?'已发送':'发送状态：'+r.state+'，请勿重复发送。';await loadConversation();}finally{b.disabled=false;}
+$('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,phone=selectedCustomer,current=account,mediaId=$('manual-media').value;if(!text.trim()&&!mediaId)return;const b=$('manual-form').querySelector('button');b.disabled=true;
+ try{const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const r=await api('reply',{phone,text,id,mediaId});
+ if(current!==account||phone!==selectedCustomer)return;if(r.state==='sent'){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':'发送状态：'+r.state+'，请勿重复发送。';await loadConversation();}finally{b.disabled=false;}
 });
 $('check-account').onclick=action(async()=>{const r=await api('account-check',{});$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接失败 · '+(r.status||'网络异常');});
 $('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
@@ -132,7 +133,7 @@ $('refresh-inbox').onclick=action(loadInbox);
 async function loadNotification(){const n=await api('notification');$('notify-url').value='';$('notify-format').value=n.format;$('notify-enabled').checked=n.enabled;$('notify-status').textContent=n.configured?'已配置地址。启用后会将客户姓名、号码和消息发送到该地址。':'尚未配置。';}
 $('notification-form').onsubmit=action(async()=>{await api('notification',{url:$('notify-url').value,format:$('notify-format').value,enabled:$('notify-enabled').checked});await loadNotification();$('error').textContent='已保存';});
 $('notify-clear').onclick=action(async()=>{await api('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
-function tab(name){if(name==='settings'&&!$('dashboard').hidden)loadDiagnostics().catch(()=>{});if(name==='overview'&&!$('dashboard').hidden)loadStats().catch(()=>{});for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
+function tab(name){if(name==='media'&&!$('dashboard').hidden)loadMedia().catch(()=>{});if(name==='settings'&&!$('dashboard').hidden)loadDiagnostics().catch(()=>{});if(name==='overview'&&!$('dashboard').hidden)loadStats().catch(()=>{});for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
 async function loadAccounts(){
   const old=account;account='';
@@ -142,10 +143,26 @@ async function loadAccounts(){
   if(!list.some(a=>a.phone===account))account=list[0]?.phone||'';
   sel.value=account;
 }
-async function loadAccount(){selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;$('conversation').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();rules=(await api('rules')).rules;dirty=false;render();await loadWA();await loadInbox();await loadStats();}
+async function loadAccount(){selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;$('conversation').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();rules=(await api('rules')).rules;dirty=false;await loadMedia();render();await loadWA();await loadInbox();await loadStats();}
 async function choose(id){if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;await loadAccount();if(!id)tab('accounts');}
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
+function fillMedia(select,value=''){
+ select.replaceChildren(new Option('无附件',''));for(const m of mediaItems)select.add(new Option(m.name,m.id));
+ if(value&&!mediaItems.some(m=>m.id===value))select.add(new Option('素材不存在',value));
+ select.value=value;
+}
+async function loadMedia(){
+ const current=account,data=await api('media');if(current!==account)return;
+ mediaItems=data.items;fillMedia($('manual-media'),$('manual-media').value);
+ const list=$('media-list');list.replaceChildren();
+ for(const m of mediaItems){const row=document.createElement('div');row.className='entry';const label=document.createElement('span');label.textContent=m.name+' · '+(m.size/1048576).toFixed(2)+' MB';const del=document.createElement('button');del.textContent='删除';del.onclick=action(async()=>{if(!confirm('删除素材 '+m.name+'？'))return;await api('media-delete',{id:m.id});await loadMedia();render();});row.append(label,del);list.append(row);}
+ if(!mediaItems.length)list.textContent='暂无素材';
+}
+$('media-form').onsubmit=action(async()=>{if(!account)throw Error('请先选择账号');const file=$('media-file').files[0];if(!file)return;if(file.size>16*1048576)throw Error('文件过大');
+ const button=$('media-form').querySelector('button');button.disabled=true;const current=account;
+ try{const query=new URLSearchParams({account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!r.ok)throw Error(data.error||'上传失败');if(current===account){$('media-file').value='';await loadMedia();render();$('error').textContent='已上传';}}finally{button.disabled=false;}
+});
 tab('inbox');
 action(init)();
 setInterval(()=>{if(!$('dashboard').hidden&&!document.querySelector('[data-panel="inbox"]').hidden)loadInbox().catch(()=>{});},10000);

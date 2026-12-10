@@ -6,7 +6,8 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
-const {start,advance}=require('./flows.cjs');
+const {start}=require('./flows.cjs');
+const {MAX}=require('./media.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -26,12 +27,12 @@ function json(res,status,value) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(value));
 }
-async function rawBody(req) {
-  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) throw Error('需要 JSON');
+async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) {
+  if (!expected.test(req.headers['content-type'] || '')) throw Error('请求类型无效');
   const chunks = []; let size=0;
   for await (const chunk of req) {
     size += chunk.length;
-    if(size>1024*1024) throw Error('请求过大');
+    if(size>max) throw Error('请求过大');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -153,11 +154,24 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const data=account?accounts.service(accountId).conversation(url.searchParams.get('phone')||''):null;
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
+      if(method==='GET'&&route==='/api/media')return json(res,200,{items:account?accounts.service(accountId).media.list():[]});
+      if(method==='POST'&&route==='/api/media-upload'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const bytes=await rawBody(req,MAX,/^application\/octet-stream$/i);
+        try{return json(res,200,accounts.service(accountId).media.add(url.searchParams.get('name'),url.searchParams.get('mime'),bytes));}
+        catch(e){return json(res,400,{error:['文件类型或大小不符','素材库容量不足'].includes(e.message)?e.message:'上传失败'});}
+      }
+      if(method==='POST'&&route==='/api/media-delete'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {id}=await body(req);
+        if(accounts.find(accountId).rules.some(r=>r.mediaId===id))return json(res,409,{error:'该素材仍被规则使用'});
+        return json(res,200,{ok:accounts.service(accountId).media.remove(id)});
+      }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,text,id}=await body(req);
-        try{return json(res,200,await accounts.service(accountId).manualReply(phone,text,id));}
-        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭'].includes(e.message)?e.message:'发送失败'});}
+        const {phone,text,id,mediaId}=await body(req);
+        try{return json(res,200,await accounts.service(accountId).manualReply(phone,text,id,mediaId));}
+        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在'].includes(e.message)?e.message:'发送失败'});}
       }
       if(method==='GET'&&route==='/api/inbox')return json(res,200,account?accounts.service(accountId).summary():{contacts:[],messages:[],counts:[]});
       if(method==='POST'&&route==='/api/pause'){
@@ -168,7 +182,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET' && route==='/api/rules') return json(res,200,{rules:currentRules});
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
-        const validated=validateRules(rules);if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
+        const validated=validateRules(rules);const available=new Set(account?accounts.service(accountId).media.list().map(m=>m.id):[]);if(validated.some(r=>r.mediaId&&!available.has(r.mediaId)))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
         return json(res,200,{ok:true});
       }
       if(method==='POST' && route==='/api/preview') {

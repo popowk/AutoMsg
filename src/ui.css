@@ -8,3 +8,5 @@
 .inbox-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:18px}.contact-button{text-align:left;flex:1;overflow-wrap:anywhere}.bubble{padding:10px;border-radius:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-width:90%;background:color-mix(in srgb,CanvasText 8%,Canvas)}.bubble.outgoing{margin-left:auto;background:color-mix(in srgb,Highlight 20%,Canvas)}#chat-history{max-height:55vh;overflow:auto}#stats{overflow:auto}#stats table{width:100%;border-collapse:collapse;white-space:nowrap}#stats th,#stats td{text-align:left;padding:10px;border-bottom:1px solid GrayText}#customer-search{width:100%}@media(max-width:700px){.inbox-layout{grid-template-columns:1fr}}
 
 .filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}.filters select{flex:1;min-width:0}#profile-panel{margin-bottom:12px}#profile-panel summary{cursor:pointer}#profile-form{margin-top:8px}#diagnostics p{font-size:13px;overflow-wrap:anywhere}
+
+#manual-form{flex-wrap:wrap}#manual-form select{max-width:100%;min-width:0}#media-form{flex-wrap:wrap}

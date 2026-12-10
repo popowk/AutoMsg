@@ -29,8 +29,10 @@ function validateRules(rules) {
     const exclusions=r.exclusions??[];
     if(!Array.isArray(exclusions)||exclusions.length>100||exclusions.some(k=>typeof k!=='string'||!normalize(k)))throw Error('无效排除词');
     if(['welcome','fallback'].includes(r.mode)){if(special.has(r.mode))throw Error('欢迎及默认规则各只能有一条');special.add(r.mode);}
+    const mediaId=r.mediaId??'';
+    if(typeof mediaId!=='string'||(mediaId&&!/^[0-9a-f-]{36}$/.test(mediaId))||(mediaId&&(r.steps?.length||r.reply.length>1024)))throw Error('附件规则仅支持单轮回复，说明最多 1024 字符');
     ids.add(r.id);
-    return {...validateFlow(r),id:r.id,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
+    return {...validateFlow(r),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,enabled:r.enabled !== false};
   });
 }
 module.exports = {matchIntent, validateRules};
