@@ -8,6 +8,7 @@ const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
 const {start}=require('./flows.cjs');
 const {MAX}=require('./media.cjs');
+const {simulate}=require('./reception-tools.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -147,6 +148,20 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,...profile}=await body(req);accounts.service(accountId).profile(phone,profile);return json(res,200,{ok:true});
       }
+      if(method==='POST'&&route==='/api/simulate'){const {rules,messages}=await body(req);return json(res,200,{turns:simulate(rules??currentRules,messages)});}
+      if(method==='GET'&&route==='/api/quick')return json(res,200,{items:account?accounts.service(accountId).utilities.quick():[]});
+      if(method==='POST'&&route==='/api/quick'){if(!account)return json(res,400,{error:'请先选择账号'});const {items}=await body(req);accounts.service(accountId).utilities.setQuick(items);return json(res,200,{ok:true});}
+      if(method==='GET'&&route==='/api/log-settings')return json(res,200,{days:account?accounts.service(accountId).utilities.retention():7});
+      if(method==='POST'&&route==='/api/log-settings'){if(!account)return json(res,400,{error:'请先选择账号'});const {days}=await body(req);accounts.service(accountId).utilities.setRetention(days);return json(res,200,{ok:true});}
+      if(method==='POST'&&route==='/api/log-clear'){if(!account)return json(res,400,{error:'请先选择账号'});return json(res,200,{deleted:accounts.service(accountId).utilities.clean(true)});}
+      if(method==='GET'&&route==='/api/attachment'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        try{
+          const result=await accounts.service(accountId).downloadAttachment(url.searchParams.get('id')||'');
+          const filename=encodeURIComponent(result.name.replace(/[\r\n]/g,'_')).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
+          res.writeHead(200,{'Content-Type':result.mime,'Content-Disposition':"attachment; filename*=UTF-8''"+filename,'Content-Length':result.data.length});return res.end(result.data);
+        }catch{return json(res,404,{error:'附件无法下载，可能已过期或超过大小限制'});}
+      }
       if(method==='GET'&&route==='/api/diagnostics')return json(res,200,{rows:account?accounts.service(accountId).diagnostics():[]});
       if(method==='GET'&&route==='/api/export-customers')return json(res,200,{customers:account?accounts.service(accountId).exportCustomers():[],limit:10000});
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return json(res,200,{rules:validateRules(rules)});}
@@ -200,7 +215,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     }
   });
   server.requestTimeout=30000;
-  server.on('close',()=>accounts.close());
+  const cleanup=()=>{for(const a of accounts.list())try{accounts.service(a.phone).utilities.clean();}catch{console.error('AutoMsg log cleanup failed');}};
+  const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
+  server.on('close',()=>{clearInterval(cleanupTimer);accounts.close();});
   return {server,listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});

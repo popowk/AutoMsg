@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[];
+let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[];
 async function api(path,data,params={}){
   const query=new URLSearchParams(params);if(account)query.set('account',account);
   const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -103,9 +103,9 @@ async function loadConversation(){
  $('conversation').hidden=false;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+phone;
  if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-tags').value=JSON.parse(data.customer.tags||'[]').join(', ');$('profile-note').value=data.customer.note||'';$('profile-stage').value=data.customer.stage||'new';}
  const history=$('chat-history');history.replaceChildren();const items=[];
- for(const m of data.inbound){items.push({time:m.received,text:m.body||'非文本消息',kind:'incoming'});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+m.state,kind:'outgoing'});}
+ for(const m of data.inbound){items.push({time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+m.state,kind:'outgoing'});}
  for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+m.state,kind:'outgoing'});
- for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;history.append(el);}
+ for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));}catch{}}history.append(el);}
  $('manual-form').hidden=!data.customer.paused;$('reply-hint').textContent=data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';
 }
 let searchTimer;
@@ -133,7 +133,7 @@ $('refresh-inbox').onclick=action(loadInbox);
 async function loadNotification(){const n=await api('notification');$('notify-url').value='';$('notify-format').value=n.format;$('notify-enabled').checked=n.enabled;$('notify-status').textContent=n.configured?'已配置地址。启用后会将客户姓名、号码和消息发送到该地址。':'尚未配置。';}
 $('notification-form').onsubmit=action(async()=>{await api('notification',{url:$('notify-url').value,format:$('notify-format').value,enabled:$('notify-enabled').checked});await loadNotification();$('error').textContent='已保存';});
 $('notify-clear').onclick=action(async()=>{await api('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
-function tab(name){if(name==='media'&&!$('dashboard').hidden)loadMedia().catch(()=>{});if(name==='settings'&&!$('dashboard').hidden)loadDiagnostics().catch(()=>{});if(name==='overview'&&!$('dashboard').hidden)loadStats().catch(()=>{});for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
+function tab(name){if(name==='settings'&&!$('dashboard').hidden)loadLogSettings().catch(()=>{});if(name==='media'&&!$('dashboard').hidden)loadMedia().catch(()=>{});if(name==='settings'&&!$('dashboard').hidden)loadDiagnostics().catch(()=>{});if(name==='overview'&&!$('dashboard').hidden)loadStats().catch(()=>{});for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
 async function loadAccounts(){
   const old=account;account='';
@@ -143,7 +143,7 @@ async function loadAccounts(){
   if(!list.some(a=>a.phone===account))account=list[0]?.phone||'';
   sel.value=account;
 }
-async function loadAccount(){selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;$('conversation').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();rules=(await api('rules')).rules;dirty=false;await loadMedia();render();await loadWA();await loadInbox();await loadStats();}
+async function loadAccount(){selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;$('conversation').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();rules=(await api('rules')).rules;dirty=false;await loadMedia();render();await loadWA();await loadQuick();await loadInbox();await loadStats();}
 async function choose(id){if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;await loadAccount();if(!id)tab('accounts');}
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
@@ -163,6 +163,19 @@ $('media-form').onsubmit=action(async()=>{if(!account)throw Error('请先选择�
  const button=$('media-form').querySelector('button');button.disabled=true;const current=account;
  try{const query=new URLSearchParams({account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!r.ok)throw Error(data.error||'上传失败');if(current===account){$('media-file').value='';await loadMedia();render();$('error').textContent='已上传';}}finally{button.disabled=false;}
 });
+async function loadQuick(){
+ const current=account,r=await api('quick');if(current!==account)return;quickItems=r.items;const sel=$('quick-select');sel.replaceChildren(new Option('快捷话术',''));for(const x of quickItems)sel.add(new Option(x.title,x.id));
+}
+$('quick-select').onchange=()=>{const x=quickItems.find(x=>x.id===$('quick-select').value);if(x)$('manual-text').value=x.body;$('quick-select').value='';};
+function renderQuick(){const root=$('quick-editor');root.replaceChildren();for(const [i,x] of quickItems.entries()){const row=document.createElement('div');row.className='rule';for(const [key,label] of [['title','名称'],['body','话术']]){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement(key==='body'?'textarea':'input');input.value=x[key];input.oninput=()=>x[key]=input.value;wrap.append(input);row.append(wrap);}const del=document.createElement('button');del.textContent='删除';del.onclick=()=>{quickItems.splice(i,1);renderQuick();};row.append(del);root.append(row);}}
+$('edit-quick').onclick=action(async()=>{if(!account)throw Error('请先选择账号');await loadQuick();renderQuick();$('quick-dialog').showModal();});
+$('quick-add').onclick=()=>{quickItems.push({id:Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join(''),title:'',body:''});renderQuick();};
+$('quick-save').onclick=action(async()=>{await api('quick',{items:quickItems});$('quick-dialog').close();await loadQuick();});
+$('quick-close').onclick=action(async()=>{$('quick-dialog').close();await loadQuick();});
+async function loadLogSettings(){const current=account,r=await api('log-settings');if(current===account)$('log-days').value=String(r.days);}
+$('save-log-days').onclick=action(async()=>{await api('log-settings',{days:Number($('log-days').value)});await loadDiagnostics();});
+$('clear-logs').onclick=action(async()=>{if(!confirm('清空当前账号异常日志？聊天记录不会删除。'))return;await api('log-clear',{});await loadDiagnostics();});
+$('simulate-form').onsubmit=action(async()=>{const messages=$('simulation-input').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const result=await api('simulate',{rules,messages});const root=$('simulation-result');root.replaceChildren();for(const t of result.turns){const row=document.createElement('div');row.className='entry';row.textContent='客户：'+t.message+'\n回复：'+(t.reply||'无回复')+(t.mediaId?' [附件]':'')+'\n状态：'+t.state+(t.intent?' · '+t.intent:'')+(t.fields?.length?' · '+t.fields.map(f=>f.field+'：'+f.value).join('，'):'');root.append(row);}});
 tab('inbox');
 action(init)();
 setInterval(()=>{if(!$('dashboard').hidden&&!document.querySelector('[data-panel="inbox"]').hidden)loadInbox().catch(()=>{});},10000);

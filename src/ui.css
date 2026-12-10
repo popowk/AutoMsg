@@ -10,3 +10,5 @@
 .filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}.filters select{flex:1;min-width:0}#profile-panel{margin-bottom:12px}#profile-panel summary{cursor:pointer}#profile-form{margin-top:8px}#diagnostics p{font-size:13px;overflow-wrap:anywhere}
 
 #manual-form{flex-wrap:wrap}#manual-form select{max-width:100%;min-width:0}#media-form{flex-wrap:wrap}
+
+#quick-dialog{max-width:min(640px,95vw);max-height:85vh;overflow:auto;border:1px solid GrayText;border-radius:12px;background:Canvas;color:CanvasText;padding:20px}#simulation-result .entry{white-space:pre-wrap;display:block}

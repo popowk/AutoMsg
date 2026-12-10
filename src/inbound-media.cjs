@@ -1,0 +1,25 @@
+'use strict';
+const MAX=16*1024*1024;
+const kinds=new Set(['image','video','audio','document','sticker']);
+const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','application/pdf','application/octet-stream']);
+function metadata(m){
+ if(!kinds.has(m.type)||!/^\d{1,40}$/.test(String(m[m.type]?.id||'')))return null;
+ const a=m[m.type];return {id:String(a.id),kind:m.type,mime:String(a.mime_type||'').slice(0,100),name:String(a.filename||m.type).slice(0,120),caption:String(a.caption||'').slice(0,4096)};
+}
+async function download(settings,asset,fetchImpl=globalThis.fetch){
+ if(!settings?.token||!asset||!/^\d{1,40}$/.test(asset.id))throw Error('附件不存在');
+ const headers={Authorization:'Bearer '+settings.token};
+ const info=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+asset.id+'?phone_number_id='+settings.phone,{headers,redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!info.ok)throw Error('附件已失效或无法读取');
+ const meta=await info.json(),url=new URL(meta.url);
+ if(url.protocol!=='https:'||url.hostname!=='lookaside.fbsbx.com'||url.username||url.password||url.port)throw Error('附件地址无效');
+ if(Number(meta.file_size)>MAX)throw Error('附件超过本程序 16 MB 下载限制');
+ const response=await fetchImpl(url.href,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
+ if(!response.ok||!response.body)throw Error('附件下载失败');
+ if(Number(response.headers.get('content-length'))>MAX)throw Error('附件过大');
+ let size=0;const chunks=[];
+ for await(const chunk of response.body){size+=chunk.length;if(size>MAX)throw Error('附件过大');chunks.push(Buffer.from(chunk));}
+ const mime=String(meta.mime_type||asset.mime||'').split(';')[0];
+ return {data:Buffer.concat(chunks),mime:allowed.has(mime)?mime:'application/octet-stream',name:asset.name||'attachment'};
+}
+module.exports={metadata,download};

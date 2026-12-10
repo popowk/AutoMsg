@@ -1,0 +1,20 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {simulate}=require('../src/reception-tools.cjs'),{createReception,extract}=require('../src/whatsapp.cjs'),{download}=require('../src/inbound-media.cjs');
+test('simulate conversation without sending',()=>{
+ const rules=[{id:'r',intent:'buy',mode:'contains',keywords:['buy'],priority:1,reply:'Hi',steps:[{field:'quantity',type:'number',question:'Quantity?'}],completion:'Done',handoff:true}];
+ const r=simulate(rules,['buy','abc','100','hi']);assert.equal(r[1].state,'invalid');assert.equal(r[2].state,'handoff');assert.equal(r[2].fields[0].value,'100');assert.equal(r[3].state,'paused');
+});
+test('quick replies and log cleanup retain message history',async()=>{
+ const clock=Date.now(),s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'x'}),getRules:()=>[{id:'r',intent:'x',keywords:['hi'],priority:1,mode:'contains',reply:'hello'}],fetchImpl:async()=>({ok:false,status:403,json:async()=>({})})});
+ s.utilities.setQuick([{id:'a',title:'Hello',body:'Hi'}]);assert.equal(s.utilities.quick()[0].body,'Hi');assert.equal(s.utilities.retention(),7);
+ s.enqueue([{id:'m1',from:'123456789',name:'A',text:'hi',timestamp:clock}]);await new Promise(r=>setImmediate(r));assert.equal(s.utilities.logs().length,1);s.utilities.clean(true);assert.equal(s.utilities.logs().length,0);assert.equal(s.summary().messages.length,1);s.close();
+});
+test('media metadata and trusted download only',async()=>{
+ const payload={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'12345'},messages:[{id:'m1',from:'123456789',type:'document',timestamp:'1800000000',document:{id:'123456',filename:'file.pdf',mime_type:'application/pdf'}}]}}]}]};
+ const asset=extract(payload,'12345')[0].attachment;assert.equal(asset.name,'file.pdf');
+ const settings={phone:'12345',version:'v25.0',token:'test'};
+ await assert.rejects(download(settings,asset,async()=>({ok:true,json:async()=>({url:'https://example.com/file'})})),/地址无效/);
+ const file=await download(settings,asset,async url=>url.startsWith('https://graph.facebook.com')?{ok:true,json:async()=>({url:'https://lookaside.fbsbx.com/file',mime_type:'application/pdf'})}:new Response('PDF'));
+ assert.equal(file.data.toString(),'PDF');
+});

@@ -6,6 +6,8 @@ const {start,advance}=require('./flows.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,messagePayload}=require('./media.cjs');
+const {metadata,download}=require('./inbound-media.cjs');
+const {createUtilities}=require('./reception-tools.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 function verifySignature(raw,signature,secret){return !!secret&&equal(signature,'sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex'));}
 function extract(payload,phone){
@@ -17,7 +19,8 @@ function extract(payload,phone){
       if(typeof m.id!=='string'||typeof m.from!=='string'||!/^\d{5,20}$/.test(m.from))continue;
       const name=(v.contacts||[]).find(c=>c.wa_id===m.from)?.profile?.name||m.from;
       const body=m.type==='text'?m.text?.body:m.type==='interactive'?(m.interactive?.button_reply?.title||m.interactive?.list_reply?.title):'';
-      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:typeof body==='string'?body.slice(0,8192):'',timestamp:Number(m.timestamp)*1000||0});
+      const attachment=metadata(m);
+      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:typeof body==='string'?body.slice(0,8192):'',timestamp:Number(m.timestamp)*1000||0,...(attachment?{attachment}: {})});
     }
   }return result;
 }
@@ -40,6 +43,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const pauseContact=db.prepare('UPDATE contacts SET paused=? WHERE phone=?');
   const media=createMedia(db,now);
   const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
+  if(!db.prepare('PRAGMA table_info(messages)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
+  const utilities=createUtilities(db,now);
   let running=false,notifying=false,closed=false,dbClosed=false;
   const queueNotification=db.prepare("INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
   const finish=()=>{if(closed&&!running&&!notifying&&!workbench.active()&&!dbClosed){dbClosed=true;db.close();}};
@@ -60,11 +65,11 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
     }finally{notifying=false;finish();}
   }
   const contact=db.prepare("INSERT INTO contacts(phone,name,updated) VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,updated=MAX(contacts.updated,excluded.updated)");
-  const insert=db.prepare("INSERT OR IGNORE INTO messages(id,phone,name,body,received,state) VALUES(?,?,?,?,?,'pending')");
+  const insert=db.prepare("INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment) VALUES(?,?,?,?,?,'pending',?)");
   const update=db.prepare("UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   function enqueue(items){
     db.exec('BEGIN IMMEDIATE');
-    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp);if(r.changes){contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'');if(r.changes){contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
@@ -122,6 +127,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       }
     }finally{running=false;finish();}
   }
-  return {enqueue,drain,media,conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,profile:workbench.profile,diagnostics:workbench.diagnostics,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
+  return {enqueue,drain,media,utilities,downloadAttachment:async(id)=>{const row=db.prepare('SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');return download(getSettings(),JSON.parse(row.attachment),fetchImpl);},conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
