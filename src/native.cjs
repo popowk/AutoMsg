@@ -35,7 +35,7 @@ function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
    const {state,saveCreds}=await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const transport=network(id);s.transport=transport;
-   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
+   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    socket.ev.on('connection.update',u=>{
@@ -80,7 +80,7 @@ function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
   const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
-   const stream=await s.lib.downloadMediaMessage(msg,'stream',s.transport?{options:{dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher},dispatcher:s.transport.dispatcher}:{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
+   const stream=await s.lib.downloadMediaMessage(msg,'stream',s.transport?{options:{dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,redirect:'error'},dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,fetchOpts:{dispatcher:s.transport.dispatcher,redirect:'error'}}:{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
    let size=0;const chunks=[];for await(const c of stream){size+=c.length;if(size>16*1048576){stream.destroy?.();throw Error('附件过大');}chunks.push(Buffer.from(c));}
    const mime=String(asset.mime).split(';')[0];return {data:Buffer.concat(chunks),mime:/^(image\/(?:jpeg|png|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(mime)?mime:'application/octet-stream',name:String(asset.name||'attachment').slice(0,120)};
   }finally{s.busy--;}

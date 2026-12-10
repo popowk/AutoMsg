@@ -8,6 +8,6 @@ function createTransport(value){
  const agent=socks?new SocksProxyAgent(ws.href):new HttpsProxyAgent(ws.href);
  let dispatcher;
  try{dispatcher=new ProxyAgent(http.href);}catch(e){agent.destroy();throw e;}
- return {agent,dispatcher,fetch:(url,opts={})=>fetch(url,{...opts,dispatcher}),close:()=>{agent.destroy();void dispatcher.destroy().catch(()=>{});}};
+ return {agent,dispatcher,fetch:(url,opts={})=>fetch(url,{...opts,dispatcher,redirect:'error'}),close:()=>{agent.destroy();void dispatcher.destroy().catch(()=>{});}};
 }
 module.exports={createTransport};

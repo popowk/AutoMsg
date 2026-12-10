@@ -210,7 +210,7 @@ function showGatewayFields(){
 }
 function showNetworkFields(){$('network-url-label').hidden=$('network-mode').value!=='proxy';$('network-url').disabled=$('network-mode').value!=='proxy';}
 $('network-mode').onchange=showNetworkFields;
-$('network-check').onclick=action(async()=>{const current=account;$('network-result').textContent='正在检测已保存的网络配置…';const r=await api('network-check',{});if(current===account)$('network-result').textContent=r.ok?[r.ip,r.country,r.region,r.city,r.isp].filter(Boolean).join(' · '):'出口检测失败，请检查代理配置或网络';});
+$('network-check').onclick=action(async()=>{const current=account;$('network-result').textContent='正在检测已保存的网络配置…';const r=await api('network-check',{});if(current===account)$('network-result').textContent=r.ok?[r.ip,r.country,r.region,r.city,r.isp,Number.isFinite(r.latencyMs)?r.latencyMs+' ms':''].filter(Boolean).join(' · '):'出口检测失败，请检查代理配置或网络';});
 $('wa-kind').onchange=showGatewayFields;
 for(const btn of document.querySelectorAll('[data-gateway]'))btn.onclick=action(async()=>{const command=btn.dataset.gateway;if(command==='logout'&&!confirm('退出 WhatsApp 扫码会话？'))return;const current=account,r=await api('gateway-action',{command});if(current===account)$('gateway-state').textContent=r.ok?'操作已提交':'操作失败 HTTP '+r.status;});
 $('gateway-compose').onclick=action(async()=>{if(!confirm('部署文件包含当前网关 API 密钥，请妥善保管。下载后在该目录运行 docker compose -f compose.json up -d。'))return;downloadJson('compose.json',await api('gateway-compose'));});

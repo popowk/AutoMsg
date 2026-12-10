@@ -107,7 +107,9 @@ else {
       const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
       service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,transportFactory:createTransport,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
       server=service.server;stopEvents=service.stopEvents;
+      if(trial){await nativeLoader();service.health();}
       port=await service.listen();
+      const health=await fetch('http://127.0.0.1:'+port+'/api/auth',{signal:AbortSignal.timeout(5000)});if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Health check failed');
       hot?.healthy();trial=false;
       menu();setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.

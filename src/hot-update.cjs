@@ -4,7 +4,7 @@ const {proxyURL}=require('./proxy.cjs');
 const MAX=4*1024*1024,REPO='popowk/AutoMsg';
 const version=s=>/^\d+\.\d+\.\d+$/.test(String(s))?s.split('.').map(Number):null;
 function compare(a,b){const x=version(a),y=version(b);if(!x||!y)throw Error('Invalid version');for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
-const allowed=name=>/^[a-zA-Z0-9_-]+\.(cjs|js|html|css)$/.test(name)&&!['main.cjs','hot-update.cjs'].includes(name);
+const allowed=name=>/^[a-zA-Z0-9_-]+\.(cjs|js|html|css)$/.test(name)&&!['main.cjs','hot-update.cjs','proxy-transport.cjs'].includes(name);
 const digest=bytes=>'sha256:'+crypto.createHash('sha256').update(bytes).digest('hex');
 function verify(bytes,trust,expected){
  if(!trust?.abi||bytes.length>MAX)throw Error('Update compatibility unavailable or package too large');

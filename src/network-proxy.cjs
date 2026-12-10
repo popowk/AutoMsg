@@ -17,11 +17,12 @@ function publicProxy(value){
  try{const u=new URL(value);return {networkMode:'proxy',networkProxyLabel:u.protocol+'//'+u.host};}catch{return {networkMode:'proxy',networkProxyLabel:'配置无效'};}
 }
 async function detectExit(fetchImpl){
+ const started=Date.now();
  try{
   const r=await fetchImpl('https://ipwho.is/',{signal:AbortSignal.timeout(12000),redirect:'error'});
   if(!r.ok)return {ok:false};
   const d=await r.json();if(d.success!==true||typeof d.ip!=='string'||typeof d.country_code!=='string')return {ok:false};
-  return {ok:true,ip:d.ip.slice(0,64),country:d.country_code.slice(0,8),region:String(d.region||'').slice(0,100),city:String(d.city||'').slice(0,100),isp:String(d.connection?.isp||'').slice(0,100)};
+  return {ok:true,latencyMs:Date.now()-started,ip:d.ip.slice(0,64),country:d.country_code.slice(0,8),region:String(d.region||'').slice(0,100),city:String(d.city||'').slice(0,100),isp:String(d.connection?.isp||'').slice(0,100)};
  }catch{return {ok:false};}
 }
 module.exports={validateProxy,publicProxy,detectExit};

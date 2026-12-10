@@ -14,6 +14,8 @@ const {createEvents}=require('./events.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
+const {createLoginGuard}=require('./login-guard.cjs');
+const {validateRules:checkRules}=require('./rules.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -51,7 +53,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
   let config=migrate(readConfig(stored,vault));
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
-  const sessions = new Map();
+  const sessions = new Map();const loginGuard=createLoginGuard();
   let settingUp = false;
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
@@ -109,7 +111,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         settingUp=true;
         try {
           const {password}=await body(req);
-          if(typeof password!=='string'||!password.length) return json(res,400,{error:'请输入密码'});
+          if(typeof password!=='string'||!password.length||password.length>1024) return json(res,400,{error:'请输入密码'});
           const salt=crypto.randomBytes(32).toString('hex');
           const hash=await hashPassword(password,salt);
           save({...config,password:{salt,hash}});
@@ -119,12 +121,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST' && route==='/api/login') {
         if(!config.password) return json(res,403,{error:'尚未设置密码'});
         const {password}=await body(req);
-        if(typeof password!=='string') return json(res,400,{error:'请输入密码'});
-        const hash=await hashPassword(password,config.password.salt);
-        if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(config.password.hash,'hex'))) return json(res,401,{error:'密码错误'});
+        if(typeof password!=='string'||password.length>1024) return json(res,400,{error:'请输入密码'});
+        const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');return json(res,429,{error:'登录尝试过多，请稍后重试'});}
+        let valid=false;const original=config.password;
+        try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
+        if(!valid)return json(res,401,{error:'密码错误'});
         if(sid) sessions.delete(sid);
         const token=crypto.randomBytes(32).toString('hex');
-        sessions.set(token,now+SESSION_MS);
+        while(sessions.size>=256){sessions.delete(sessions.keys().next().value);}sessions.set(token,now+SESSION_MS);
         res.setHeader('Set-Cookie','automsg='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
         return json(res,200,{ok:true});
       }
@@ -160,7 +164,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/password'){
         const {current,password}=await body(req);
-        if(typeof current!=='string'||typeof password!=='string'||!password.length)return json(res,400,{error:'请输入当前和新密码'});
+        if(typeof current!=='string'||current.length>1024||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入当前和新密码'});
         const old=config.password,hash=await hashPassword(current,old.salt);
         if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(old.hash,'hex')))return json(res,401,{error:'当前密码错误'});
         const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
@@ -270,7 +274,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
-  return {server,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  function health(){checkRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){checkRules(a.rules);accounts.service(a.phone).health();}return true;}
+  return {server,health,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
   })};

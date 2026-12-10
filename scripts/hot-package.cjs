@@ -4,7 +4,7 @@ const {allowed,verify,digest,MAX}=require('../src/hot-update.cjs');
 const pkg=require('../package.json');
 const mode=process.argv[2];
 const source=name=>fs.readFileSync(name,'utf8').replace(/\r\n/g,'\n');
-const abi=crypto.createHash('sha256').update(JSON.stringify([pkg.dependencies,pkg.devDependencies,pkg.build,source('src/main.cjs'),source('src/hot-update.cjs'),source('src/proxy.cjs')])).digest('hex');
+const abi=crypto.createHash('sha256').update(JSON.stringify([pkg.dependencies,pkg.devDependencies,pkg.build,source('src/main.cjs'),source('src/hot-update.cjs'),source('src/proxy.cjs'),source('src/proxy-transport.cjs')])).digest('hex');
 const trust={abi};
 if(mode==='prepare'){fs.writeFileSync('src/hot-abi.json',JSON.stringify(trust));console.log('Hot-update compatibility embedded');}
 else if(mode==='bundle'){
