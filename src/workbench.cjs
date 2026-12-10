@@ -1,13 +1,15 @@
 'use strict';
+const {messagePayload}=require('./media.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
  const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
  const week=shift(d,-((d.getDay()+6)%7));
  return {all:[0,clock+1],today:[+d,clock+1],week:[week,clock+1],lastWeek:[shift(week,-7),week],month:[+new Date(d.getFullYear(),d.getMonth(),1),clock+1],lastMonth:[+new Date(d.getFullYear(),d.getMonth()-1,1),+new Date(d.getFullYear(),d.getMonth(),1)]};
 }
-function createWorkbench(db,{getSettings,fetchImpl,now}){
+function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
+ if(!db.prepare('PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  let active=0;
  function conversation(phone){
   const customer=db.prepare("SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
@@ -42,20 +44,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now}){
    result[key]=data;
   }return result;
  }
- async function reply(phone,text,id){
-  if(typeof phone!=='string'||!/^\d{5,20}$/.test(phone)||typeof text!=='string'||!text.trim()||text.length>4096||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
+ async function reply(phone,text,id,mediaId=''){
+  if(typeof phone!=='string'||!/^\d{5,20}$/.test(phone)||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
-  if(prior){if(prior.phone!==phone||prior.body!==text)throw Error('请求 ID 重复');return prior;}
+  if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
   if(!c||!s?.token)throw Error('客户或账号不存在');
   if(!c.paused)throw Error('请先人工接管');
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||db.prepare("SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
-  db.prepare("INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?,'sending')").run(id,phone,text,now());active++;
+  const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
+  const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
+  db.prepare("INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;
   const mark=(state,remote='',error='')=>db.prepare('UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
-   const r=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',to:phone,type:'text',text:{body:text}}),signal:AbortSignal.timeout(15000)});
+   const payload=await messagePayload({settings:s,phone,text,asset,fetchImpl});
+   if(!db.prepare('SELECT paused FROM contacts WHERE phone=?').get(phone).paused){mark('failed','','客户已恢复自动回复');return db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);}
+   const r=await fetchImpl('https://graph.facebook.com/'+s.version+'/'+s.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+s.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
    if(!r.ok)mark('failed','','HTTP '+r.status);
    else{const data=await r.json(),remote=data?.messages?.[0]?.id;mark(remote?'sent':'uncertain',remote||'');}
   }catch{mark('uncertain','','发送结果未知，避免重复发送');}
