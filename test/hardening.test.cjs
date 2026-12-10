@@ -30,3 +30,12 @@ test('UI IDs are present and launcher files excluded from hot package',()=>{
  for(const m of js.matchAll(/\$\('([^']+)'\)/g))assert.ok(ids.includes(m[1]),m[1]);
  for(const name of ['main.cjs','hot-update.cjs','proxy-transport.cjs'])assert.equal(allowed(name),false);
 });
+
+test('shared form controls reference existing elements',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const html=fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),js=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
+ const start=js.indexOf('const accountFields='),end=js.indexOf('function render(){',start);
+ const schemas=vm.runInNewContext(js.slice(start,end)+';[accountFields,noticeFields]');
+ for(const schema of schemas)for(const entry of Object.values(schema))assert.ok(ids.has(Array.isArray(entry)?entry[0]:entry),String(entry));
+});

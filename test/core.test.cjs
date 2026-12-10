@@ -21,3 +21,22 @@ test('setup, password-only access, origin protection and persisted rules',async 
  assert.equal((await post('logout',{},cookie)).status,200);
  assert.equal((await fetch(base+'/api/status',{headers:{Cookie:cookie}})).status,401);
 });
+
+test('shared account routes preserve unauthenticated, unselected and selected behavior',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-routes-')),service=createServer({dataDir:dir,port:0});
+ const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ let cookie='';
+ const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
+ assert.equal((await request('quick')).status,401);
+ await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
+ for(const [route,value] of Object.entries({backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}}))assert.deepEqual(await (await request(route)).json(),value,route);
+ for(const route of ['read','profile','quick','log-settings','log-clear','backup-delete','backup-restore','backup'])assert.equal((await request(route,{})).status,400,route);
+ const created=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});
+ assert.equal(created.status,200);const q='?account=12345';
+ assert.equal((await request('log-settings'+q,{days:14})).status,200);assert.deepEqual(await (await request('log-settings'+q)).json(),{days:14});
+ assert.equal((await request('quick'+q,{items:[{id:'q1',title:'Test',body:'Hello'}]})).status,200);
+ assert.equal((await (await request('quick'+q)).json()).items[0].body,'Hello');
+ assert.equal((await request('backup'+q,{})).status,200);
+ assert.equal((await (await request('backups'+q)).json()).items.length,1);
+ assert.equal((await request('constructor')).status,404);
+});
