@@ -14,7 +14,7 @@ WhatsApp 规则自动接待工具。当前为 0.1.1：托盘、局域网密码�
 ## 构建及更新
 
 npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows NSIS x64。
-正式签名的安装包使用 GitHub Releases 自动更新；未签名测试包不启用更新。下载校验和平台签名验证不关闭，更新安装需要重启。
+正式签名的安装包可使用系统级自动更新；正式版和测试版均支持独立业务热更新。业务更新使用 GitHub Releases 的 SHA-256 摘要，无独立签名。
 签名凭据由仓库 Secrets 提供，不提交源码；尚需完成签名、实际双端安装及更新验收。
 
 ## 后续
@@ -27,9 +27,9 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 
 ## 自动合并、构建、发布与清理
 
-直接提交 main 自动触发双端测试和构建；仓库内 automsg/* 开发分支的非草稿 PR 只有在双端检查成功且 head/base 未变化时才自动合并，合并后显式触发 main 构建。其他分支与外部 PR 不自动合并。构建版本使用 package.json 的主/次版本与 GitHub Actions 运行编号（patch 不低于源码值），无需每次修改版本号。两端均有有效签名才发布正式版，否则发布仅供手动安装的 preview（无自动更新元数据）。正式版保留最近 4 个、测试版保留最近 2 个，额外保护当前及 GitHub latest；只有发布完整且识别为 AutoMsg 的历史包才会清理其 Release 和关联标签。仅删除已合并且未继续修改的 automsg/* 非保护分支。不删除其他标签或分支。旧工作流附件按 14 天保留。若发布不完整，不执行清理。
+直接提交 main 自动触发双端测试和构建；仓库内 automsg/* 开发分支的非草稿 PR 只有在双端检查成功且 head/base 未变化时才自动合并，合并后显式触发 main 构建。其他分支与外部 PR 不自动合并。构建版本使用 package.json 的主/次版本与 GitHub Actions 运行编号（patch 不低于源码值），无需每次修改版本号。两端均有有效签名才发布正式版，否则发布 preview（包含业务热更新包，不含系统级自动更新元数据）。正式版保留最近 4 个、测试版保留最近 2 个，额外保护当前及 GitHub latest；只有发布完整且识别为 AutoMsg 的历史包才会清理其 Release 和关联标签。仅删除已合并且未继续修改的 automsg/* 非保护分支。不删除其他标签或分支。旧工作流附件按 14 天保留。若发布不完整，不执行清理。
 
-正式版 GitHub Actions secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。不要将证书或密码写入代码。没有签名凭据时仍能自动构建和发布手动测试版。仓库允许 Actions，工作流自带最小写权限。
+正式版 GitHub Actions secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。不要将证书或密码写入代码。没有签名凭据时仍能自动构建和发布支持业务热更新的测试版。仓库允许 Actions，工作流自带最小写权限。
 
 ## 消息通知与意向规则
 
@@ -60,3 +60,11 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 ## 接待辅助
 
 完整会话模拟使用当前编辑中的规则，不触发真实消息、通知或客户数据写入。每账号快捷话术；接收图片、视频、语音、文件、贴纸的媒体元数据，登录后按需通过 Meta 官方接口下载（最大 16 MB，媒体可能过期）。诊断日志独立存储，默认自动清理 7 天前日志，可选择 14/30/90 天或关闭自动清理，也可清空；聊天记录及发送状态保留。扫码登录、内联附件预览、多轮附件发送未实现。
+
+## 运行与更新
+
+管理页通过账号独立的 SSE 实时接收变更提示，断线自动重连并使用定时补偿。事件不包含客户正文或凭据，登录过期后关闭连接。Electron 运行时通过 safeStorage 加密 settings.json，旧明文配置在启动时迁移；系统密钥不可用时拒绝明文保存。加密文件依赖本机系统账户，不能直接跨设备复制。后台可选正式版或含测试版的发布检查；测试版支持业务自动热更新，完整安装包仍可手动下载。已签名正式版仍使用原自动更新机制。普通 WhatsApp Web 扫码登录未实现；官方 Business Coexistence 需独立的 Meta 嵌入式注册配置。
+
+## 自动热更新
+
+无需设置签名密钥或 Secrets。Actions 为所有正式版及测试版生成 AutoMsg-<version>-hot.json，客户端仅从固定 popowk/AutoMsg GitHub Releases 获取更新，核对 GitHub API 提供的 SHA-256 digest、文件大小、版本、渠道与 ABI。摘要检查不提供独立发布者认证；仓库或发布权限被攻破时仍可能执行恶意更新。请保护 GitHub 账号及发布令牌。安装一次包含热更新启动器的基础版本后，启动时及每 15 分钟自动检查，等待消息处理空闲后重启。启动试运行失败则回退，拒绝重复应用该版本。Electron、启动器、依赖和破坏性数据库迁移仍需完整更新；保留操作系统安装包签名机制。未配置系统签名的基础程序默认检查含测试版渠道；若过去已手动选正式版且无正式发布，可切换含测试版。

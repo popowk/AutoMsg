@@ -9,6 +9,9 @@ const {matchIntent,validateRules} = require('./rules.cjs');
 const {start}=require('./flows.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
+const {readConfig,writeConfig}=require('./vault.cjs');
+const {createEvents}=require('./events.cjs');
+const {checkRelease}=require('./releases.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification}=require('./notifications.cjs');
@@ -40,16 +43,21 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'})}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,defaultChannel='stable'}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
-  let config = migrate(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {password:null,rules:[]});
+  const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
+  let config=migrate(readConfig(stored,vault));
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();
   let settingUp = false;
-  const save = next => {writeAtomic(file,next);config=next;};
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save});
+  const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
+  if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
+  const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,onChange:events.emit});
+  let activeRequests=0,lastActivity=0;
   const server = http.createServer(async (req,res) => {
+    const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -114,7 +122,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(!authed) return json(res,401,{error:'请先登录'});
       if(method==='POST' && route==='/api/logout') {
-        sessions.delete(sid);
+        sessions.delete(sid);events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
       }
@@ -122,6 +130,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const account=accountId?accounts.find(accountId):null;
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
       const currentRules=account?.rules||config.rules;
+      if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId);
+      if(method==='GET'&&route==='/api/update-settings')return json(res,200,{channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available()});
+      if(method==='POST'&&route==='/api/update-settings'){const {channel}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});save({...config,updateChannel:channel});return json(res,200,{ok:true});}
+      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
       if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||''});
@@ -139,14 +151,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(old.hash,'hex')))return json(res,401,{error:'当前密码错误'});
         const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
         if(config.password!==old)return json(res,409,{error:'密码已变更'});
-        save({...config,password:{salt,hash:nextHash}});sessions.clear();return json(res,200,{ok:true});
+        save({...config,password:{salt,hash:nextHash}});sessions.clear();events.revoke();return json(res,200,{ok:true});
       }
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
       if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q'),url.searchParams.get('stage')||'',url.searchParams.get('level')||'',url.searchParams.get('page')||1):[]});
       if(method==='POST'&&route==='/api/profile'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,...profile}=await body(req);accounts.service(accountId).profile(phone,profile);return json(res,200,{ok:true});
+        const {phone,...profile}=await body(req);accounts.service(accountId).profile(phone,profile);events.emit(accountId);return json(res,200,{ok:true});
       }
       if(method==='POST'&&route==='/api/simulate'){const {rules,messages}=await body(req);return json(res,200,{turns:simulate(rules??currentRules,messages)});}
       if(method==='GET'&&route==='/api/quick')return json(res,200,{items:account?accounts.service(accountId).utilities.quick():[]});
@@ -217,8 +229,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   server.requestTimeout=30000;
   const cleanup=()=>{for(const a of accounts.list())try{accounts.service(a.phone).utilities.clean();}catch{console.error('AutoMsg log cleanup failed');}};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
-  server.on('close',()=>{clearInterval(cleanupTimer);accounts.close();});
-  return {server,listen:()=>new Promise((resolve,reject)=>{
+  server.on('close',()=>{clearInterval(cleanupTimer);events.close();accounts.close();});
+  return {server,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});
   })};

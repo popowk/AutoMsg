@@ -1,9 +1,11 @@
 'use strict';
-const {app,Tray,Menu,nativeImage,shell,dialog}=require('electron');
+const {app,Tray,Menu,nativeImage,shell,dialog,safeStorage}=require('electron');
 const fs=require('node:fs');
 const path=require('node:path');
-const {createServer,addresses}=require('./server.cjs');
-let tray,server,port=8765,timer;
+const {addresses}=require('./server.cjs');
+const {createHot,compare}=require('./hot-update.cjs');
+let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
+let tray,server,port=8765,timer,stopEvents;
 let updater=null, busy=false, update={state:'initializing'};
 let quitting=false;
 function icon() {
@@ -22,9 +24,9 @@ function menu(){
   if(!tray)return;
   const items=[{label:'打开管理后台',click:open,enabled:!!server?.listening},
     {label:'局域网访问',submenu:addresses().filter(x=>x!=='127.0.0.1').map(x=>({label:'http://'+x+':'+port,click:()=>shell.openExternal('http://'+x+':'+port)}))},
-    {type:'separator'},{label:'AutoMsg '+app.getVersion(),enabled:false},
+    {type:'separator'},{label:'AutoMsg '+runtimeVersion,enabled:false},
     {label:'更新：'+update.state,enabled:false},
-    {label:'检查更新',enabled:!!updater&&!busy,click:check},
+    {label:'检查更新',enabled:!!(updater||hot)&&!busy,click:check},
     {type:'separator'},{label:'退出',click:()=>app.quit()}];
   tray.setContextMenu(Menu.buildFromTemplate(items));
 }
@@ -46,36 +48,50 @@ function signedUpdateAvailable(){
   }
   return false;
 }
+function scheduleRestart(version,channel){
+ if(restartTimer)return;
+ status('热更新已下载，等待空闲',{version});
+ const attempt=()=>{if(quitting)return;if(channel==='preview'&&service?.getChannel()==='stable'){clearInterval(restartTimer);restartTimer=null;hot.cancelPending();status('已切换正式版渠道');return;}if(!service?.canRestart())return;clearInterval(restartTimer);restartTimer=null;status('正在应用热更新',{version});app.relaunch();app.quit();};
+ restartTimer=setInterval(attempt,2000);
+}
 async function check(){
-  if(!updater||busy)return;
-  busy=true;status('检查中');
-  try{await updater.checkForUpdates();}
-  catch{status('检查失败');}
-  finally{busy=false;menu();}
+ if(busy||quitting)return;busy=true;status('检查中');
+ try{
+  if(hot){
+   const result=await hot.check(runtimeVersion,service?.getChannel()||'preview');
+   if(result.state==='staged'){scheduleRestart(result.version,result.channel);return;}
+   if(result.state==='current'){status('已是最新版');return;}
+   if(result.state==='full_required'&&!updater){status('需要完整安装包',{version:result.version});return;}
+  }
+  if(updater)await updater.checkForUpdates();
+  else status(app.isPackaged?'热更新暂不可用':'开发模式');
+ }catch{status('更新失败，保留当前版本');}
+ finally{busy=false;menu();}
 }
 function setupUpdates(){
-  if(!signedUpdateAvailable()){status(app.isPackaged?'未启用（缺少正式签名）':'开发模式');return;}
+ if(signedUpdateAvailable()){
   updater=require('electron-updater').autoUpdater;
-  updater.autoDownload=true;
+  updater.autoDownload=false;
   updater.autoInstallOnAppQuit=false;
   updater.allowPrerelease=false;
   updater.allowDowngrade=false;
-  updater.on('update-available',i=>status('下载中',{version:i.version}));
+  updater.on('update-available',i=>{if(compare(i.version,runtimeVersion)<=0){status('已是最新版');return;}status('下载中',{version:i.version});void updater.downloadUpdate().catch(()=>status('更新失败，保留当前版本'));});
   updater.on('update-not-available',()=>status('已是最新版'));
   updater.on('download-progress',p=>status('下载 '+Math.floor(p.percent)+'%'));
   updater.on('error',()=>status('更新失败，保留当前版本'));
   updater.on('update-downloaded',i=>{
     status('准备安装',{version:i.version});
-    setTimeout(()=>{if(!quitting)updater.quitAndInstall(true,true);},1500);
+    if(restartTimer)return;restartTimer=setInterval(()=>{if(!quitting&&service?.canRestart()){clearInterval(restartTimer);restartTimer=null;updater.quitAndInstall(true,true);}},2000);
   });
+  }
   check();
-  timer=setInterval(check,30*60*1000);
+  timer=setInterval(check,15*60*1000);
 }
 if(!app.requestSingleInstanceLock())app.quit();
 else {
   app.on('second-instance',open);
   app.on('window-all-closed',()=>{});
-  app.on('before-quit',()=>{quitting=true;clearInterval(timer);server?.close();tray?.destroy();tray=null;});
+  app.on('before-quit',()=>{quitting=true;clearInterval(timer);clearInterval(restartTimer);stopEvents?.();server?.close();tray?.destroy();tray=null;});
   app.whenReady().then(async()=>{
     if(process.platform==='darwin')app.dock?.hide();
     tray=new Tray(icon());
@@ -83,11 +99,15 @@ else {
     tray.on('double-click',open);
     menu();
     try{
-      const service=createServer({dataDir:app.getPath('userData'),port,version:app.getVersion(),getUpdate:()=>update});
-      server=service.server;
+      let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-abi.json'),'utf8'));}catch{}
+      if(app.isPackaged&&trust?.abi){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
+      const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
+      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
+      server=service.server;stopEvents=service.stopEvents;
       port=await service.listen();
+      hot?.healthy();trial=false;
       menu();setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.
-    }catch(e){dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
+    }catch(e){if(trial){app.relaunch();app.quit();return;}dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
   });
 }

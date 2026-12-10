@@ -31,7 +31,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,account='',fetchImpl=globalThis.fetch,now=Date.now}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,account='',onChange=()=>{},fetchImpl=globalThis.fetch,now=Date.now}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE messages SET state='interrupted' WHERE state IN ('pending','sending');");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state IN ('pending','sending');");
@@ -56,7 +56,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         const m=db.prepare("SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.id LIMIT 1").get();
         if(!m)break;
         const settings=getNotification();
-        const mark=(state,error='')=>db.prepare('UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);
+        const mark=(state,error='')=>{db.prepare('UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         mark('sending');
         try{await sendNotification(settings,{...m,account},fetchImpl);mark('sent');}
@@ -70,6 +70,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   function enqueue(items){
     db.exec('BEGIN IMMEDIATE');
     try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'');if(r.changes){contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+    onChange();
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
@@ -80,7 +81,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         if(closed)break;
         const m=db.prepare("SELECT * FROM messages WHERE state='pending' ORDER BY received,id LIMIT 1").get();if(!m)break;
         const s=getSettings(),c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(m.phone);
-        const set=(state,intent='',reply='',id='',error='')=>update.run(state,intent,reply,id,error,m.id);
+        const set=(state,intent='',reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
         if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){pauseContact.run(1,m.phone);clearFlow.run(m.phone);set('opted_out');continue;}
         if(!m.body){set('unsupported');continue;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');continue;}
@@ -127,6 +128,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       }
     }finally{running=false;finish();}
   }
-  return {enqueue,drain,media,utilities,downloadAttachment:async(id)=>{const row=db.prepare('SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');return download(getSettings(),JSON.parse(row.attachment),fetchImpl);},conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);},close:()=>{closed=true;finish();}};
+  return {enqueue,drain,idle:()=>!running&&!notifying&&!workbench.active(),media,utilities,downloadAttachment:async(id)=>{const row=db.prepare('SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');return download(getSettings(),JSON.parse(row.attachment),fetchImpl);},conversation:workbench.conversation,search:workbench.search,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:db.prepare("SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:db.prepare("SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>{pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
