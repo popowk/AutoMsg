@@ -58,7 +58,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   let activeRequests=0,lastActivity=0;
   const server = http.createServer(async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
@@ -153,6 +153,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
+      }
+      if(method==='POST'&&route==='/api/account-delete'){
+        if(!account?.archived)return json(res,400,{error:'请先归档账号'});
+        const {password,confirmation}=await body(req);
+        if(confirmation!=='DELETE'||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入密码和删除确认'});
+        const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');return json(res,429,{error:'尝试过多，请稍后重试'});}
+        let valid=false;const original=config.password;try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
+        if(!valid)return json(res,401,{error:'密码错误'});
+        return json(res,200,accounts.deleteAccount(accountId));
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return json(res,200,{ok:true});}
       if(method==='GET'&&route==='/api/backups')return json(res,200,{items:account?accounts.service(accountId).backups.list():[]});
