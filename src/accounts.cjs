@@ -135,7 +135,12 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(a.rules.length)throw Error('请先清空目标账号规则');
     const result=s.backups.importData(value);setRules(phone,result.rules);onChange(phone);return {inserted:result.inserted,addedRules:result.rules.length,skipped:result.skipped};
   }
-  function recover(){for(const a of list())if(!a.archived)try{if(a.kind==='native'){if(a.nativeRunning)void native.start(a.phone).catch(()=>{});}else service(a.phone).recover();}catch{console.error('AutoMsg account recovery failed');}}
+  function cleanup(){
+    for(const a of list()){
+      try{const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');if(!services.has(a.phone)&&!fs.existsSync(file))continue;const s=service(a.phone);if(!s.idle())continue;s.utilities.clean();if(a.archived){s.close();services.delete(a.phone);releaseTransport(a.phone);}}catch{console.error('AutoMsg log cleanup failed');}
+    }
+  }
+  function recover(){for(const a of list())if(!a.archived)try{const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');if(a.kind==='native'){if(a.nativeRunning)void native.start(a.phone).catch(()=>{});}else if(fs.existsSync(file))service(a.phone).recover();}catch{console.error('AutoMsg account recovery failed');}}
   function setRules(phone,rules){
     const a=find(phone);
     if(!a)throw Error('账号不存在');
@@ -193,6 +198,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,recover,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};

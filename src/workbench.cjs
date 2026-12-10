@@ -65,7 +65,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;
   const mark=(state,remote='',error='')=>statement(db,'UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
-   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>!!statement(db,'SELECT paused FROM contacts WHERE phone=?').get(phone).paused});
+   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>{const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(phone);return !!c?.paused&&!c.opted_out&&!getSettings()?.archived&&!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body)) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}});
    if(r.cancelled)mark('failed','','客户已恢复自动回复');
    else if(!r.ok)mark('failed','','HTTP '+r.status);
    else mark(r.id?'sent':'uncertain',r.id||'');

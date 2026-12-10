@@ -307,7 +307,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     }
   });
   server.requestTimeout=30000;
-  const cleanup=()=>{for(const a of accounts.list())try{accounts.service(a.phone).utilities.clean();}catch{console.error('AutoMsg log cleanup failed');}};
+  const cleanup=()=>{if(activeRequests===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
