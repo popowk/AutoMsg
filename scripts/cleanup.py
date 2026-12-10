@@ -23,7 +23,7 @@ def complete(r):
     return required <= names
 def owned(r):
     tag = r["tag_name"]
-    return version(tag) is not None and not r["draft"] and r["prerelease"] == tag.endswith("-preview") and r["name"].startswith("AutoMsg ")
+    return version(tag) is not None and not r["draft"] and r["prerelease"] == tag.endswith("-preview") and (r["name"] or "").startswith("AutoMsg ")
 def main():
     releases = pages("releases?per_page=100")
     current = next((r for r in releases if r["tag_name"] == CURRENT), None)

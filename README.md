@@ -30,3 +30,7 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 直接提交 main 自动触发双端测试和构建；仓库内 automsg/* 开发分支的非草稿 PR 只有在双端检查成功且 head/base 未变化时才自动合并，合并后显式触发 main 构建。其他分支与外部 PR 不自动合并。构建版本使用 package.json 的主/次版本与 GitHub Actions 运行编号（patch 不低于源码值），无需每次修改版本号。两端均有有效签名才发布正式版，否则发布仅供手动安装的 preview（无自动更新元数据）。正式版保留最近 4 个、测试版保留最近 2 个，额外保护当前及 GitHub latest；只有发布完整且识别为 AutoMsg 的历史包才会清理其 Release 和关联标签。仅删除已合并且未继续修改的 automsg/* 非保护分支。不删除其他标签或分支。旧工作流附件按 14 天保留。若发布不完整，不执行清理。
 
 正式版 GitHub Actions secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。不要将证书或密码写入代码。没有签名凭据时仍能自动构建和发布手动测试版。仓库允许 Actions，工作流自带最小写权限。
+
+## 消息通知与意向规则
+
+可选择通用 JSON 或飞书机器人 HTTPS Webhook。默认关闭；主动启用后，每条新收到的去重消息都会通知，包括客户姓名、号码及内容，不因是否匹配意向或人工暂停而排除。通知独立于自动回复，结果可在消息列表查看；失败不会重复发送。规则支持任一关键词、全部关键词、完全匹配、排除词及优先级，无 AI。

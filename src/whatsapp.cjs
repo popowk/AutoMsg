@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {matchIntent}=require('./rules.cjs');
+const {sendNotification}=require('./notifications.cjs');
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
 function verifySignature(raw,signature,secret){return !!secret&&equal(signature,'sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex'));}
 function extract(payload,phone){
@@ -24,17 +25,37 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,fetchImpl=globalThis.fetch,now=Date.now}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,fetchImpl=globalThis.fetch,now=Date.now}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE messages SET state='interrupted' WHERE state IN ('pending','sending');");
-  let running=false,closed=false;
+  db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state IN ('pending','sending');");
+  let running=false,notifying=false,closed=false;
+  const queueNotification=db.prepare("INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
+  const finish=()=>{if(closed&&!running&&!notifying)db.close();};
+  async function notify(){
+    if(notifying||closed)return;notifying=true;
+    try{
+      for(;;){
+        if(closed)break;
+        const m=db.prepare("SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.id LIMIT 1").get();
+        if(!m)break;
+        const settings=getNotification();
+        const mark=(state,error='')=>db.prepare('UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);
+        if(!settings?.enabled||!settings.url){mark('disabled');continue;}
+        mark('sending');
+        try{await sendNotification(settings,m,fetchImpl);mark('sent');}
+        catch(e){mark('failed',/^HTTP \d+$|^飞书返回错误$/.test(e.message)?e.message:'通知发送失败');}
+      }
+    }finally{notifying=false;finish();}
+  }
   const contact=db.prepare("INSERT INTO contacts(phone,name,updated) VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,updated=MAX(contacts.updated,excluded.updated)");
   const insert=db.prepare("INSERT OR IGNORE INTO messages(id,phone,name,body,received,state) VALUES(?,?,?,?,?,'pending')");
   const update=db.prepare("UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   function enqueue(items){
     db.exec('BEGIN IMMEDIATE');
-    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp);if(r.changes)contact.run(m.from,m.name,m.timestamp);}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
-    void drain();
+    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp);if(r.changes){contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+    void drain().catch(()=>console.error('AutoMsg reception worker failed'));
+    void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
   async function drain(){
     if(running||closed)return;running=true;
@@ -62,8 +83,8 @@ function createReception({file,getSettings,getRules,fetchImpl=globalThis.fetch,n
           set(id?'sent':'uncertain',match.intent,reply,id||'');
         }catch{set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
       }
-    }finally{running=false;if(closed)db.close();}
+    }finally{running=false;finish();}
   }
-  return {enqueue,drain,summary:()=>({contacts:db.prepare('SELECT * FROM contacts ORDER BY updated DESC LIMIT 200').all(),messages:db.prepare('SELECT * FROM messages ORDER BY received DESC LIMIT 200').all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>db.prepare('UPDATE contacts SET paused=? WHERE phone=?').run(paused?1:0,phone),close:()=>{closed=true;if(!running)db.close();}};
+  return {enqueue,drain,summary:()=>({contacts:db.prepare('SELECT * FROM contacts ORDER BY updated DESC LIMIT 200').all(),messages:db.prepare('SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200').all(),counts:db.prepare('SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all()}),pause:(phone,paused)=>db.prepare('UPDATE contacts SET paused=? WHERE phone=?').run(paused?1:0,phone),close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};

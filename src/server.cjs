@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {matchIntent,validateRules} = require('./rules.cjs');
 const {verifySignature,extract,validateSettings,publicSettings,createReception,equal}=require('./whatsapp.cjs');
+const {validateNotification,publicNotification}=require('./notifications.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +44,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const sessions = new Map();
   let settingUp = false;
   const save = next => {writeAtomic(file,next);config=next;};
-  const reception=createReception({file:path.join(dataDir,'messages.sqlite'),getSettings:()=>config.whatsapp,getRules:()=>config.rules});
+  const reception=createReception({file:path.join(dataDir,'messages.sqlite'),getSettings:()=>config.whatsapp,getRules:()=>config.rules,getNotification:()=>config.notification});
   const server = http.createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -119,6 +120,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/whatsapp')return json(res,200,publicSettings(config.whatsapp));
       if(method==='POST'&&route==='/api/whatsapp'){
         const settings=validateSettings(await body(req),config.whatsapp);save({...config,whatsapp:settings});return json(res,200,{ok:true});
+      }
+      if(method==='GET'&&route==='/api/notification')return json(res,200,publicNotification(config.notification));
+      if(method==='POST'&&route==='/api/notification'){
+        const notification=validateNotification(await body(req),config.notification);save({...config,notification});return json(res,200,{ok:true});
       }
       if(method==='GET'&&route==='/api/inbox')return json(res,200,reception.summary());
       if(method==='POST'&&route==='/api/pause'){
