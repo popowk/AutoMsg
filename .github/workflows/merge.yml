@@ -17,7 +17,8 @@ jobs:
     steps:
       - name: Merge only tested same-repository development branches
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
+          USE_PAT: ${{ secrets.AUTOMSG_RELEASE_TOKEN != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -34,5 +35,7 @@ jobs:
           [[ "$current" == "$base" ]] || exit 0
           # Never check out or execute the PR's code in this privileged job.
           gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$tested"
-          # GITHUB_TOKEN merges do not trigger ordinary push workflows.
-          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
+          # PAT merges already trigger the push workflow; only dispatch with the default token.
+          if [[ "$USE_PAT" != true ]]; then
+            gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi

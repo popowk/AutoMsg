@@ -38,3 +38,5 @@ npm run build（在对应系统运行）。macOS DMG/ZIP 通用架构，Windows 
 ## 多轮意向接待
 
 每条规则可选择普通、中、高意向，添加最多 20 个依次执行的问答步骤（文本、正整数、选择题），设置结束话术和自动转人工。客户回答存储在 SQLite；每一步成功发送后才推进，流程 30 分钟无进展后失效，规则修改或人工暂停时结束旧流程。无 AI。管理页面每 10 秒自动刷新客户和消息；当前为线性流程，尚不支持可视化条件分支或扫码接入。
+
+若 Actions 发布返回 HTTP 403，可在仓库 Settings → Secrets and variables → Actions 创建 AUTOMSG_RELEASE_TOKEN（仅授权本仓库的 fine-grained PAT，Contents、Pull requests、Actions 为 Read and write）。仓库 Actions 工作流权限允许写入时也可直接使用 GITHUB_TOKEN。PAT 合并会触发 push，默认令牌合并才显式触发构建，避免重复构建。不要将令牌发给聊天或提交到源码。

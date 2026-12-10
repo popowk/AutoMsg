@@ -122,7 +122,7 @@ jobs:
       - name: Publish complete release
         id: publish
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
           MAC_SIGNED: ${{ needs.mac.outputs.signed }}
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
         shell: bash
@@ -165,6 +165,6 @@ jobs:
       - name: Clean old automated releases and merged branches
         if: steps.publish.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
           CURRENT_TAG: ${{ steps.publish.outputs.tag }}
         run: python3 scripts/cleanup.py
