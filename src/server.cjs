@@ -142,10 +142,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
+      if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return json(res,200,{ok:true});}
+      if(method==='GET'&&route==='/api/backups')return json(res,200,{items:account?accounts.service(accountId).backups.list():[]});
+      if(method==='POST'&&route==='/api/backup'){if(!account)return json(res,400,{error:'请选择账号'});return json(res,200,accounts.backup(accountId));}
+      if(method==='POST'&&route==='/api/backup-restore'){if(!account)return json(res,400,{error:'请选择账号'});const {id}=await body(req);return json(res,200,accounts.restore(accountId,id));}
+      if(method==='POST'&&route==='/api/backup-delete'){if(!account)return json(res,400,{error:'请选择账号'});const {id}=await body(req);accounts.service(accountId).backups.remove(id);return json(res,200,{ok:true});}
       if(method==='GET'&&route==='/api/notification')return json(res,200,publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});return json(res,200,{ok:true});
@@ -228,7 +233,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,text,id,mediaId}=await body(req);
         try{return json(res,200,await accounts.service(accountId).manualReply(phone,text,id,mediaId));}
-        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','扫码网关当前仅支持文本'].includes(e.message)?e.message:'发送失败'});}
+        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','扫码网关当前仅支持文本','客户已退订','账号已归档'].includes(e.message)?e.message:'发送失败'});}
       }
       if(method==='GET'&&route==='/api/inbox')return json(res,200,account?accounts.service(accountId).summary():{contacts:[],messages:[],counts:[]});
       if(method==='POST'&&route==='/api/pause'){
@@ -263,7 +268,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
   return {server,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
-    server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});
+    server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
   })};
 }
 module.exports={createServer,addresses};

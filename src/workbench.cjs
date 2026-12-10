@@ -54,6 +54,8 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
   if(!c||(!s?.token&&s?.kind!=='gateway'))throw Error('客户或账号不存在');
+  if(c.opted_out)throw Error('客户已退订');
+  if(s.archived)throw Error('账号已归档');
   if(!c.paused)throw Error('请先人工接管');
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');

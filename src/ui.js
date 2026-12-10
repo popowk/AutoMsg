@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,refreshAgain=false;
+let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,refreshAgain=false,archivedAccount=false;
 async function api(path,data,params={}){
   const query=new URLSearchParams(params);if(account)query.set('account',account);
   const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -84,7 +84,7 @@ $('add-templates').onclick=()=>{if(!confirm('追加采购、代理、售后、�
 $('add').onclick=()=>{dirty=true;rules.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2),intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
 $('save').onclick=action(async()=>{await api('rules',{rules});dirty=false;$('error').textContent='已保存';});
 $('preview-form').onsubmit=action(async()=>{const r=await api('preview',{message:$('message').value});$('result').textContent=r.match?'意向：'+r.match.intent+'\n回复：'+r.match.reply:'无匹配规则';});
-async function loadWA(){const w=await api('whatsapp');$('wa-kind').value=w.kind;$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
+async function loadWA(){const w=await api('whatsapp');archivedAccount=w.archived;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'恢复账号':'归档账号';$('backup-panel').hidden=!account;$('wa-kind').value=w.kind;$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups();for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
 async function loadStats(){
  const current=account,data=await api('stats');if(current!==account)return;const box=$('stats');box.replaceChildren();
  const table=document.createElement('table'),head=document.createElement('tr');for(const text of ['周期','客户','消息','自动回复','人工回复','异常']){const th=document.createElement('th');th.textContent=text;head.append(th);}table.append(head);
@@ -100,7 +100,7 @@ async function loadInbox(){
   for(const c of search.contacts){
    const row=document.createElement('div');row.className='entry';
    const b=document.createElement('button');b.className='contact-button';b.textContent=(c.unread?'● '+c.unread+' · ':'')+c.name+' · '+c.phone+' · '+(c.intent||'未分类')+' · '+({normal:'普通',medium:'中意向',high:'高意向'}[c.level]||'普通');b.onclick=action(async()=>{if(profileDirty&&!confirm('放弃未保存的客户资料？'))return;profileDirty=false;selectedCustomer=c.phone;await loadConversation();});
-   const p=document.createElement('button');p.textContent=c.paused?'恢复自动回复':'人工接管';p.onclick=action(async()=>{await api('pause',{phone:c.phone,paused:!c.paused});await loadInbox();});
+   const p=document.createElement('button');p.textContent=c.opted_out?'已退订':c.paused?'恢复自动回复':'人工接管';p.disabled=!!c.opted_out||archivedAccount;p.onclick=action(async()=>{await api('pause',{phone:c.phone,paused:!c.paused});await loadInbox();});
    row.append(b,p);const tag=document.createElement('small');tag.textContent=JSON.parse(c.tags||'[]').join(' · ')+' · '+({new:'待跟进',following:'跟进中',won:'已成交',closed:'已关闭'}[c.stage]||'待跟进');row.append(tag);const fields=JSON.parse(c.fields||'[]');if(fields.length){const el=document.createElement('small');el.textContent=fields.map(x=>x.field+'：'+x.value).join(' · ');row.append(el);}$('contacts').append(row);
   }
   if(selectedCustomer)await loadConversation();else for(const m of data.messages){const row=document.createElement('div');row.className='entry';row.textContent=m.name+' · '+m.body+' → '+(m.reply||'未回复')+' · '+m.state+(m.notification_state?' · 通知 '+m.notification_state:'');$('messages').append(row);}
@@ -117,7 +117,7 @@ async function loadConversation(){
  for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent='预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);}catch{}}history.append(el);}
  if(atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;
  if(document.visibilityState==='visible'&&!document.querySelector('[data-panel="inbox"]').hidden&&current===account&&phone===selectedCustomer){const ids=data.inbound.filter(m=>m.unread).map(m=>m.id);if(ids.length)await api('read',{phone,ids});}
- $('manual-form').hidden=!data.customer.paused;$('reply-hint').textContent=data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';
+ $('manual-form').hidden=!data.customer.paused||!!data.customer.opted_out||archivedAccount;$('reply-hint').textContent=archivedAccount?'账号已归档':data.customer.opted_out?'客户已退订，需客户主动发送 START 或重新订阅。':data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';
 }
 let searchTimer;
 $('customer-search').oninput=()=>{page=1;clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInbox().catch(()=>{}),250);};
@@ -150,7 +150,7 @@ async function loadAccounts(){
   const old=account;account='';
   let list;try{list=(await api('accounts')).accounts;}finally{account=old;}
   const sel=$('account-select');sel.replaceChildren(new Option('新增账号 / 默认规则',''));
-  for(const a of list)sel.add(new Option(a.label+' · '+a.phone,a.phone));
+  for(const a of list)sel.add(new Option((a.archived?'[归档] ':'')+a.label+' · '+(a.kind==='gateway'?a.session:a.phone),a.phone));
   if(!list.some(a=>a.phone===account))account=list[0]?.phone||'';
   sel.value=account;
 }
@@ -221,6 +221,15 @@ async function previewFile(url,name){
  $('preview-dialog').showModal();
 }
 $('preview-close').onclick=()=>$('preview-dialog').close();$('preview-dialog').onclose=()=>{if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';$('preview-content').replaceChildren();};
+async function loadBackups(){
+ const current=account,result=await api('backups');if(current!==account)return;
+ const root=$('backup-list');root.replaceChildren();
+ for(const b of result.items){const row=document.createElement('div');row.className='entry';const text=document.createElement('span');text.textContent=new Date(b.created).toLocaleString()+' · '+(b.size/1048576).toFixed(2)+' MB';const restore=document.createElement('button');restore.textContent='合并恢复';restore.disabled=!archivedAccount;restore.onclick=action(async()=>{if(!confirm('合并缺失历史、资料、素材及规则？当前记录不覆盖，新增规则默认停用。'))return;const r=await api('backup-restore',{id:b.id});await loadAccount();$('error').textContent='恢复 '+r.restored+' 条记录，新增 '+r.addedRules+' 条停用规则';});const del=document.createElement('button');del.textContent='删除备份';del.onclick=action(async()=>{if(!confirm('删除该备份？'))return;await api('backup-delete',{id:b.id});await loadBackups();});row.append(text,restore,del);root.append(row);}
+ if(!result.items.length)root.textContent='暂无备份';
+}
+$('archive-account').onclick=action(async()=>{if(dirty&&!confirm('未保存规则将丢失，继续？'))return;const archived=!archivedAccount;if(!confirm(archived?'归档后停止接收与自动回复，保留历史资料。':'恢复账号（自动回复仍关闭）？'))return;await api('archive',{archived});await loadAccounts();await loadAccount();});
+$('create-backup').onclick=action(async()=>{await api('backup',{});await loadBackups();});
+$('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
 action(init)();
 setInterval(()=>{if(!live&&!$('dashboard').hidden)scheduleRefresh();},10000);
