@@ -53,14 +53,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const prior=db.prepare('SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
-  if(!c||(!s?.token&&s?.kind!=='gateway'))throw Error('客户或账号不存在');
+  if(!c||(!s?.token&&!['gateway','native'].includes(s?.kind)))throw Error('客户或账号不存在');
   if(c.opted_out)throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');
   if(!c.paused)throw Error('请先人工接管');
   const last=db.prepare('SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(db.prepare("SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||db.prepare("SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
-  if(phone.startsWith('lid:')&&s.kind!=='gateway')throw Error('无效客户地址');
+  if(phone.startsWith('lid:')&&!['gateway','native'].includes(s.kind))throw Error('无效客户地址');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   db.prepare("INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;

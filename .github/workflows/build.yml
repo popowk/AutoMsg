@@ -28,8 +28,9 @@ jobs:
           node-version: 24
       - name: Set automatic build version
         run: node scripts/build-version.cjs
-      - if: github.event_name != 'pull_request'
-        run: npm install --no-audit --no-fund
+      - run: npm install --no-audit --no-fund
+      - name: Verify native engine import
+        run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
@@ -84,8 +85,9 @@ jobs:
           node-version: 24
       - name: Set automatic build version
         run: node scripts/build-version.cjs
-      - if: github.event_name != 'pull_request'
-        run: npm install --no-audit --no-fund
+      - run: npm install --no-audit --no-fund
+      - name: Verify native engine import
+        run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare

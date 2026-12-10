@@ -37,6 +37,7 @@ async function messagePayload({settings,phone,text,asset,fetchImpl}){
  return {...base,type:asset.kind,[asset.kind]:item};
 }
 async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
+ if(settings.kind==='native'){if(!canSend())return {cancelled:true};return settings.nativeSend(phone,text,asset);}
  if(settings.kind==='gateway'){
   if(!canSend())return {cancelled:true};
   return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset);

@@ -43,7 +43,7 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,defaultChannel='stable'}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,defaultChannel='stable'}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
@@ -54,7 +54,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,onChange:events.emit});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,onChange:events.emit});
   let activeRequests=0,lastActivity=0;
   const server = http.createServer(async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
@@ -142,7 +142,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
@@ -164,13 +164,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(config.password!==old)return json(res,409,{error:'密码已变更'});
         save({...config,password:{salt,hash:nextHash}});sessions.clear();events.revoke();return json(res,200,{ok:true});
       }
-      if(method==='GET'&&route==='/api/gateway-monitor')return json(res,200,account?.kind==='gateway'?accounts.gatewayMonitor(accountId):{state:'unknown'});
+      if(method==='GET'&&route==='/api/gateway-monitor')return json(res,200,['native','gateway'].includes(account?.kind)?accounts.gatewayMonitor(accountId):{state:'unknown'});
       if(method==='GET'&&route==='/api/gateway-compose'){
-        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
         return json(res,200,accounts.gatewayCompose(accountId));
       }
       if(method==='POST'&&route==='/api/gateway-action'){
-        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
         const {command}=await body(req);
         // WAHA in Docker reaches the host via host.docker.internal (Docker Desktop).
         const callback='http://host.docker.internal:'+actualPort+'/webhook/gateway';
@@ -178,7 +178,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,200,await accounts.gatewayAction(accountId,command,callback));
       }
       if(method==='GET'&&route==='/api/gateway-qr'){
-        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
         try{const bytes=await accounts.gatewayQR(accountId);res.writeHead(200,{'Content-Type':'image/png','Content-Length':bytes.length});return res.end(bytes);}catch{return json(res,404,{error:'二维码暂不可用'});}
       }
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
