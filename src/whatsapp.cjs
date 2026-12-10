@@ -33,7 +33,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,account='',backupRoot=null,onChange=()=>{},fetchImpl=globalThis.fetch,now=Date.now}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
@@ -73,9 +73,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const insert=db.prepare("INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread) VALUES(?,?,?,?,?,'pending',?,1)");
   const update=db.prepare("UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   function enqueue(items){
-    db.exec('BEGIN IMMEDIATE');
-    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'');if(r.changes){contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
-    onChange();
+    let added=0;db.exec('BEGIN IMMEDIATE');
+    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'');if(r.changes){added++;contact.run(m.from,m.name,m.timestamp);if(getNotification()?.enabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+    if(added){onChange();try{onInbound(added);}catch{}} 
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }

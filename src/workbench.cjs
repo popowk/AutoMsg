@@ -9,12 +9,13 @@ function periods(clock=Date.now()){
 function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
+ if(!db.prepare('PRAGMA table_info(profiles)').all().some(c=>c.name==='owner'))db.exec("ALTER TABLE profiles ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
  if(!db.prepare('PRAGMA table_info(messages)').all().some(c=>c.name==='unread'))db.exec("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0");
  db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread)');
  if(!db.prepare('PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  let active=0;
  function conversation(phone){
-  const customer=db.prepare("SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
+  const customer=db.prepare("SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   return {customer,inbound:db.prepare('SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone),outgoing:db.prepare('SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
  }
@@ -22,15 +23,16 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  function profile(phone,input){
   if(!db.prepare('SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
   if(!input||!Array.isArray(input.tags)||input.tags.length>30||input.tags.some(t=>typeof t!=='string'||!t.trim()||t.length>60)||typeof input.note!=='string'||input.note.length>4000||!stages.includes(input.stage))throw Error('客户资料无效');
+  const owner=input.owner??db.prepare('SELECT owner FROM profiles WHERE phone=?').get(phone)?.owner??'';if(typeof owner!=='string'||owner.length>100)throw Error('跟进人无效');
   const tags=[...new Set(input.tags.map(t=>t.trim()))];
-  db.prepare('INSERT INTO profiles(phone,tags,note,stage) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage').run(phone,JSON.stringify(tags),input.note,input.stage);
+  db.prepare('INSERT INTO profiles(phone,tags,note,stage,owner) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage,owner=excluded.owner').run(phone,JSON.stringify(tags),input.note,input.stage,owner.trim());
  }
- const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=db.prepare('UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');let count=0;db.exec('BEGIN IMMEDIATE');try{for(const id of ids)count+=Number(sql.run(phone,id).changes);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return count;}
  function unreadCount(){return db.prepare('SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get();}
  function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
-  return db.prepare(base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));
+  return db.prepare(base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));
  }
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.

@@ -1,5 +1,5 @@
 'use strict';
-const {app,Tray,Menu,nativeImage,shell,dialog,safeStorage}=require('electron');
+const {app,Tray,Menu,nativeImage,shell,dialog,safeStorage,Notification}=require('electron');
 const fs=require('node:fs');
 const path=require('node:path');
 const {addresses}=require('./server.cjs');
@@ -8,7 +8,7 @@ const {createTransport}=require('./proxy-transport.cjs');
 let nativeModules;
 async function nativeLoader(){if(!nativeModules)nativeModules=(async()=>{const entry=require.resolve('baileys').replace(/app\.asar([\\/])/,'app.asar.unpacked$1');const lib=await import(require('node:url').pathToFileURL(entry).href);const qr=require('qrcode');const logger=require('pino')({level:'silent'});return {...lib,logger,qr:value=>qr.toBuffer(value,{type:'png',width:360,margin:2})};})();try{return await nativeModules;}catch(e){nativeModules=null;throw e;}}
 let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
-let tray,server,port=8765,timer,stopEvents;
+let tray,server,port=8765,timer,stopEvents,trayTimer,lastNotice=0;
 let updater=null, busy=false, update={state:'initializing'};
 let quitting=false;
 function icon() {
@@ -25,10 +25,11 @@ function icon() {
 function open(){if(server?.listening) shell.openExternal('http://127.0.0.1:'+port+'/');}
 function menu(){
   if(!tray)return;
+  let summary={unread:0,online:0,errors:0};try{summary=service?.overview?.()||summary;}catch{}tray.setToolTip('AutoMsg · 未读 '+summary.unread+' · 在线 '+summary.online+' · 异常 '+summary.errors);
   const items=[{label:'打开管理后台',click:open,enabled:!!server?.listening},
     {label:'局域网访问',submenu:addresses().filter(x=>x!=='127.0.0.1').map(x=>({label:'http://'+x+':'+port,click:()=>shell.openExternal('http://'+x+':'+port)}))},
     {type:'separator'},{label:'AutoMsg '+runtimeVersion,enabled:false},
-    {label:'更新：'+update.state,enabled:false},
+    {label:'未读 '+summary.unread+' · 扫码在线 '+summary.online+' · 异常 '+summary.errors,enabled:false},{label:'更新：'+update.state,enabled:false},
     {label:'检查更新',enabled:!!(updater||hot)&&!busy,click:check},
     {type:'separator'},{label:'退出',click:()=>app.quit()}];
   tray.setContextMenu(Menu.buildFromTemplate(items));
@@ -90,11 +91,22 @@ function setupUpdates(){
   check();
   timer=setInterval(check,15*60*1000);
 }
-if(!app.requestSingleInstanceLock())app.quit();
+if(process.argv.includes('--automsg-self-test')){
+ app.whenReady().then(async()=>{
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'automsg-packaged-test-'));let service;
+  try{
+   await nativeLoader();const {createServer}=require('./server.cjs');
+   service=createServer({dataDir:root,port:0,nativeLoader,transportFactory:createTransport});service.health();const port=await service.listen();
+   const result=await fetch('http://127.0.0.1:'+port+'/api/auth',{signal:AbortSignal.timeout(5000)});if(!result.ok||typeof(await result.json()).configured!=='boolean')throw Error('packaged service failed');
+   await new Promise(r=>service.server.close(r));fs.rmSync(root,{recursive:true,force:true});console.log('AutoMsg packaged self-test passed');app.exit(0);
+  }catch(e){console.error('AutoMsg packaged self-test failed:',e.message);try{service?.server.close();}catch{}app.exit(1);}
+ }).catch(()=>app.exit(1));
+}
+else if(!app.requestSingleInstanceLock())app.quit();
 else {
   app.on('second-instance',open);
   app.on('window-all-closed',()=>{});
-  app.on('before-quit',()=>{quitting=true;clearInterval(timer);clearInterval(restartTimer);stopEvents?.();server?.close();tray?.destroy();tray=null;});
+  app.on('before-quit',()=>{quitting=true;clearInterval(timer);clearInterval(trayTimer);clearInterval(restartTimer);stopEvents?.();server?.close();tray?.destroy();tray=null;});
   app.whenReady().then(async()=>{
     if(process.platform==='darwin')app.dock?.hide();
     tray=new Tray(icon());
@@ -105,13 +117,13 @@ else {
       let trust=null;try{trust=JSON.parse(fs.readFileSync(path.join(__dirname,'hot-abi.json'),'utf8'));}catch{}
       if(app.isPackaged&&trust?.abi){hot=createHot({root:path.join(app.getPath('userData'),'hot-runtime'),trust,installed:app.getVersion()});const boot=hot.boot();runtimeVersion=boot.version;runtimeDir=boot.dir;trial=boot.trial;}
       const {createServer}=require(runtimeDir?path.join(runtimeDir,'server.cjs'):'./server.cjs');
-      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,transportFactory:createTransport,defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
+      service=createServer({dataDir:app.getPath('userData'),port,version:runtimeVersion,getUpdate:()=>update,requestUpdate:check,nativeLoader,transportFactory:createTransport,onDesktop:({label,count,silent})=>{if(Date.now()-lastNotice<3000||!Notification.isSupported())return;lastNotice=Date.now();const n=new Notification({title:'AutoMsg · '+label,body:'收到 '+count+' 条新消息',silent});n.on('click',open);n.show();},defaultChannel:signedUpdateAvailable()?'stable':'preview',vault:{available:()=>safeStorage.isEncryptionAvailable(),encrypt:value=>safeStorage.encryptString(value),decrypt:bytes=>safeStorage.decryptString(bytes)}});
       server=service.server;stopEvents=service.stopEvents;
       if(trial){await nativeLoader();service.health();}
       port=await service.listen();
       const health=await fetch('http://127.0.0.1:'+port+'/api/auth',{signal:AbortSignal.timeout(5000)});if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Health check failed');
       hot?.healthy();trial=false;
-      menu();setupUpdates();
+      menu();trayTimer=setInterval(menu,10000);setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.
     }catch(e){if(trial){app.relaunch();app.quit();return;}dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
   });

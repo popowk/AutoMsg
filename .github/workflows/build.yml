@@ -45,6 +45,14 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           npm run build -- --mac --universal
+      - name: Smoke test packaged Mac app
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          bundle="$(find dist -name 'AutoMsg.app' -type d -print -quit)"
+          test -n "$bundle"
+          "$bundle/Contents/MacOS/AutoMsg" --automsg-self-test
       - name: Verify release signing
         if: github.event_name != 'pull_request'
         id: verify
@@ -96,6 +104,15 @@ jobs:
       - name: Build Windows x64
         if: github.event_name != 'pull_request'
         run: npm run build -- --win --x64
+      - name: Smoke test packaged Windows app
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist -Recurse -Filter AutoMsg.exe | Where-Object { $_.DirectoryName -like '*win-unpacked*' } | Select-Object -First 1
+          if (!$exe) { throw 'Packaged executable missing' }
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--automsg-self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Packaged startup failed' }
       - name: Verify release signing
         if: github.event_name != 'pull_request'
         id: verify
