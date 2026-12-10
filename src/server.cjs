@@ -47,7 +47,7 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,defaultChannel='stable'}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable'}) {
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
@@ -58,7 +58,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,onChange:events.emit});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   let activeRequests=0,lastActivity=0;
   const server = http.createServer(async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
@@ -148,10 +148,20 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return json(res,200,{version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
+      if(method==='GET'&&route==='/api/overview')return json(res,200,accounts.overview());
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
       if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
+      }
+      if(method==='POST'&&route==='/api/account-delete'){
+        if(!account?.archived)return json(res,400,{error:'请先归档账号'});
+        const {password,confirmation}=await body(req);
+        if(confirmation!=='DELETE'||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入密码和删除确认'});
+        const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');return json(res,429,{error:'尝试过多，请稍后重试'});}
+        let valid=false;const original=config.password;try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
+        if(!valid)return json(res,401,{error:'密码错误'});
+        return json(res,200,accounts.deleteAccount(accountId));
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return json(res,200,{ok:true});}
       if(method==='GET'&&route==='/api/backups')return json(res,200,{items:account?accounts.service(accountId).backups.list():[]});
@@ -279,7 +289,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
   function health(){checkRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){checkRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
   })};

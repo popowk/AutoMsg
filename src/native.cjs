@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
+const {createAuthStore}=require('./auth-store.cjs');
 const jid=id=>/^\d{5,20}$/.test(id)?id+'@s.whatsapp.net':/^lid:\d{5,25}$/.test(id)?id.slice(4)+'@lid':'';
 function parse(msg,lib){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
@@ -19,7 +20,7 @@ function parse(msg,lib){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
 }
-function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
+function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{}}){
  const sessions=new Map();let closed=false;
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
@@ -32,7 +33,7 @@ function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
-   const {state,saveCreds}=await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
+   const {state,saveCreds}=vault?createAuthStore(folder,lib,vault):await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const transport=network(id);s.transport=transport;
    const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
@@ -63,7 +64,7 @@ function createNative({root,load,network=()=>null,onMessage,onChange=()=>{}}){
   else if(command==='restart'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);await start(id,true);}
   else if(command==='stop'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);}
   else if(command==='logout'){
-   if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
+   if(s.busy)throw Error('扫码引擎正在处理请求');if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
    const socket=s.socket;s.epoch++;clearTimeout(s.timer);s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
    try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
   }else throw Error('操作无效');
