@@ -46,7 +46,15 @@ function createAccounts({dataDir,getConfig,save,fetchImpl}){
     for(const a of matched){const items=extract(data,a.phone);if(items.length)service(a.phone).enqueue(items);}
     return true;
   }
+  async function check(phone){
+    const a=find(phone);if(!a)throw Error('账号不存在');
+    try{
+      const r=await (fetchImpl||globalThis.fetch)('https://graph.facebook.com/'+a.version+'/'+a.phone+'?fields=id,display_phone_number,verified_name',{headers:{Authorization:'Bearer '+a.token},signal:AbortSignal.timeout(10000)});
+      if(!r.ok)return {ok:false,status:r.status};const d=await r.json();
+      return {ok:String(d.id)===a.phone,name:d.verified_name||'',number:d.display_phone_number||''};
+    }catch{return {ok:false,status:0};}
+  }
   function publicAccount(a){return {...publicSettings(a),label:a.label};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,challenge,receive,close:()=>{for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,challenge,receive,check,close:()=>{for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};

@@ -9,9 +9,12 @@ function validateFlow(rule){
     if(!s||typeof s.field!=='string'||!s.field.trim()||s.field.length>60||keys.has(s.field.trim())||typeof s.question!=='string'||!s.question.trim()||s.question.length>2000||!['text','number','choice'].includes(s.type))throw Error('问答步骤无效');
     const choices=s.choices??[];
     if(!Array.isArray(choices)||choices.length>20||choices.some(c=>typeof c!=='string'||!c.trim()||c.length>120)||new Set(choices.map(normalize)).size!==choices.length|| (s.type==='choice'&&choices.length<2))throw Error('选项无效');
+    const branches=s.branches??[];
+    if(!Array.isArray(branches)||branches.length>20||branches.some(b=>!b||typeof b.answer!=='string'||typeof b.target!=='string'||!choices.some(c=>normalize(c)===normalize(b.answer)))||new Set(branches.map(b=>normalize(b.answer))).size!==branches.length||(branches.length&&s.type!=='choice'))throw Error('条件分支无效');
     keys.add(s.field.trim());
-    return {field:s.field.trim(),question:s.question.trim(),type:s.type,choices:s.type==='choice'?choices.map(c=>c.trim()):[]};
+    return {field:s.field.trim(),question:s.question.trim(),type:s.type,choices:s.type==='choice'?choices.map(c=>c.trim()):[],branches:branches.map(b=>({answer:b.answer.trim(),target:b.target.trim()}))};
   });
+  for(const [i,s] of cleaned.entries())for(const b of s.branches)if(b.target!=='@end'&&cleaned.findIndex(x=>x.field===b.target)<=i)throw Error('分支只能跳转到后续步骤或结束');
   const completion=rule.completion??'';
   if(typeof completion!=='string'||completion.length>2000)throw Error('结束话术无效');
   const level=rule.level??'normal';
@@ -40,7 +43,10 @@ function advance(rule,state,body,clock){
   if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
   const step=rule.steps[state.index],value=answer(step,body);
   if(value===null)return {reply:'Please provide a valid answer.\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
-  const fields=[...state.fields,{field:step.field,value}],index=state.index+1;
+  const fields=[...state.fields,{field:step.field,value}];
+  const target=step.branches?.find(b=>normalize(b.answer)===normalize(value))?.target;
+  const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+1;
+  if(index<=state.index)return null;
   if(index===rule.steps.length)return {reply:rule.completion||'',state:null,fields,done:true,handoff:!!rule.handoff};
   return {reply:question(rule.steps[index]),state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
 }

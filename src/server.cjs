@@ -130,6 +130,28 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});return json(res,200,{ok:true});
       }
+      if(method==='POST'&&route==='/api/password'){
+        const {current,password}=await body(req);
+        if(typeof current!=='string'||typeof password!=='string'||!password.length)return json(res,400,{error:'请输入当前和新密码'});
+        const old=config.password,hash=await hashPassword(current,old.salt);
+        if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(old.hash,'hex')))return json(res,401,{error:'当前密码错误'});
+        const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
+        if(config.password!==old)return json(res,409,{error:'密码已变更'});
+        save({...config,password:{salt,hash:nextHash}});sessions.clear();return json(res,200,{ok:true});
+      }
+      if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
+      if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
+      if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q')):[]});
+      if(method==='GET'&&route==='/api/conversation'){
+        const data=account?accounts.service(accountId).conversation(url.searchParams.get('phone')||''):null;
+        return json(res,data?200:404,data||{error:'客户不存在'});
+      }
+      if(method==='POST'&&route==='/api/reply'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {phone,text,id}=await body(req);
+        try{return json(res,200,await accounts.service(accountId).manualReply(phone,text,id));}
+        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭'].includes(e.message)?e.message:'发送失败'});}
+      }
       if(method==='GET'&&route==='/api/inbox')return json(res,200,account?accounts.service(accountId).summary():{contacts:[],messages:[],counts:[]});
       if(method==='POST'&&route==='/api/pause'){
         const {phone,paused}=await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
