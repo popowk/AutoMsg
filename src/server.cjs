@@ -142,7 +142,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return json(res,200,result);}
       if(method==='GET' && route==='/api/status') return json(res,200,{version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/accounts')return json(res,200,{accounts:accounts.list()});
-      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default'});
+      if(method==='GET'&&route==='/api/whatsapp')return json(res,200,{...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true});
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return json(res,200,{ok:true,account:saved});
       }
@@ -159,6 +159,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(config.password!==old)return json(res,409,{error:'密码已变更'});
         save({...config,password:{salt,hash:nextHash}});sessions.clear();events.revoke();return json(res,200,{ok:true});
       }
+      if(method==='GET'&&route==='/api/gateway-monitor')return json(res,200,account?.kind==='gateway'?accounts.gatewayMonitor(accountId):{state:'unknown'});
+      if(method==='GET'&&route==='/api/gateway-compose'){
+        if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
+        return json(res,200,accounts.gatewayCompose(accountId));
+      }
       if(method==='POST'&&route==='/api/gateway-action'){
         if(account?.kind!=='gateway')return json(res,400,{error:'请先保存扫码账号'});
         const {command}=await body(req);
@@ -173,7 +178,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='GET'&&route==='/api/stats')return json(res,200,account?accounts.service(accountId).stats():{});
-      if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q'),url.searchParams.get('stage')||'',url.searchParams.get('level')||'',url.searchParams.get('page')||1):[]});
+      if(method==='GET'&&route==='/api/customers')return json(res,200,{contacts:account?accounts.service(accountId).search(url.searchParams.get('q'),url.searchParams.get('stage')||'',url.searchParams.get('level')||'',url.searchParams.get('page')||1,url.searchParams.get('unread')==='1'):[]});
+      if(method==='GET'&&route==='/api/unread')return json(res,200,account?accounts.service(accountId).unreadCount():{messages:0,customers:0});
+      if(method==='POST'&&route==='/api/read'){if(!account)return json(res,400,{error:'请先选择账号'});const {phone,ids}=await body(req);return json(res,200,{changed:accounts.service(accountId).markRead(phone,ids)});}
       if(method==='POST'&&route==='/api/profile'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,...profile}=await body(req);accounts.service(accountId).profile(phone,profile);events.emit(accountId);return json(res,200,{ok:true});
@@ -252,7 +259,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   server.requestTimeout=30000;
   const cleanup=()=>{for(const a of accounts.list())try{accounts.service(a.phone).utilities.clean();}catch{console.error('AutoMsg log cleanup failed');}};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
-  server.on('close',()=>{clearInterval(cleanupTimer);events.close();accounts.close();});
+  const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
+  server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
   return {server,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);resolve(server.address().port);});

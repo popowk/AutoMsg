@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 function validate(input,old={}){
  const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.gatewaySecret||old.secret||'');
  if(!Number.isInteger(port)||port<1||port>65535||port===8765||!/^[A-Za-z0-9_-]{1,64}$/.test(session)||!key||key.length>8192||secret.length<16||secret.length>8192)throw Error('网关配置无效');
- return {port,session,key,secret};
+ return {port,session,key,secret,autoReconnect:input.autoReconnect===undefined?old.autoReconnect===true:input.autoReconnect===true};
 }
 function authenticated(raw,mac,algorithm,secret){
  if(algorithm!=='sha512'||typeof mac!=='string'||!/^[a-f0-9]{128}$/i.test(mac))return false;
@@ -45,4 +45,9 @@ async function send(g,phone,text,fetchImpl){
  if(!r.ok)return {ok:false,status:r.status};
  const d=await r.json();return {ok:true,id:typeof d.id==='string'?d.id:typeof d.id?._serialized==='string'?d.id._serialized:''};
 }
-module.exports={validate,authenticated,extract,status,action,qr,send};
+function compose(g){
+ // JSON is valid YAML. Use a fixed, local-only API binding and a named persistent volume.
+ const name='automsg-waha-'+g.port;
+ return {name,services:{waha:{image:'devlikeapro/waha:latest',restart:'unless-stopped',ports:['127.0.0.1:'+g.port+':3000'],environment:{WAHA_API_KEY:g.key,WHATSAPP_DEFAULT_ENGINE:'WEBJS',WAHA_DASHBOARD_ENABLED:'false',WHATSAPP_SWAGGER_ENABLED:'false'},volumes:['sessions:/app/.sessions'] }},volumes:{sessions:{}}};
+}
+module.exports={validate,authenticated,extract,status,action,qr,send,compose};
