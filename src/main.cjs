@@ -3,7 +3,7 @@ const {app,Tray,Menu,nativeImage,shell,dialog,safeStorage}=require('electron');
 const fs=require('node:fs');
 const path=require('node:path');
 const {addresses}=require('./server.cjs');
-const {createHot}=require('./hot-update.cjs');
+const {createHot,compare}=require('./hot-update.cjs');
 let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
 let tray,server,port=8765,timer,stopEvents;
 let updater=null, busy=false, update={state:'initializing'};
@@ -48,18 +48,18 @@ function signedUpdateAvailable(){
   }
   return false;
 }
-function scheduleRestart(version){
+function scheduleRestart(version,channel){
  if(restartTimer)return;
  status('热更新已下载，等待空闲',{version});
- const attempt=()=>{if(quitting)return;if(!service?.canRestart())return;clearInterval(restartTimer);restartTimer=null;status('正在应用热更新',{version});app.relaunch();app.quit();};
- restartTimer=setInterval(attempt,5000);
+ const attempt=()=>{if(quitting)return;if(channel==='preview'&&service?.getChannel()==='stable'){clearInterval(restartTimer);restartTimer=null;hot.cancelPending();status('已切换正式版渠道');return;}if(!service?.canRestart())return;clearInterval(restartTimer);restartTimer=null;status('正在应用热更新',{version});app.relaunch();app.quit();};
+ restartTimer=setInterval(attempt,2000);
 }
 async function check(){
  if(busy||quitting)return;busy=true;status('检查中');
  try{
   if(hot){
    const result=await hot.check(runtimeVersion,service?.getChannel()||'preview');
-   if(result.state==='staged'){scheduleRestart(result.version);return;}
+   if(result.state==='staged'){scheduleRestart(result.version,result.channel);return;}
    if(result.state==='current'){status('已是最新版');return;}
    if(result.state==='full_required'&&!updater){status('需要完整安装包',{version:result.version});return;}
   }
@@ -71,17 +71,17 @@ async function check(){
 function setupUpdates(){
  if(signedUpdateAvailable()){
   updater=require('electron-updater').autoUpdater;
-  updater.autoDownload=true;
+  updater.autoDownload=false;
   updater.autoInstallOnAppQuit=false;
   updater.allowPrerelease=false;
   updater.allowDowngrade=false;
-  updater.on('update-available',i=>status('下载中',{version:i.version}));
+  updater.on('update-available',i=>{if(compare(i.version,runtimeVersion)<=0){status('已是最新版');return;}status('下载中',{version:i.version});void updater.downloadUpdate().catch(()=>status('更新失败，保留当前版本'));});
   updater.on('update-not-available',()=>status('已是最新版'));
   updater.on('download-progress',p=>status('下载 '+Math.floor(p.percent)+'%'));
   updater.on('error',()=>status('更新失败，保留当前版本'));
   updater.on('update-downloaded',i=>{
     status('准备安装',{version:i.version});
-    setTimeout(()=>{if(!quitting)updater.quitAndInstall(true,true);},1500);
+    if(restartTimer)return;restartTimer=setInterval(()=>{if(!quitting&&service?.canRestart()){clearInterval(restartTimer);restartTimer=null;updater.quitAndInstall(true,true);}},2000);
   });
   }
   check();
