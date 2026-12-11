@@ -85,3 +85,12 @@ test('Lite hot update stages, requests idle restart, activates and rolls back in
   assert.match((await host.check()).state,/最新版/);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
 });
+
+test('Lite full update link never selects an Electron installer',()=>{
+ const {selectRelease}=require('../src/releases.cjs');
+ const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-mac-arm64.dmg',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-mac-arm64.zip',state:'uploaded',size:1}]}];
+ const lite=selectRelease(rows,'0.1.1','preview','darwin','arm64','lite');
+ assert.equal(lite.asset,'AutoMsg-Lite-0.1.2-mac-arm64.zip');
+ assert.equal(selectRelease(rows,'0.1.1','preview','darwin','arm64').asset,'AutoMsg-0.1.3-mac-arm64.dmg');
+ assert.equal(selectRelease(rows,'0.1.1','stable','darwin','arm64','lite').state,'no_release');
+});
