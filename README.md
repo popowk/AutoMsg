@@ -61,4 +61,6 @@ GitHub Actions 自动测试、合并仓库内 automsg/* 分支、发布并清理
 
 开发人员可通过 `node scripts/lite-host.cjs --data-dir DIR --key-file FILE --port 8765` 启动独立测试实例。数据目录必须是新目录，密钥文件由开发人员在目录之外安全提供（32 字节随机二进制，Unix 权限 0600；Windows 需自行限制 ACL）。实验版配置和扫码凭据采用 AES-256-GCM 加密；密钥文件不是系统钥匙串，不能直接打开或迁移 Electron 的加密数据。仅监听 127.0.0.1，首次仍需设置访问密码。退出使用 Ctrl+C，等待业务空闲；异常退出留下的 .running 锁仅在确认原进程已退出后手动清理。
 
-Lite 尚不包含原生菜单栏、系统钥匙串集成、桌面通知、自动更新调度或独立安装包，不替代当前发行版。后续验证原生外壳及安全迁移后再考虑发布。
+macOS Apple Silicon 可在 Node.js 24 arm64（建议官方发行版）及 Xcode 命令行工具环境执行 `bash scripts/build-lite-mac.sh`，生成 `dist-lite/AutoMsg-Lite-版本-mac-arm64.zip`。实验原生菜单栏使用系统钥匙串保存 32 字节主密钥，通过私有管道交给独立 Node 服务；使用单独的 AutoMsg Lite 数据目录及动态本机端口。菜单提供打开管理后台、运行状态与空闲退出。旧 Electron 数据不自动迁移；已有数据但密钥缺失时停止启动。
+
+Lite 不开发原生桌面通知，使用共享 Webhook 通知模块。原生包仍为实验构建（CI 附件 mac-lite-experimental），尚未签名/公证、接入热更新调度或完成数据迁移，不替代当前发行版。真实菜单栏与钥匙串交互需在 Mac 上验收。
