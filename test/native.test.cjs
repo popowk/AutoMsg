@@ -27,3 +27,22 @@ test('reconnect waits for inflight send, ignores old socket events and clears it
   engine.stop('12345');assert.equal(engine.canConfigure('12345'),true);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('reconnect retries transient initialization failure and respects retry limit',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-reconnect-failure-')),sockets=[],timers=new Map();
+ let seq=0,fail=false,loads=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>{loads++;if(fail)throw Error('temporary load failure');return lib;},onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const runTimer=async delay=>{assert.equal(timers.size,1);const [id,task]=timers.entries().next().value;timers.delete(id);assert.equal(task.delay,delay);task.fn();await new Promise(r=>setImmediate(r));};
+ try{
+  await engine.start('12345');sockets[0].emit('connection.update',{connection:'open'});fail=true;
+  sockets[0].emit('connection.update',{connection:'close'});
+  await runTimer(2000);assert.equal(engine.status('12345').state,'RECONNECTING');
+  fail=false;await runTimer(4000);assert.equal(sockets.length,2);
+  sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'WORKING');
+  fail=true;sockets[1].emit('connection.update',{connection:'close'});
+  for(const delay of [2000,4000,8000,16000,32000])await runTimer(delay);
+  assert.equal(engine.status('12345').state,'FAILED');assert.equal(timers.size,0);assert.equal(loads,8);
+  assert.equal(engine.canConfigure('12345'),true);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
