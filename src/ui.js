@@ -342,7 +342,8 @@ async function loadLogSettings(){const current=account,r=await api('log-settings
 $('save-log-days').onclick=action(async()=>{await api('log-settings',{days:Number($('log-days').value)});await loadDiagnostics();});
 $('clear-logs').onclick=action(async()=>{if(!confirm('清空当前账号异常日志？聊天记录不会删除。'))return;await api('log-clear',{});await loadDiagnostics();});
 $('simulate-form').onsubmit=action(async()=>{const current=snapshot(),messages=$('simulation-input').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const result=await api('simulate',{rules,messages});if(!isCurrent(current))return;const root=$('simulation-result');root.replaceChildren();for(const t of result.turns){const row=document.createElement('div');row.className='entry';row.textContent='客户：'+t.message+'\n回复：'+(t.reply||'无回复')+(t.mediaId?' [附件]':'')+'\n状态：'+t.state+(t.intent?' · '+t.intent:'')+(t.fields?.length?' · '+t.fields.map(f=>f.field+'：'+f.value).join('，'):'');root.append(row);}});
-function disconnectEvents(){events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;$('live-status').textContent='未连接';}
+let heartbeatTimer=null;
+function disconnectEvents(){clearTimeout(heartbeatTimer);heartbeatTimer=null;events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;$('live-status').textContent='未连接';}
 function scheduleRefresh(){
  if(accountLoadFailed||document.visibilityState==='hidden'||$('dashboard').hidden||eventTimer||!['inbox','overview'].includes(activePanel()))return;
  eventTimer=setTimeout(()=>{eventTimer=null;if(document.visibilityState==='hidden'||$('dashboard').hidden)return;const fn={inbox:loadInbox,overview:loadStats}[activePanel()];if(fn)fn().catch(()=>{});},200);
@@ -363,12 +364,17 @@ function armPoll(immediate=false){
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleRefresh();armPoll(true);});
 function connectEvents(){
- disconnectEvents();if($('dashboard').hidden)return;
+ disconnectEvents();if($('dashboard').hidden||accountLoadFailed)return;
  const stream=new EventSource('/api/events?'+new URLSearchParams({account,overview:'1'}));events=stream;
- stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;$('live-status').textContent='实时连接';scheduleRefresh();armPoll();});
+ // Server heartbeats arrive every 15 seconds. A half-open stream may never emit an error.
+ const resetHeartbeat=()=>{if(events!==stream)return;clearTimeout(heartbeatTimer);heartbeatTimer=setTimeout(()=>{
+  if(events!==stream)return;connectEvents();$('live-status').textContent='重连中 · 定时补偿';scheduleRefresh();armPoll();
+ },45000);};
+ stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;resetHeartbeat();$('live-status').textContent='实时连接';scheduleRefresh();armPoll();});
+ stream.addEventListener('heartbeat',()=>{if(events!==stream||!live)return;resetHeartbeat();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
  stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});
- stream.onerror=()=>{if(events!==stream)return;live=false;void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
+ stream.onerror=()=>{if(events!==stream)return;clearTimeout(heartbeatTimer);heartbeatTimer=null;live=false;void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
 }
 let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,updateWatchTimer;
 function renderUpdate(version,update){
