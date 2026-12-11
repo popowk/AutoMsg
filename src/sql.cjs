@@ -7,11 +7,13 @@ function statement(db,sql){
  return stmt;
 }
 function cachedQuery(db,fn){
- let revision=-1,value;
+ let revision=-1,external=-1,value;
  return ()=>{
   if(db.isTransaction)return fn(); // Never retain a value observed inside an uncommitted transaction.
-  const current=statement(db,'SELECT total_changes() AS n').get().n;
-  if(current!==revision){value=fn();revision=current;}
+  // total_changes covers this connection; data_version covers committed writes
+  // made through another connection (e.g. database maintenance).
+  const current=statement(db,'SELECT total_changes() AS n, (SELECT data_version FROM pragma_data_version) AS v').get();
+  if(current.n!==revision||current.v!==external){value=fn();revision=current.n;external=current.v;}
   return value;
  };
 }
