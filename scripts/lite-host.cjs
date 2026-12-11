@@ -39,11 +39,13 @@ function claim(root){
  let released=false;
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
 }
-async function start({root,keyFile,port=8765}){
+async function start({root,keyFile,key:providedKey,port=8765}){
+ if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  const release=claim(root);let service,key;
  try{
-  key=readKey(keyFile,root);
+  key=providedKey?Buffer.from(providedKey):readKey(keyFile,root);
+  if(key.length!==32)throw Error('需要 32 字节加密密钥');
   await nativeLoader();
   service=createServer({dataDir:root,port,bindHost:'127.0.0.1',version:require('../package.json').version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview'});
   service.health();
@@ -68,10 +70,10 @@ async function selfTest(){
 async function main(){
  const args=process.argv.slice(2);
  if(args.length===1&&args[0]==='--self-test')return selfTest();
- if(args.length%2||!args.length)throw Error('用法: node scripts/lite-host.cjs --data-dir DIR --key-file FILE [--port 8765]');
- const opts={};for(let i=0;i<args.length;i+=2){if(!['--data-dir','--key-file','--port'].includes(args[i])||opts[args[i]]!==undefined)throw Error('无效参数');opts[args[i]]=args[i+1];}
- if(!opts['--data-dir']||!opts['--key-file'])throw Error('必须指定独立数据目录和私有密钥文件');
- const host=await start({root:path.resolve(opts['--data-dir']),keyFile:path.resolve(opts['--key-file']),port:opts['--port']===undefined?8765:Number(opts['--port'])});
+ const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
+ if(!opts['--data-dir']||Boolean(opts['--key-file'])===Boolean(opts['--key-stdin']))throw Error('必须指定独立数据目录及一种密钥来源');
+ let key,host;
+ try{if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port'])});}finally{key?.fill(0);}
  console.log('AutoMsg Lite: '+host.url);
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{void host.close().catch(e=>{console.error(e.message);process.exitCode=1;});});
 }
