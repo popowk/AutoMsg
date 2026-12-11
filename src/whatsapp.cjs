@@ -9,6 +9,7 @@ const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
 const {number}=require('./message-address.cjs');
+const {digits,referral,attribution}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
 const {createBackups}=require('./backup.cjs');
 const {renderReply}=require('./reply-policy.cjs');
@@ -24,7 +25,7 @@ function extract(payload,phone){
       const name=(v.contacts||[]).find(c=>c.wa_id===m.from)?.profile?.name||m.from;
       const body=m.type==='text'?m.text?.body:m.type==='interactive'?(m.interactive?.button_reply?.title||m.interactive?.list_reply?.title):'';
       const attachment=metadata(m);
-      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:typeof body==='string'?body.slice(0,8192):'',timestamp:Number(m.timestamp)*1000||0,...(attachment?{attachment}: {})});
+      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:typeof body==='string'?body.slice(0,8192):'',timestamp:Number(m.timestamp)*1000||0,phoneNumber:digits(m.from),referral:referral(m.referral),...(attachment?{attachment}: {})});
     }
   }return result;
 }
@@ -74,12 +75,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       }
     }finally{notifying=false;finish();}
   }
-  const contact=statement(db,"INSERT INTO contacts(phone,name,updated) VALUES(?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,updated=MAX(contacts.updated,excluded.updated)");
-  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread) VALUES(?,?,?,?,?,'pending',?,1)");
+  const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
+  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral) VALUES(?,?,?,?,?,'pending',?,1,?)");
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   function enqueue(items){
     if(!items.length)return;const notificationEnabled=!!getNotification()?.enabled;
-    const added=transaction(db,()=>{let n=0;for(const m of items){if(insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'').changes){n++;contact.run(m.from,m.name,m.timestamp);if(notificationEnabled)queueNotification.run(m.id);}}return n;});
+    const added=transaction(db,()=>{let n=0;for(const m of items){const source=referral(m.referral),meta=source?JSON.stringify(source):'';if(insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'',meta).changes){n++;contact.run(m.from,m.name,m.timestamp,digits(m.phoneNumber)||digits(m.from),meta);if(notificationEnabled)queueNotification.run(m.id);}}return n;});
     if(added){onChange();try{onInbound(added);}catch{}} 
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
@@ -158,7 +159,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
     }finally{running=false;finish();}
   }
   const inboxCounts=cachedQuery(db,()=>statement(db,'SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all());
-  const recentMessages=()=>statement(db,"SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all();
+  const recentMessages=()=>statement(db,"SELECT m.*,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC LIMIT 200").all().map(attribution);
   return {inboxCounts,recentMessages,enqueue,drain,health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{void drain().catch(()=>{});void notify().catch(()=>{});},backups,idle:()=>!running&&!active.size&&!notifying&&!workbench.active(),media,utilities,downloadAttachment:async(id)=>{const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');const asset=JSON.parse(row.attachment),settings=getSettings();if(settings?.kind==='native'&&asset.provider==='native')return settings.nativeDownload(asset);if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);return download(settings,asset,fetchImpl);},conversation:workbench.conversation,search:workbench.search,unreadCount:workbench.unreadCount,markRead:(phone,ids)=>{const n=workbench.markRead(phone,ids);if(n)onChange();return n;},stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
