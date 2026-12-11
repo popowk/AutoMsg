@@ -15,17 +15,16 @@ app="$out/AutoMsg Lite.app"
 resources="$app/Contents/Resources"
 rm -rf "$app"
 mkdir -p "$resources/app/scripts" "$app/Contents/MacOS"
+if [[ ! -f package-lock.json ]]; then
+  npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+fi
 node scripts/hot-package.cjs prepare lite
 cp -R src "$resources/app/src"
 cp scripts/lite-host.cjs "$resources/app/scripts/"
 cp -L "$(command -v node)" "$resources/node"
 node scripts/xray-release.cjs "$resources"
-node - "$resources/app/package.json" <<'NODE'
-const fs=require('node:fs'),pkg=require('./package.json');
-const dependencies={...pkg.dependencies};delete dependencies['electron-updater'];
-fs.writeFileSync(process.argv[2],JSON.stringify({name:'automsg-lite',version:pkg.version,private:true,dependencies},null,2)+'\n');
-NODE
-(cd "$resources/app" && npm install --omit=dev --no-audit --no-fund)
+node scripts/lite-dependencies.cjs "$resources/app"
+(cd "$resources/app" && npm ci --omit=dev --no-audit --no-fund --prefer-offline)
 version="$(node -p 'require("./package.json").version')"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
