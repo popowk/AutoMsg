@@ -1,5 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
+const {MAX,readAttachment}=require('./inbound-media.cjs');
+const {toJid,fromJid}=require('./message-address.cjs');
 function validate(input,old={}){
  const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.gatewaySecret||old.secret||'');
  if(!Number.isInteger(port)||port<1||port>65535||port===8765||!/^[A-Za-z0-9_-]{1,64}$/.test(session)||!key||key.length>8192||secret.length<16||secret.length>8192)throw Error('网关配置无效');
@@ -16,13 +18,12 @@ function mediaPath(value){
  for(const segment of p.split('/').slice(3)){const s=decodeURIComponent(segment);if(!s||s==='.'||s==='..'||!/^[A-Za-z0-9_@.-]+$/.test(s))return '';}return p;
  }catch{return '';}
 }
-const direct=id=>/^\d{5,20}$/.test(id)?id+'@c.us':/^lid:\d{5,25}$/.test(id)?id.slice(4)+'@lid':'';
+const direct=id=>toJid(id,'c.us');
 function extract(event,session){
  const p=event?.payload;
  if(event?.session!==session||event.event!=='message'||p?.fromMe!==false||typeof p.id!=='string'||(!p.hasMedia&&typeof p.body!=='string'))return [];
- const from=/^(\d{5,25})@(c\.us|lid)$/.exec(p.from||'');
- if(!from||!Number.isFinite(Number(p.timestamp))||(from[2]==='c.us'&&from[1].length>20))return [];
- const sender=from[2]==='lid'?'lid:'+from[1]:from[1],file=p.hasMedia?mediaPath(p.media?.url):'',body=String(p.body||'');
+ const sender=fromJid(p.from,'c.us');if(!sender||!Number.isFinite(Number(p.timestamp)))return [];
+ const file=p.hasMedia?mediaPath(p.media?.url):'',body=String(p.body||'');
  const attachment=file?{provider:'gateway',path:file,mime:String(p.media?.mimetype||'application/octet-stream').slice(0,100),name:String(p.media?.filename||'attachment').slice(0,120),caption:body.slice(0,4096)}:null;
  return [{id:p.id.slice(0,256),from:sender,name:String(p._data?.notifyName||sender).slice(0,200),text:body.slice(0,8192),timestamp:Number(p.timestamp)*1000,...(attachment?{attachment}:{})}];
 }
@@ -60,10 +61,8 @@ async function send(g,phone,text,fetchImpl,asset=null){
 }
 async function download(g,asset,fetchImpl){
  const p=mediaPath('http://localhost'+asset.path);if(!p||p!==asset.path)throw Error('无效附件地址');
- const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>16*1048576)throw Error('附件不可用');
- let size=0;const chunks=[];for await(const c of r.body){size+=c.length;if(size>16*1048576)throw Error('附件过大');chunks.push(Buffer.from(c));}
- const mime=String(r.headers.get('content-type')||asset.mime||'').split(';')[0].toLowerCase();
- return {data:Buffer.concat(chunks),mime:/^(image\/(?:jpeg|png|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(mime)?mime:'application/octet-stream',name:String(asset.name||'attachment').slice(0,120)};
+ const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>MAX)throw Error('附件不可用');
+ return readAttachment(r.body,r.headers.get('content-type')||asset.mime,asset.name);
 }
 function compose(g){
  // JSON is valid YAML. Use a fixed, local-only API binding and a named persistent volume.

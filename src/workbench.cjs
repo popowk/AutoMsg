@@ -1,6 +1,7 @@
 'use strict';
-const {statement,cachedQuery}=require('./sql.cjs');
+const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
+const {number,lid}=require('./message-address.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
  const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
@@ -29,7 +30,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   statement(db,'INSERT INTO profiles(phone,tags,note,stage,owner) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage,owner=excluded.owner').run(phone,JSON.stringify(tags),input.note,input.stage,owner.trim());
  }
  const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
- function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');let count=0;db.exec('BEGIN IMMEDIATE');try{for(const id of ids)count+=Number(sql.run(phone,id).changes);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return count;}
+ function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');return transaction(db,()=>{let count=0;for(const id of new Set(ids))count+=Number(sql.run(phone,id).changes);return count;});}
  const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
  function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
@@ -48,7 +49,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }return result;
  }
  async function reply(phone,text,id,mediaId=''){
-  if(typeof phone!=='string'||!(/^[0-9]{5,20}$/.test(phone)||/^lid:[0-9]{5,25}$/.test(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
+  if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
@@ -65,7 +66,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);active++;
   const mark=(state,remote='',error='')=>statement(db,'UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
-   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>{const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(phone);return !!c?.paused&&!c.opted_out&&!getSettings()?.archived&&!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body)) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}});
+   const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>{const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(phone);return !!c?.paused&&!c.opted_out&&!getSettings()?.archived&&!pendingStop(db,phone);}});
    if(r.cancelled)mark('failed','','客户已恢复自动回复');
    else if(!r.ok)mark('failed','','HTTP '+r.status);
    else mark(r.id?'sent':'uncertain',r.id||'');

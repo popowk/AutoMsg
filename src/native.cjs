@@ -1,12 +1,13 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {createAuthStore}=require('./auth-store.cjs');
-const jid=id=>/^\d{5,20}$/.test(id)?id+'@s.whatsapp.net':/^lid:\d{5,25}$/.test(id)?id.slice(4)+'@lid':'';
+const {MAX,readAttachment}=require('./inbound-media.cjs');
+const {toJid,fromJid}=require('./message-address.cjs');
+const jid=id=>toJid(id,'s.whatsapp.net');
 function parse(msg,lib){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
  if(!m||key.fromMe!==false||typeof key.id!=='string')return null;
- const r=/^(\d{5,25})@(s\.whatsapp\.net|lid)$/.exec(remote);if(!r||(r[2]!=='lid'&&r[1].length>20))return null;
- const from=r[2]==='lid'?'lid:'+r[1]:r[1];
+ const from=fromJid(remote,'s.whatsapp.net');if(!from)return null;
  const ts=Number(msg.messageTimestamp)*1000;if(!Number.isFinite(ts)||ts<=0)return null;
  const content=m.ephemeralMessage?.message||m;
  const viewOnce=!!(content.viewOnceMessage||content.viewOnceMessageV2||content.viewOnceMessageV2Extension);if(viewOnce)return null;
@@ -14,7 +15,7 @@ function parse(msg,lib){
  const type=types.find(t=>content[t]),item=type?content[type]:null;
  const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
  let attachment;
- if(item&&!viewOnce&&Number(item.fileLength||0)<=16*1048576){
+ if(item&&!viewOnce&&Number(item.fileLength||0)<=MAX){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
   if(raw.length<=256*1024)attachment={provider:'native',raw,mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
@@ -82,8 +83,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
    const stream=await s.lib.downloadMediaMessage(msg,'stream',s.transport?{options:{dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,redirect:'error'},dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,fetchOpts:{dispatcher:s.transport.dispatcher,redirect:'error'}}:{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
-   let size=0;const chunks=[];for await(const c of stream){size+=c.length;if(size>16*1048576){stream.destroy?.();throw Error('附件过大');}chunks.push(Buffer.from(c));}
-   const mime=String(asset.mime).split(';')[0];return {data:Buffer.concat(chunks),mime:/^(image\/(?:jpeg|png|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr)|application\/pdf)$/.test(mime)?mime:'application/octet-stream',name:String(asset.name||'attachment').slice(0,120)};
+   return await readAttachment(stream,asset.mime,asset.name);
   }finally{s.busy--;}
  }
  return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED'].includes(s.state);},idle:()=>[...sessions.values()].every(s=>!s.busy),close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};

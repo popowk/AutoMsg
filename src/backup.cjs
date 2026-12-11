@@ -1,7 +1,9 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {validateRules,mediaIds}=require('./rules.cjs');
+const {validateRules}=require('./rules.cjs');
+const {columns,transaction}=require('./sql.cjs');
 const portable=require('./portable-backup.cjs');
+const {TABLES,interruptedTables,compatibleRules}=portable;
 const LIMIT=10;
 function createBackups(db,{root,account,now=Date.now}){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -35,30 +37,24 @@ function createBackups(db,{root,account,now=Date.now}){
   // Only attach snapshots written in this account's private directory. No uploaded databases.
   // Restore missing rows; preserve newer records, do not replay historical outbound work.
   db.prepare('ATTACH DATABASE ? AS recovery').run(file);
-  let begun=false;
   try{
-   const tables=['contacts','messages','outgoing','profiles','leads','notifications','quick_replies','media'];
-   for(const name of tables)if(!db.prepare("SELECT 1 FROM recovery.sqlite_schema WHERE type='table' AND name=?").get(name))throw Error('备份结构不兼容');
+   for(const name of TABLES)if(!db.prepare("SELECT 1 FROM recovery.sqlite_schema WHERE type='table' AND name=?").get(name))throw Error('备份结构不兼容');
    if(db.prepare('PRAGMA recovery.quick_check').all().some(x=>Object.values(x)[0]!=='ok'))throw Error('备份数据库损坏');
-   const columns=table=>db.prepare('PRAGMA recovery.table_info('+table+')').all().map(c=>c.name);
+   const sourceColumns=table=>columns(db,table,'recovery').map(c=>c.name);
    const count=db.prepare('SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes FROM media').get();
    const added=db.prepare('SELECT COUNT(*) n,COALESCE(SUM(size),0) bytes FROM recovery.media r WHERE NOT EXISTS(SELECT 1 FROM media m WHERE m.id=r.id)').get();
    if(count.n+added.n>500||count.bytes+added.bytes>512*1024*1024)throw Error('恢复后素材容量超限');
-   db.exec('BEGIN IMMEDIATE');begun=true;
-   let restored=0;
-   for(const table of tables){
-    const from=columns(table),to=db.prepare('PRAGMA main.table_info('+table+')').all().map(c=>c.name);
-    const common=to.filter(c=>from.includes(c));if(common.some(c=>!/^[a-z_]+$/.test(c)))throw Error('无效字段');
-    const expr=common.map(c=>c==='state'&&['messages','outgoing','notifications'].includes(table)?"CASE WHEN state IN ('pending','sending') THEN 'interrupted' ELSE state END":c==='unread'&&table==='messages'?'0':c);
+   return transaction(db,()=>{let restored=0;
+   for(const table of TABLES){
+    const from=new Set(sourceColumns(table)),common=columns(db,table).map(c=>c.name).filter(c=>from.has(c));
+    const expr=common.map(c=>c==='state'&&interruptedTables.includes(table)?"CASE WHEN state IN ('pending','sending') THEN 'interrupted' ELSE state END":c==='unread'&&table==='messages'?'0':c);
     restored+=Number(db.prepare('INSERT OR IGNORE INTO main.'+table+'('+common.join(',')+') SELECT '+expr.join(',')+' FROM recovery.'+table).run().changes);
    }
    // A restored contact remains in its previous paused state; opt-outs must never be undone.
-   if(columns('contacts').includes('opted_out'))db.exec("UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM recovery.contacts WHERE opted_out=1) AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.phone=contacts.phone AND m.state='opted_in' AND m.received>(SELECT COALESCE(MAX(r.received),0) FROM recovery.messages r WHERE r.phone=m.phone AND r.state='opted_out'))");
-   const available=new Set(db.prepare('SELECT id FROM media').all().map(r=>r.id));
-   const compatible=rules.filter(r=>mediaIds(r).every(id=>available.has(id)));
-   db.exec('COMMIT');begun=false;
-   return {restored,rules:compatible,skippedRules:rules.length-compatible.length};
-  }catch(e){if(begun)db.exec('ROLLBACK');throw e;}finally{db.exec('DETACH DATABASE recovery');}
+   if(sourceColumns('contacts').includes('opted_out'))db.exec("UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM recovery.contacts WHERE opted_out=1) AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.phone=contacts.phone AND m.state='opted_in' AND m.received>(SELECT COALESCE(MAX(r.received),0) FROM recovery.messages r WHERE r.phone=m.phone AND r.state='opted_out'))");
+   const compatible=compatibleRules(db,rules);
+   return {restored,rules:compatible,skippedRules:rules.length-compatible.length};});
+  }finally{db.exec('DETACH DATABASE recovery');}
  }
  return {list,snapshot,restore,remove,limit:LIMIT,portableData:rules=>portable.exportData(db,rules),importData:value=>portable.importData(db,value)};
 }
