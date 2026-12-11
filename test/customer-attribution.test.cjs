@@ -26,6 +26,7 @@ test('contact retains first confirmed ad attribution and later known phone witho
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345'}),getRules:()=>[]});
  try{
   s.enqueue([{id:'one',from:phone,name:'A',text:'Hello',timestamp:clock},{id:'two',from:phone,name:'A',text:'Hi',timestamp:clock,phoneNumber:'60123456789',referral:{type:'ad',sourceId:'ad1',headline:'Camera'}},{id:'three',from:phone,name:'A',text:'Hi again',timestamp:clock}]);
+  assert.deepEqual(s.unknownPhones(),[]);s.learnNumber(phone,'60123456789');
   const c=s.conversation(phone);
   assert.equal(c.customer.phone,phone);assert.equal(c.customer.number,'+60123456789');assert.equal(c.customer.country,'马来西亚');assert.equal(c.customer.source,'ad');assert.equal(c.customer.ad.sourceId,'ad1');
   assert.equal(c.inbound.find(x=>x.id==='one').source,'unknown');assert.equal(c.inbound.find(x=>x.id==='two').source,'ad');assert.equal(s.search('60123456789').length,1);
@@ -42,4 +43,10 @@ test('old database schema can be opened directly by workbench and migration is i
   assert.equal(db.prepare('SELECT referral FROM messages').get().referral,'');
   assert.equal(db.prepare('SELECT name FROM contacts').get().name,'Existing');
  }finally{db.close();}
+});
+
+test('existing unknown LID contact can be updated without creating a second conversation',()=>{
+ const clock=1800000000000,phone='lid:123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345'}),getRules:()=>[]});
+ try{s.enqueue([{id:'one',from:phone,name:'A',text:'Hello',timestamp:clock}]);assert.deepEqual(s.unknownPhones(),[phone]);s.learnNumber(phone,'60123456789');assert.deepEqual(s.unknownPhones(),[]);assert.equal(s.conversation(phone).customer.number,'+60123456789');assert.equal(s.search('+60123456789').length,1);assert.equal(s.conversation(phone).inbound.length,1);}finally{s.close();}
 });
