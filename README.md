@@ -10,7 +10,7 @@
 - 仅维护原生 Lite，内置 Node.js，无 Electron、Chromium、Intel Mac 或 Universal 版。`hot.json` 由程序自动使用。
 - Mac 未公证测试版可能被 Gatekeeper 拒绝；优先使用公证版。不关闭系统级 Gatekeeper。可用 `codesign --verify --deep --strict --verbose=4 "/Applications/AutoMsg Lite.app"` 核查完整性，签名损坏则重新下载，不执行来源不明的文件。
 
-启动后从托盘打开动态本机端口管理页。首次设置非空访问密码；原生客户端默认仅监听 127.0.0.1。
+启动后从托盘打开动态本机端口管理页。首次设置非空访问密码；原生客户端默认仅监听 127.0.0.1。可在本机管理页的系统设置中开启局域网访问并选择一个私有 IPv4 网卡；所选网卡监听 8765 端口，原本的本机管理页保持可用。网卡断开或地址不明确时停止局域网访问，单一新地址恢复后自动重新监听。局域网仍需密码，仅允许本机修改监听设置，HTTP 未加密，不应映射至公网。
 
 ## 接入及代理
 
@@ -60,7 +60,7 @@ GitHub Actions 仅构建原生 Mac ARM64 ZIP、Windows x64 ZIP 和 Lite 专用�
 
 `node scripts/lite-host.cjs --self-test` 在已安装 Node.js 24 与项目依赖的开发环境中验证无 Electron 后台启动。共享原有扫码引擎、代理、数据库及网页管理服务。
 
-开发人员可通过 `node scripts/lite-host.cjs --data-dir DIR --key-file FILE --port 8765` 启动独立测试实例。数据目录必须是新目录，密钥文件由开发人员在目录之外安全提供（32 字节随机二进制，Unix 权限 0600；Windows 需自行限制 ACL）。实验版配置和扫码凭据采用 AES-256-GCM 加密；密钥文件不是系统钥匙串，不能直接打开或迁移 Electron 的加密数据。仅监听 127.0.0.1，首次仍需设置访问密码。退出使用 Ctrl+C，等待业务空闲；异常退出留下的 .running 锁仅在确认原进程已退出后手动清理。
+开发人员可通过 `node scripts/lite-host.cjs --data-dir DIR --key-file FILE --port 8765` 启动独立测试实例。数据目录必须是新目录，密钥文件由开发人员在目录之外安全提供（32 字节随机二进制，Unix 权限 0600；Windows 需自行限制 ACL）。实验版配置和扫码凭据采用 AES-256-GCM 加密；密钥文件不是系统钥匙串，不能直接打开或迁移 Electron 的加密数据。默认监听 127.0.0.1，首次仍需设置访问密码。退出使用 Ctrl+C，等待业务空闲；异常退出留下的 .running 锁仅在确认原进程已退出后手动清理。
 
 macOS Apple Silicon 可在 Node.js 24 arm64（建议官方发行版）及 Xcode 命令行工具环境执行 `bash scripts/build-lite-mac.sh`，生成 `dist-lite/AutoMsg-Lite-版本-mac-arm64.zip`。实验原生菜单栏使用系统钥匙串保存 32 字节主密钥，通过私有管道交给独立 Node 服务；使用单独的 AutoMsg Lite 数据目录及动态本机端口。菜单提供打开管理后台、运行状态与空闲退出。旧 Electron 数据不自动迁移；已有数据但密钥缺失时停止启动。
 
@@ -71,3 +71,5 @@ Lite 仅使用 Webhook 消息通知。CI 提供两端 Lite ZIP，Release 仅发�
 钉钉通知：在设置 → 消息通知选择钉钉群机器人，填写群机器人 HTTPS Webhook；启用加签时填写 SEC 密钥。关键词安全模式可使用 AutoMsg。先点击发送测试（仅发送虚构客户数据，不保存表单），再启用并保存。地址与加签密钥不通过读取配置接口返回。Lite 采用同一 Webhook 通知模块，不计划新增原生桌面通知。
 
 Windows x64 Lite：在 Windows 10/11（.NET Framework 4.8、Node.js 24 x64 开发环境）执行 `pwsh -File scripts/build-lite-win.ps1`，构建独立 ZIP。解压后运行 AutoMsgLite.exe，任务栏托盘打开管理后台；内置 Node.js，无 Electron。配置主密钥由当前 Windows 用户 DPAPI 保护，数据位于 LocalAppData 下独立的 AutoMsg Lite 目录。退出时通过私有管道通知后台安全退出，热更新沿用 Lite 校验和回滚逻辑。未配置 Windows 签名证书时 ZIP 为测试版，真实托盘和跨版本行为仍需 Windows 实机验收。Mac 与 Windows 共享 Lite 业务更新包，原生壳或依赖改变需完整更新。
+
+界面聊天记录、异常日志、备份日期、Webhook 通知和今日/周/月统计统一使用北京时间（UTC+8）；JSON Webhook 时间带 +08:00 偏移，数据库时间戳和协议签名时间不变。规则已有的自定义执行时区保持原样。
