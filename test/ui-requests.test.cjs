@@ -84,3 +84,26 @@ test('pending manual IDs survive reload without storing customer addresses or me
  const next=second.manualRequest('A',phone,text,asset);assert.notEqual(next.id,pending.id);
  second.clearManualRequests();assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
 });
+
+test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
+ const code=extract('async function loadConversation(){','let searchTimer;');
+ const setup=new Function(`
+  let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false,profileDirty=true,profilePhone='12345';
+  const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};
+  let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
+  const controls=new Map(),reads=[],recovered=[];
+  const $=id=>{if(!controls.has(id))controls.set(id,{hidden:true,textContent:'',querySelectorAll:()=>[],classList:{add(){}},replaceChildren(){}});return controls.get(id);};
+  const document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
+  const recoverManualResults=(scope,phone,rows)=>{recovered.push({scope,phone,rows});return rows;};
+  const api=async(name,body,query,scope)=>{if(name==='conversation')return data;if(name==='read'){reads.push({body,scope,formHidden:$('manual-form').hidden,recovery:$('reply-hint').textContent});throw Error('network');}throw Error(name);};
+  ${code}
+  return {loadConversation,controls,reads,recovered};
+ `);
+ const h=setup();await h.loadConversation();
+ assert.equal(h.controls.get('conversation').hidden,false);
+ assert.equal(h.controls.get('manual-form').hidden,false);
+ assert.equal(h.reads[0].scope,'A');assert.equal(h.reads[0].formHidden,false);
+ assert.match(h.reads[0].recovery,/上次发送：sent/);
+ assert.equal(h.recovered[0].rows[0].id,'old');
+ await h.loadConversation();assert.equal(h.reads.length,2);
+});
