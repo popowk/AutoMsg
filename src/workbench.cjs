@@ -42,9 +42,31 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   return transaction(db,()=>{let count=0;for(const id of unique)count+=Number(markOne.run(phone,id).changes);return count;});
  }
  const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
+ // Cache just the most recent query for this connection. Never reuse results
+ // after a write, a different search, or an uncommitted transaction.
+ let searchKey='',searchRows=null;
  function search(q,stage='',level='',page=1,unread=false){
-  const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
-  return statement(db,base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(c.phone_number,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t.replace(/^\+/,''),t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset)).map(attribution);
+  const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
+  const key=JSON.stringify([t,stage,level,offset,!!unread]);
+  if(key!==searchKey||!searchRows){
+   const clauses=[],args=[];
+   if(t){
+    const phone=t.replace(/^\+/,'');
+    const matches=['instr(lower(c.name),lower(?))>0','instr(c.phone,?)>0'];
+    args.push(t,t);
+    if(phone){matches.push('instr(c.phone_number,?)>0');args.push(phone);}
+    matches.push('instr(lower(c.intent),lower(?))>0',"instr(lower(COALESCE(p.tags,'')),lower(?))>0","instr(lower(COALESCE(p.owner,'')),lower(?))>0");args.push(t,t,t);
+    clauses.push('('+matches.join(' OR ')+')');
+   }
+   if(stage){clauses.push("COALESCE(p.stage,'new')=?");args.push(stage);}
+   if(level){clauses.push("COALESCE(l.level,'normal')=?");args.push(level);}
+   if(unread)clauses.push('EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)');
+   const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?';
+   args.push(offset);searchKey=key;
+   searchRows=cachedQuery(db,()=>statement(db,sql).all(...args).map(attribution));
+  }
+  // Callers must not mutate the cached data (including nested referral metadata).
+  return structuredClone(searchRows());
  }
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.
