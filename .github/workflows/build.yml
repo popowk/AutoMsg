@@ -29,7 +29,7 @@ jobs:
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
-          path: ${{ runner.os == 'Windows' && '~\\AppData\\Local\\npm-cache' || '~/.npm' }}
+          path: ~/.npm
           key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
@@ -67,7 +67,7 @@ jobs:
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
-          path: ${{ runner.os == 'Windows' && '~\\AppData\\Local\\npm-cache' || '~/.npm' }}
+          path: ~/AppData/Local/npm-cache
           key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
