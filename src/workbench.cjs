@@ -41,12 +41,15 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all();
  }
  function stats(){
-  const result={};
-  for(const [key,[from,to]] of Object.entries(periods(now()))){
-   const data=statement(db,"SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").get(from,to);
-   data.manual=statement(db,"SELECT COUNT(*) AS total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to).total;
-   result[key]=data;
-  }return result;
+  const entries=Object.entries(periods(now()));
+  const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
+  const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'").join(' UNION ALL ');
+  const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
+  const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
+  const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
+  return Object.fromEntries(messages.map(row=>[row.period,{
+   messages:row.messages,customers:row.customers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
+  }]));
  }
  async function reply(phone,text,id,mediaId=''){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
