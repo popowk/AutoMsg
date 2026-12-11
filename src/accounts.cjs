@@ -34,7 +34,12 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function proxyList(){return profiles().map(p=>({id:p.id,label:p.label,address:publicProxy(p.url).networkProxyLabel,accounts:list().filter(a=>a.proxyProfile===p.id).length}));}
   function proxyAdd(input){const label=String(input.label||'').trim();if(!label||label.length>80||profiles().length>=50)throw Error('代理名称无效或数量已达上限');const url=validateProxy({networkMode:'proxy',networkProxy:input.url});const id=crypto.randomUUID();save({...getConfig(),proxyProfiles:[...profiles(),{id,label,url}]});return {id};}
   function proxyDelete(id){if(list().some(a=>a.proxyProfile===id))throw Error('代理正在被账号使用');save({...getConfig(),proxyProfiles:profiles().filter(p=>p.id!==id)});}
-  async function probe(url){
+  const probes=new Map();
+  function probe(url){
+    const key=url||'';if(probes.has(key))return probes.get(key);
+    const pending=performProbe(url).finally(()=>{if(probes.get(key)===pending)probes.delete(key);});probes.set(key,pending);return pending;
+  }
+  async function performProbe(url){
     if(!url)return detectExit(fetchImpl||globalThis.fetch);
     let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=await transportFactory(url);return await detectExit(t.fetch);}catch{return {ok:false};}finally{closeTransport(t);}
   }
