@@ -121,7 +121,7 @@ async function init(){
     await loadAccount();await loadNotification();await loadUpdateSettings();await loadLan();}
 }
 $('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(setup)await api('setup',{password});await api('login',{password});$('password').value='';await init();});
-$('logout').onclick=action(async()=>{if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？'))return;await api('logout',{});account='';dirty=false;await init();});
+$('logout').onclick=action(async()=>{if((dirty||profileDirty||$('manual-text').value.trim()||$('manual-media').value)&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await api('logout',{});account='';dirty=false;await init();});
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
 $('rule-search').oninput=render;
 $('add-templates').onclick=()=>{if(!confirm('追加采购、代理、售后、目录四种英文接待模板？不会覆盖现有规则。'))return;const definitions=[['Purchase',['buy','purchase','price','quotation'],'high',['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],'high',['Company','Country','Sales channel']],['Support',['support','broken','warranty'],'medium',['Model','Issue']],['Catalog',['catalog','brochure','datasheet'],'medium',['Product']]];for(const [intent,keywords,level,fields] of definitions){if(rules.some(r=>r.intent===intent))continue;rules.push({id:newId(),intent,keywords,level,mode:'contains',priority:10,enabled:true,reply:'Thank you for contacting us.',steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text',choices:[]})),completion:'Thank you. Our team will follow up.',handoff:true});}dirty=true;$('rule-search').value='';render();};
@@ -160,7 +160,7 @@ const messageState=s=>({sent:'已发送',pending:'待处理',sending:'发送中'
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}
 function canLeaveConversation(){return (!profileDirty&&!$('manual-text').value.trim()&&!$('manual-media').value)||confirm('放弃未保存的客户资料或回复草稿？');}
-function resetConversation(){selectedCustomer='';profileDirty=false;profilePhone='';chatFingerprint='';$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
+function resetConversation(){selectedCustomer='';profileDirty=false;profilePhone='';chatFingerprint='';$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer)return;if(!canLeaveConversation())return;resetConversation();selectedCustomer=phone;await loadConversation();}
 $('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();$('customer-search').focus();});
 async function loadInbox(){
@@ -265,7 +265,7 @@ async function loadAccount(){
   if(isCurrent(current))connectEvents();
  }finally{if(revision===accountRevision){loadingAccount=false;$('dashboard').inert=false;$('account-select').disabled=false;armPoll();}}
 }
-async function choose(id){if(loadingAccount){$('account-select').value=account;return;}if((dirty||profileDirty||$('manual-text').value.trim()||$('manual-media').value)&&!confirm('未保存的修改或回复草稿将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;renderAccountChoices();await loadAccount();if(!id)tab('accounts');}
+async function choose(id){if(id&&id===account)return;if(loadingAccount){$('account-select').value=account;return;}if((dirty||profileDirty||$('manual-text').value.trim()||$('manual-media').value)&&!confirm('未保存的修改或回复草稿将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;renderAccountChoices();await loadAccount();if(!id)tab('accounts');}
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
 function fillMedia(select,value=''){
