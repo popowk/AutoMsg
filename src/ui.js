@@ -15,10 +15,10 @@ async function api(path,data,params={},scope=account){
 }
 // Global settings and application health must not depend on a selected WhatsApp account.
 const globalApi=(path,data)=>api(path,data,{},'');
-const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',update:'update-save-state'};
+const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',update:'update-save-state'};
 function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');}
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');}
-for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify']])$(id).addEventListener('input',()=>configChanged(key));
+for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech']])$(id).addEventListener('input',()=>configChanged(key));
 for(const id of ['update-channel','update-proxy'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
@@ -125,7 +125,7 @@ async function init(){
   if(!auth.authenticated){resetPreview();manualRequests.clear();disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
   if(auth.authenticated){await loadAccounts();const status=await globalApi('status');$('status').textContent='WhatsApp '+(status.whatsapp==='configured'?'已配置':'未接入');
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
-    await loadAccount();await loadNotification();await loadUpdateSettings();await loadLan();}
+    await loadAccount();await loadNotification();await loadSpeech();await loadUpdateSettings();await loadLan();}
 }
 $('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(setup)await api('setup',{password});await api('login',{password});$('password').value='';await init();});
 $('logout').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await globalApi('logout',{});clearManualRequests();account='';dirty=false;await init();});
@@ -265,6 +265,25 @@ async function loadNotification(){const n=await globalApi('notification');putFie
 $('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await globalApi('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
 $('notification-form').onsubmit=action(async()=>{const form=$('notification-form');if(form.inert)return;const payload=getFields(noticeFields);form.inert=true;try{await globalApi('notification',payload);await loadNotification();$('error').textContent='已保存';}finally{form.inert=false;}});
 $('notify-clear').onclick=action(async()=>{if(!confirm('清除通知配置？'))return;await globalApi('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
+const speechFields={enabled:['speech-enabled','checked'],url:'speech-url',model:'speech-model',key:'speech-key',clearKey:['speech-clear-key','checked']};
+function renderSpeech(s){
+ putFields(speechFields,{...s,key:'',clearKey:false});
+ $('speech-status').textContent=s.enabled?'已启用 · '+s.model+(s.hasKey?' · 密钥已保存':''):s.url?'已配置 · 未启用':'未配置';
+ configSaved('speech');
+}
+async function loadSpeech(){
+ if(configDrafts.has('speech'))return;
+ const value=await globalApi('speech');if(!configDrafts.has('speech'))renderSpeech(value);
+}
+$('speech-form').onsubmit=action(async()=>{
+ const form=$('speech-form');if(form.inert)return;
+ const payload=getFields(speechFields);form.inert=true;
+ try{renderSpeech(await globalApi('speech',payload));$('error').textContent='已保存';}finally{form.inert=false;}
+});
+$('speech-clear').onclick=action(async()=>{
+ const form=$('speech-form');if(form.inert||!confirm('清除语音识别配置并停用？'))return;form.inert=true;
+ try{renderSpeech(await globalApi('speech',{clear:true}));}finally{form.inert=false;}
+});
 function tab(name){
  for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));
