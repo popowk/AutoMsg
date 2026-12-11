@@ -231,7 +231,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     let unread=0;try{if(services.has(a.phone)||fs.existsSync(file))unread=service(a.phone).unreadCount().messages;}catch{console.error('AutoMsg unread summary unavailable');}
     return {phone:a.phone,label:a.label,state:status.state,unread,enabled:a.enabled===true};
    });
-   return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','unavailable'].includes(a.state)).length};
+   return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
   return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
