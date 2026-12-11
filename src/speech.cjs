@@ -16,7 +16,7 @@ function audioAsset(raw){
  try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
  return null;
 }
-async function transcribe(settings,asset,fetchImpl=globalThis.fetch){
+async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false}={}){
  const s=validateSpeech(settings);
  if(!s.enabled||!asset?.data?.length||asset.data.length>MAX_AUDIO)throw Error('语音识别不可用或附件超限');
  const mime=String(asset.mime||'').split(';')[0].toLowerCase();
@@ -26,7 +26,17 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch){
  const res=await fetchImpl(s.url,{method:'POST',body,headers:s.key?{Authorization:'Bearer '+s.key}:{},redirect:'error',signal:AbortSignal.timeout(45000)});
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error('语音识别服务请求失败');}
  const chunks=[];let size=0;for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('语音识别响应过大');chunks.push(Buffer.from(chunk));}
- const result=JSON.parse(Buffer.concat(chunks).toString('utf8')),text=typeof result.text==='string'?result.text.trim().slice(0,8192):'';
- if(!text)throw Error('未识别到有效语音');return text;
+ const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(typeof result?.text!=='string')throw Error('语音识别响应格式无效');
+ const text=result.text.trim().slice(0,8192);if(!text&&!allowEmpty)throw Error('未识别到有效语音');return text;
 }
-module.exports={validateSpeech,publicSpeech,audioAsset,transcribe};
+// A synthetic one-second PCM WAV tests the configured model without using customer data.
+function testAudio(){
+ const rate=16000,size=rate*2,data=Buffer.alloc(44+size);
+ data.write('RIFF',0);data.writeUInt32LE(36+size,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);data.writeUInt32LE(rate,24);data.writeUInt32LE(rate*2,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(size,40);
+ return {data,mime:'audio/wav',name:'test.wav'};
+}
+async function testSpeech(settings,fetchImpl=globalThis.fetch){
+ const start=Date.now();await transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true});
+ return {ok:true,elapsedMs:Date.now()-start};
+}
+module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech};
