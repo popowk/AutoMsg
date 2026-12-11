@@ -63,7 +63,7 @@ test('expired voice is not uploaded or automatically answered',async()=>{
  const {s,calls}=setup();try{s.enqueue([{...message,timestamp:clock-86400000}]);await settle(s);assert.equal(s.conversation(phone).inbound[0].state,'expired');assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
 });
 test('manual pause still permits transcription but prevents an automatic reply',async()=>{
- const {s,calls}=setup();try{s.enqueue([{...message,id:'initial',text:'hello',attachment:undefined}]);await settle(s);s.pause(phone,true);s.enqueue([message]);await settle(s);assert.equal(s.conversation(phone).inbound.find(m=>m.id===message.id).body,'Price list');assert.equal(calls.recognition,1);assert.equal(calls.replies.length,0);}finally{s.close();}
+ const {s,calls}=setup();try{s.enqueue([{...message,id:'initial',text:'hello',attachment:undefined}]);await settle(s);const before=calls.replies.length;s.pause(phone,true);s.enqueue([message]);await settle(s);const row=s.conversation(phone).inbound.find(m=>m.id===message.id);assert.equal(row.body,'Price list');assert.equal(row.state,'paused');assert.equal(calls.recognition,1);assert.equal(calls.replies.length,before);}finally{s.close();}
 });
 
 test('connectivity check uploads only a synthetic PCM WAV and accepts a valid empty transcript',async()=>{
