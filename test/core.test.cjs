@@ -57,3 +57,12 @@ test('account bootstrap preserves existing read contracts without exposing crede
  }
  assert.equal((await request('account-view?account=missing')).status,404);
 });
+
+test('combined overview requires authentication and preserves existing read contracts',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-overview-')),service=createServer({dataDir:dir,port:0});
+ const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ let cookie='';const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
+ assert.equal((await request('overview-view')).status,401);await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
+ const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});assert.equal(create.status,200);
+ for(const scope of ['', '?account=12345']){const r=await request('overview-view'+scope);assert.equal(r.status,200);const data=await r.json();assert.deepEqual(data.summary,await(await request('overview'+scope)).json());assert.deepEqual(data.stats,await(await request('stats'+scope)).json());}
+});
