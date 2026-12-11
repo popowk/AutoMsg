@@ -23,6 +23,16 @@ jobs:
       APPLE_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_TEAM_ID || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect packaging changes
+        if: github.event_name == 'pull_request'
+        id: packaging
+        shell: bash
+        run: |
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs src/main.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -50,8 +60,13 @@ jobs:
           else
             npm run build -- --mac dmg zip --arm64
           fi
+      - name: Build unsigned Apple Silicon app for packaging PR
+        if: github.event_name == 'pull_request' && steps.packaging.outputs.required == 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build -- --mac dir --arm64
       - name: Smoke test packaged Mac app
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
         timeout-minutes: 3
         shell: bash
         run: |
@@ -60,7 +75,8 @@ jobs:
           test "$(lipo -archs "$bundle/Contents/MacOS/AutoMsg")" = arm64
           test "$(lipo -archs "$bundle/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework")" = arm64
           du -sh "$bundle"
-          ls -lh dist/*.dmg
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then ls -lh dist/*.dmg; fi
+          node scripts/package-size.cjs "$bundle"
           "$bundle/Contents/MacOS/AutoMsg" --automsg-self-test
       - name: Verify release signing
         if: github.event_name != 'pull_request'
@@ -97,6 +113,16 @@ jobs:
       CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect packaging changes
+        if: github.event_name == 'pull_request'
+        id: packaging
+        shell: bash
+        run: |
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs src/main.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -113,13 +139,18 @@ jobs:
       - name: Build Windows x64
         if: github.event_name != 'pull_request'
         run: npm run build -- --win --x64
+      - name: Build unsigned Windows app for packaging PR
+        if: github.event_name == 'pull_request' && steps.packaging.outputs.required == 'true'
+        run: npm run build -- --win dir --x64
       - name: Smoke test packaged Windows app
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
         timeout-minutes: 3
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist -Recurse -Filter AutoMsg.exe | Where-Object { $_.DirectoryName -like '*win-unpacked*' } | Select-Object -First 1
           if (!$exe) { throw 'Packaged executable missing' }
+          node scripts/package-size.cjs $exe.DirectoryName
+          if ($LASTEXITCODE -ne 0) { throw 'Package size audit failed' }
           $p = Start-Process -FilePath $exe.FullName -ArgumentList '--automsg-self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Packaged startup failed' }
       - name: Verify release signing
