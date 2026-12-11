@@ -10,7 +10,7 @@ function createSpeechLimiter({limit=3,maxQueue=150,waitMs=60000}={}){
   while(active<limit&&queue.length){
    const next=queue.shift();clearTimeout(next.timer);active++;
    // Keep the slot until the underlying task actually settles.
-   Promise.resolve().then(next.task).then(next.resolve,next.reject).finally(()=>{active--;pump();});
+   Promise.resolve().then(next.task).then(value=>{active--;pump();next.resolve(value);},err=>{active--;pump();next.reject(err);});
   }
  }
  function run(task){
