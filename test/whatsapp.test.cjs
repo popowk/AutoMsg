@@ -36,3 +36,38 @@ test('equal-timestamp messages preserve receipt order and welcome the first arri
   assert.deepEqual(s.conversation(phone).inbound.map(m=>m.id),['a-second','z-first']);
  }finally{s.close();}
 });
+
+test('queued opt-outs with Unicode whitespace block replies during reconnect',async()=>{
+ const clock=1800000000000,phone='123456789',other='987654321',calls=[];
+ let ready=false;
+ const settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>ready,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}};
+ const rules=[{id:'r',intent:'default',priority:1,mode:'fallback',keywords:[],reply:'Hello'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>rules});
+ try{
+  const msg={name:'Customer',timestamp:clock};
+  s.enqueue([{...msg,id:'m1',from:phone,text:'Hi'},{...msg,id:'m2',from:phone,text:'\u00a0\u3000StOp\ufeff'},{...msg,id:'m3',from:other,text:'Hi'}]);
+  assert.throws(()=>s.pause(phone,false),/退订/);
+  ready=true;s.recover();
+  for(let i=0;i<20&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(s.idle(),true);
+  assert.deepEqual(calls,[{to:other,text:'Hello'}]);
+  assert.equal(s.conversation(phone).customer.opted_out,1);
+  assert.equal(s.conversation(phone).inbound.find(m=>m.id==='m2').state,'opted_out');
+ }finally{s.close();}
+});
+
+test('pending opt-out filter matches JavaScript trim semantics',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{pendingStop}=require('../src/sql.cjs');
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('CREATE TABLE messages(phone TEXT,state TEXT,body TEXT)');
+  const insert=db.prepare("INSERT INTO messages VALUES('123456789','pending',?)");
+  const whitespace=[9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279];
+  for(const c of whitespace){
+   db.exec('DELETE FROM messages');const ch=String.fromCodePoint(c);insert.run(ch+'Unsubscribe'+ch);
+   assert.equal(pendingStop(db,'123456789'),true,'U+'+c.toString(16));
+  }
+  db.exec('DELETE FROM messages');insert.run('\u200bSTOP');assert.equal(pendingStop(db,'123456789'),false);
+  db.exec('DELETE FROM messages');insert.run('please stop');assert.equal(pendingStop(db,'123456789'),false);
+ }finally{db.close();}
+});
