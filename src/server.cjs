@@ -149,7 +149,6 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const endpoint=route.slice(5),accountSettings=()=>({...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(route.startsWith('/api/')){
         if(method==='GET'){
-          if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});
           if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
           const contacts=()=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1');
           if(endpoint==='inbox-view')return ok(account?{contacts:contacts(),counts:service().inboxCounts(),messages:q('selected')?[]:service().recentMessages(),unread:service().unreadCount()}:{contacts:[],counts:[],messages:[],unread:{messages:0,customers:0}});

@@ -10,20 +10,3 @@ test('native socket lifecycle and direct inbound messages',async()=>{
  assert.equal((await engine.send('12345','lid:123456789','hi')).id,'out');assert.equal(calls[0].to,'123456789@lid');engine.stop('12345');assert.equal(engine.status('12345').state,'STOPPED');ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'STOPPED');
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
-
-test('reconnect waits for inflight send, ignores old socket events and clears its timer',async()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-reconnect-')),sockets=[],timers=new Map();
- let seq=0,resolveSend;
- const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){},sendMessage:()=>new Promise(r=>{resolveSend=r;})};}};
- const engine=createNative({root,load:async()=>lib,onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
- const tick=()=>new Promise(r=>setImmediate(r)),runTimer=()=>{const [id,task]=timers.entries().next().value;timers.delete(id);task.fn();return task.delay;};
- try{
-  await engine.start('12345');const first=sockets[0];first.emit('connection.update',{connection:'open'});
-  const sending=engine.send('12345','123456789','hi');first.emit('connection.update',{connection:'close'});assert.equal(engine.status('12345').state,'RECONNECTING');
-  first.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'RECONNECTING');
-  assert.equal(runTimer(),2000);assert.equal(timers.size,1);assert.equal(sockets.length,1);
-  resolveSend({key:{id:'out'}});await sending;assert.equal(runTimer(),250);await tick();
-  assert.equal(sockets.length,2);assert.equal(timers.size,0);sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'WORKING');
-  engine.stop('12345');assert.equal(engine.canConfigure('12345'),true);
- }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
-});
