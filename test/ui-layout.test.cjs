@@ -27,3 +27,14 @@ test('intent rules use selected editor and local draft simulation',()=>{
  assert.match(css,/\.rules-workspace\{display:grid/);
  assert.match(css,/max-width:900px/);
 });
+
+test('all-page simplification retains reachable actions and responsive layout',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['conversation-takeover','media-search','media-count','gateway-controls','check-account','proxy-panel','backup-panel','apply-update','lan-form','rule-list','save','login'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.match(js,/api\('rule-delete',\{id:r.id\}/);
+ assert.match(js,/function renderMediaList\(\)/);
+ assert.match(js,/takeover.onclick=action/);
+ assert.match(css,/\.account-workspace\{display:grid/);
+ assert.match(css,/\.contact-button\{position:relative/);
+ assert.match(css,/max-width:1120px/);
+});
