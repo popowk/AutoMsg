@@ -15,8 +15,8 @@ function createTransport(value){
  return require('./xray-client.cjs').startXray(value).then(bridge=>{
   let transport;
   try{transport=standardTransport(bridge.url);}catch(e){bridge.close();throw e;}
-  const close=transport.close;transport.close=()=>{close();bridge.close();};
-  bridge.child.once('exit',()=>close());
+  const close=transport.close;transport.closed=false;transport.close=()=>{if(transport.closed)return;transport.closed=true;close();bridge.close();};
+  bridge.child.once('exit',()=>transport.close());
   return transport;
  });
 }
