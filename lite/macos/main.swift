@@ -37,11 +37,11 @@ func masterKey(profile: URL) throws -> Data {
     guard saved == errSecSuccess else { throw LiteError(text: "无法保存钥匙串密钥 (" + String(saved) + ")") }
     return key
 }
-func launchHost(resources: URL, profile: URL, key: Data, output: Pipe?) throws -> Process {
+func launchHost(resources: URL, profile: URL, key: Data, port: Int, output: Pipe?) throws -> Process {
     let child = Process()
     child.executableURL = resources.appendingPathComponent("node")
     child.arguments = [resources.appendingPathComponent("app/scripts/lite-host.cjs").path,
-                       "--data-dir", profile.path, "--key-stdin", "--port", "0"]
+                       "--data-dir", profile.path, "--key-stdin", "--port", String(port), "--managed"]
     child.currentDirectoryURL = resources.appendingPathComponent("app")
     let input = Pipe()
     child.standardInput = input
@@ -65,6 +65,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var address: URL?
     var buffer = Data()
     var terminating = false
+    var servicePort = 0
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "AutoMsg"
@@ -79,6 +80,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
         quit.target = self; menu.addItem(quit)
         menu.autoenablesItems = false
         item.menu = menu
+        startHost()
+    }
+    func startHost() {
+        buffer.removeAll()
+        stateItem.title = "服务启动中"
         do {
             guard let resources = Bundle.main.resourceURL else { throw LiteError(text: "应用资源目录缺失") }
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -86,7 +92,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             let key = try masterKey(profile: profile)
             let pipe = Pipe()
             output = pipe
-            let process = try launchHost(resources: resources, profile: profile, key: key, output: pipe)
+            let process = try launchHost(resources: resources, profile: profile, key: key, port: servicePort, output: pipe)
             child = process
             process.terminationHandler = { [weak self] p in
                 DispatchQueue.main.async { self?.finished(p) }
@@ -113,7 +119,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if line.hasPrefix(prefix), let url = URL(string: String(line.dropFirst(prefix.count))),
                url.scheme == "http", url.host == "127.0.0.1", let port = url.port, (1...65535).contains(port),
                url.user == nil, url.password == nil, url.path.isEmpty, url.query == nil, url.fragment == nil {
-                address = url; openItem.isEnabled = true; stateItem.title = "服务运行中"
+                address = url; servicePort = port; openItem.isEnabled = true; stateItem.title = "服务运行中"
             }
         }
         if buffer.count > 65536 { buffer.removeAll() }
@@ -124,6 +130,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         child = nil; address = nil; openItem.isEnabled = false
         stateItem.title = "服务已停止 (" + String(process.terminationStatus) + ")"
         if terminating { NSApp.reply(toApplicationShouldTerminate: true) }
+        else if process.terminationReason == .exit && process.terminationStatus == 75 { startHost() }
     }
     @objc func openPanel() { if let address = address { NSWorkspace.shared.open(address) } }
     @objc func quitApp() { NSApp.terminate(nil) }

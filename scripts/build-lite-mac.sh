@@ -15,6 +15,7 @@ app="$out/AutoMsg Lite.app"
 resources="$app/Contents/Resources"
 rm -rf "$app"
 mkdir -p "$resources/app/scripts" "$app/Contents/MacOS"
+node scripts/hot-package.cjs prepare lite
 cp -R src "$resources/app/src"
 cp scripts/lite-host.cjs "$resources/app/scripts/"
 cp -L "$(command -v node)" "$resources/node"

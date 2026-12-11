@@ -210,6 +210,11 @@ jobs:
           path: release
           pattern: '*-build'
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true'
+        with:
+          name: mac-lite-experimental
+          path: release
       - name: Package compatible runtime
         env:
           MAC_SIGNED: ${{ needs.mac.outputs.signed }}
@@ -219,6 +224,7 @@ jobs:
           channel=preview
           if [[ "$MAC_SIGNED" == true && "$WIN_SIGNED" == true ]]; then channel=stable; fi
           node scripts/hot-package.cjs bundle "$channel"
+          if [[ "$channel" == preview ]]; then node scripts/hot-package.cjs bundle preview lite; fi
       - name: Publish complete release
         id: publish
         env:
@@ -249,7 +255,9 @@ jobs:
             tag="$tag-preview"
             args+=(--prerelease --latest=false)
             test -s "release/AutoMsg-$version-hot.json"
-            files+=("release/AutoMsg-$version-hot.json")
+            test -s "release/AutoMsg-Lite-$version-mac-arm64.zip"
+            test -s "release/AutoMsg-Lite-$version-hot.json"
+            files+=("release/AutoMsg-$version-hot.json" "release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-hot.json")
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
