@@ -45,12 +45,13 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
- const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,busy=false,stopped=false;
+ const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,staged,busy=false,stopped=false;
  let update={state:trust?'初始化':'开发模式'};
  const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);restartTimer=null;};
  const close=()=>closing||=(async()=>{
   stopped=true;cancelTimers();
-  while(busy||!service.canRestart())await new Promise(r=>setTimeout(r,100));
+  service.setDraining(true);
+  while(busy||!service.canRestart(true))await new Promise(r=>setTimeout(r,100));
   const closed=new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));
   service.stopEvents();await closed;key.fill(0);release();
  })();
@@ -61,36 +62,49 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    const result=await hot.check(boot.version,service.getChannel(),service.getProxy());
    if(stopped)return update;
    if(result.state==='staged'){
-    update={state:'热更新已下载，等待空闲',version:result.version};
-    restartTimer=setInterval(()=>{
-     if(stopped)return;
-     if(result.channel==='preview'&&service.getChannel()==='stable'){clearInterval(restartTimer);restartTimer=null;hot.cancelPending();update={state:'已切换正式版渠道'};return;}
-     if(!service.canRestart())return;
-     update={state:'正在应用热更新',version:result.version};
-     void close().then(()=>onRestart()).catch(()=>{update={state:'重启失败'};});
-    },2000);
-   }else update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};
+    staged=result;
+    update={state:'热更新已下载，等待确认',version:result.version,canApply:true};
+   }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
   finally{busy=false;}
   return update;
+ }
+ function apply(v){
+  if(!hot||stopped||busy||restartTimer||!staged||staged.version!==v)return {ok:false,error:'没有可确认的热更新'};
+  if(staged.channel==='preview'&&service.getChannel()==='stable'){hot.cancelPending();staged=null;update={state:'已切换正式版渠道'};return {ok:false,error:'更新渠道已变更'};}
+  service.setDraining(true);
+  update={state:'正在安装更新',version:v,applying:true};
+  const deadline=Date.now()+20000;
+  const retry=()=>{clearInterval(restartTimer);restartTimer=null;service.setDraining(false);update={state:'仍有消息或请求处理中，请稍后重试',version:v,canApply:true};};
+  restartTimer=setInterval(()=>{
+   if(stopped)return;
+   if(Date.now()>=deadline){retry();return;}
+   if(!service.canRestart(true))return;
+   try{
+    if(!hot.approvePending(v,service.getChannel())){retry();return;}
+    clearInterval(restartTimer);restartTimer=null;
+    void close().then(()=>onRestart()).catch(()=>{update={state:'重启失败'};});
+   }catch{retry();}
+  },100);
+  return {ok:true,version:v};
  }
  try{
   key=providedKey?Buffer.from(providedKey):readKey(keyFile,root);
   if(key.length!==32)throw Error('需要 32 字节加密密钥');
   await nativeLoader();
-  if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl});
+  if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true});
   for(;;){
    boot=hot?.boot()||{version:installed,dir:null,trial:false};
    try{
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',getUpdate:()=>update,requestUpdate:check});
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;
     const health=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});
     if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Lite health check failed');
     hot?.healthy();
-    return {url,service,version:boot.version,close,check,startUpdates:()=>{if(hot&&!timer&&!stopped){void check();timer=setInterval(check,15*60*1000);}}};
+    return {url,service,version:boot.version,close,check,apply,startUpdates:()=>{if(hot&&!timer&&!stopped){void check();timer=setInterval(check,15*60*1000);}}};
    }catch(e){
     if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));service=null;}
     if(!boot.dir||!hot.rejectBoot(boot.version))throw e;

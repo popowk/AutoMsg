@@ -48,7 +48,7 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',networkInterfaces=os.networkInterfaces,lanPort=8765}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -68,10 +68,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
-  let activeRequests=0,lastActivity=0,portableBusy=false;
+  let activeRequests=0,lastActivity=0,portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
   const handle=async (req,res) => {
-    const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
+    const isStream=req.url?.startsWith('/api/events?');const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}if(!isStream&&!(draining&&isHealth)){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -118,7 +118,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
         return res.end(fs.readFileSync(path.join(__dirname,name)));
       }
-      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress)});
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress),version,bootId,...(authed?{update:getUpdate()}:{})});
       if(method==='POST' && route==='/api/setup') {
         if(config.password || settingUp || !loopback(req.socket.remoteAddress)) return json(res,403,{error:'请在本机首次设置密码'});
         settingUp=true;
@@ -194,6 +194,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,url.searchParams.get('overview')==='1');
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
+      if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget);void Promise.resolve().then(requestUpdate).catch(()=>{});return ok(result);}
       if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
@@ -338,7 +339,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;},canRestart:(manual=false)=>activeRequests===0&&(manual||Date.now()-lastActivity>=1500)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};

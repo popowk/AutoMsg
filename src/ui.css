@@ -23,3 +23,18 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 .message-time{display:block;margin-top:6px;font-size:11px;color:var(--muted);text-align:right}#lan-form .wide{grid-column:1/-1}#lan-state{overflow-wrap:anywhere}
+
+/* Settings: keep primary tasks in view and secondary options progressively disclosed. */
+[data-panel=settings]{background:transparent;padding:0;border:0;box-shadow:none}
+.settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.settings-card{padding:18px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.settings-full{grid-column:1/-1}.settings-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:15px}
+.settings-heading h3{font-size:16px;font-weight:680}.settings-card .stack{gap:10px}.settings-card .wide,.settings-actions{grid-column:1/-1}
+.settings-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.settings-card details{margin:10px 0 0;background:var(--subtle)}
+.settings-card details[open]>summary{margin-bottom:12px}.settings-card details .stack{padding-bottom:2px}
+.update-state-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 12px;border-radius:8px;background:var(--subtle)}
+#update-live{font-weight:600;margin:0}#update-result:empty{display:none}#installed-version{font-variant-numeric:tabular-nums;color:var(--text)}
+.version-label{font-size:12px;color:var(--muted)}#apply-update,#apply-update-top{background:#365fbd;color:#fff;border-color:#365fbd;font-weight:600}
+#update-banner{font-size:12px;color:var(--accent);font-weight:600}#lan-state,#status{overflow-wrap:anywhere}#status{font-size:13px;color:var(--muted)}
+#status p{margin:4px 0}#diagnostics{max-height:320px;overflow:auto}#diagnostics p{padding:8px 0;border-bottom:1px solid var(--border);margin:0}
+@media(max-width:1150px){.settings-grid{grid-template-columns:1fr}}@media(max-width:600px){#update-banner{display:none}.settings-card{padding:14px}.top-actions #apply-update-top{font-size:11px;padding:5px 7px;min-height:30px}.brand h1 small{display:none}}
