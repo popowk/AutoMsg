@@ -5,8 +5,8 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
-const {matchIntent,validateRules,mediaIds} = require('./rules.cjs');
-const {start}=require('./flows.cjs');
+const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
+const {routeIntent}=require('./intent-menu.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
@@ -319,9 +319,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
         if(typeof message!=='string') return json(res,400,{error:'无效消息'});
-        const match=matchIntent(message,currentRules,{first:false});
-        const rule=currentRules.find(r=>r.id===match?.id);
-        const plan=rule?start(rule,Date.now(),'preview'):null;
+        const {match,plan}=routeIntent(compileRules(currentRules),message,{first:true,account:'preview'})||{};
         return ok({match:match?{...match,reply:plan.reply}:null});
       }
       return json(res,404,{error:'接口不存在'});
