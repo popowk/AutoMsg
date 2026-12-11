@@ -60,7 +60,7 @@ test('standalone child accepts master key via stdin without a key file',async()=
  }
 });
 
-test('Lite hot update stages, requests idle restart, activates and rolls back invalid runtime',async()=>{
+test('Lite hot update requires manual approval, activates and rolls back invalid runtime',async()=>{
  const {allowed,digest,createHot}=require('../src/hot-update.cjs');
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-hot-')),root=path.join(temp,'data'),key=crypto.randomBytes(32);
  const trust={abi:'test-lite',target:'lite'},installed=require('../package.json').version;
@@ -72,14 +72,25 @@ test('Lite hot update stages, requests idle restart, activates and rolls back in
  try{
   host=await start({root,key,port:0,trust,fetchImpl,onRestart:resolveRestart});
   assert.equal(host.version,installed);
-  assert.match((await host.check()).state,/等待空闲/);
+  const initial=(await fetch(host.url+'/api/auth').then(r=>r.json())).bootId;
+  assert.match((await host.check()).state,/等待确认/);
+  await host.close();host=null;
+  host=await start({root,key,port:0,trust,fetchImpl,onRestart:resolveRestart});
+  assert.equal(host.version,installed);assert.notEqual((await fetch(host.url+'/api/auth').then(r=>r.json())).bootId,initial);
+  assert.match((await host.check()).state,/等待确认/);
+  assert.equal(host.apply('0.0.0').ok,false);
+  const request=(route,data,cookie)=>fetch(host.url+route,{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)});
+  assert.equal((await request('/api/setup',{password:'test-pass'})).status,200);
+  const login=await request('/api/login',{password:'test-pass'}),cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await request('/api/update-apply',{version:next})).status,401);
+  assert.equal((await request('/api/update-apply',{version:next},cookie)).status,200);
   let timer;try{await Promise.race([restarted,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('restart timeout')),10000);})]);}finally{clearTimeout(timer);}
   assert.equal(fs.existsSync(path.join(root,'.running')),false);host=null;
   host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   await host.close();host=null;offered=broken;
   const hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl});
-  assert.equal((await hot.check(next,'preview')).state,'staged');
+  assert.equal((await hot.check(next,'preview')).state,'staged');assert.equal(hot.approvePending(broken,'preview'),true);
   host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   assert.match((await host.check()).state,/最新版/);
