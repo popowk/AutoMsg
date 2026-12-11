@@ -19,6 +19,7 @@ node scripts/hot-package.cjs prepare lite
 cp -R src "$resources/app/src"
 cp scripts/lite-host.cjs "$resources/app/scripts/"
 cp -L "$(command -v node)" "$resources/node"
+node scripts/xray-release.cjs "$resources"
 node - "$resources/app/package.json" <<'NODE'
 const fs=require('node:fs'),pkg=require('./package.json');
 const dependencies={...pkg.dependencies};delete dependencies['electron-updater'];
@@ -100,6 +101,7 @@ ditto -x -k "$archive" "$work/unpacked"
 unpacked="$work/unpacked/AutoMsg Lite.app"
 codesign --verify --deep --strict --verbose=2 "$unpacked"
 "$unpacked/Contents/MacOS/AutoMsgLite" --self-test
+"$unpacked/Contents/Resources/xray" version
 if [[ "$identity" != "-" ]]; then
   xcrun stapler validate "$unpacked"
   spctl --assess --type execute --verbose=2 "$unpacked"

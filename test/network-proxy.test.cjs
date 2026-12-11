@@ -17,3 +17,26 @@ test('native uses independent websocket and media agents and closes on stop',asy
  try{await n.start('12345');assert.equal(config.agent,transport.agent);assert.equal(config.fetchAgent,transport.dispatcher);assert.equal(n.canConfigure('12345'),false);n.stop('12345');assert.equal(closed,1);assert.equal(n.canConfigure('12345'),true);}
  finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('VLESS share links map transports and redact UUID, host parameters and labels',()=>{
+ const {parseVless}=require('../src/vless.cjs'),{configuration}=require('../src/xray-client.cjs');
+ const id='00000000-0000-4000-8000-000000000001',base='vless://'+id+'@example.com:443';
+ const ws=base+'?type=ws&security=tls&host=cdn.example.com&path=%2Fws&sni=example.com#private';
+ const value=validateProxy({networkMode:'proxy',networkProxy:ws});
+ assert.equal(publicProxy(value).networkProxyLabel,'vless://example.com:443');
+ const p=parseVless(value).outbound;
+ assert.equal(p.settings.vnext[0].users[0].id,id);assert.equal(p.streamSettings.wsSettings.path,'/ws');assert.equal(p.streamSettings.tlsSettings.allowInsecure,false);
+ const reality=parseVless(base+'?security=reality&type=tcp&flow=xtls-rprx-vision&sni=example.com&pbk='+'A'.repeat(43)+'&sid=0123').outbound;
+ assert.equal(reality.streamSettings.network,'raw');assert.equal(reality.streamSettings.realitySettings.shortId,'0123');
+ const config=configuration(ws,12345,'user','password');assert.equal(config.inbounds[0].listen,'127.0.0.1');assert.deepEqual(config.inbounds[0].settings.accounts,[{user:'user',pass:'password'}]);assert.equal(config.outbounds.length,1);
+ for(const invalid of [base+'?security=tls&allowInsecure=1',base+'?type=unknown',base+'?security=reality',base+'?type=ws&type=grpc',base+'?type=ws&flow=xtls-rprx-vision',base+'?encryption=custom'])assert.throws(()=>parseVless(invalid));
+});
+test('native disposes a transport that finishes starting after close',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-proxy-async-'));
+ let finish,entered,closed=0,started=0;
+ const ready=new Promise(r=>{entered=r;});
+ const network=()=>{entered();return new Promise(r=>{finish=r;});};
+ const lib={default:()=>{started++;return {ev:new EventEmitter(),end(){}};},useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
+ const n=createNative({root,load:async()=>lib,network});
+ try{const pending=n.start('12345');await ready;n.close();finish({close:()=>closed++});await pending;assert.equal(closed,1);assert.equal(started,0);}finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
+});

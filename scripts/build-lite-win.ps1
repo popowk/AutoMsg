@@ -12,6 +12,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Compatibility metadata generation failed' }
 Copy-Item src (Join-Path $resources 'app/src') -Recurse
 Copy-Item scripts/lite-host.cjs (Join-Path $resources 'app/scripts/')
 Copy-Item (Get-Command node.exe).Source (Join-Path $resources 'node.exe')
+node scripts/xray-release.cjs $resources
+if ($LASTEXITCODE -ne 0) { throw 'Xray installation failed' }
 node -e "const fs=require('node:fs'),p=require('./package.json'),d={...p.dependencies};delete d['electron-updater'];fs.writeFileSync(process.argv[1],JSON.stringify({name:'automsg-lite',version:p.version,private:true,dependencies:d}));" (Join-Path $resources 'app/package.json')
 if ($LASTEXITCODE -ne 0) { throw 'Package manifest generation failed' }
 Push-Location (Join-Path $resources 'app')
