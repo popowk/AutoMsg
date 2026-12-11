@@ -1,0 +1,50 @@
+'use strict';
+const {start,advance}=require('./flows.cjs');
+const {active:inSchedule}=require('./reply-policy.cjs');
+const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+const label=r=>String(r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
+const special=r=>['welcome','fallback'].includes(r.mode);
+function eligible(rule,clock){return !!rule&&rule.enabled!==false&&rule.menu!==false&&!special(rule)&&inSchedule(rule.schedule,clock);}
+function directory(matcher,clock){
+ const seen=new Set(),items=[];
+ for(const rule of matcher.menu(clock)){
+  const name=label(rule),key=norm(name);if(!key||seen.has(key))continue;
+  seen.add(key);items.push({id:rule.id,label:name});if(items.length===20)break;
+ }
+ return items;
+}
+function guide(matcher,clock,account,retry=false){
+ const items=directory(matcher,clock);if(!items.length)return null;
+ const welcome=matcher.welcome(clock),intro=String(welcome?.reply||'Hello! How can we help you?').trim().slice(0,1200);
+ const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
+ const reply=[retry?'Please choose an available option.':intro,list,'Reply with a number or tell us what you need.'].join('\n\n');
+ return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
+}
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account}={}){
+ const valid=state&&state.account===account&&clock<state.expires;
+ const current=valid&&!state.menu?matcher.find(state.ruleId):null;
+ const continuation=current?advance(current,state,message,clock):null;
+ if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation};
+ const choose=rule=>({rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan:start(rule,clock,account)});
+ const input=norm(message);
+ const waiting=valid&&Array.isArray(state.menu);
+ if(waiting){
+  const n=/^\d{1,2}$/.test(input)?Number(input):null;
+  const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
+  if(entry){
+   const rule=matcher.find(entry.id);
+   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule);
+   return guide(matcher,clock,account,true);
+  }
+  if(n!==null)return guide(matcher,clock,account,true);
+ }
+ const direct=matcher.direct(message,clock);
+ if(direct)return choose(matcher.find(direct.id));
+ if(input&&(first||waiting)){
+  const menu=guide(matcher,clock,account,waiting);
+  if(menu)return menu;
+ }
+ const fallback=matcher.match(message,{first,clock}),rule=matcher.find(fallback?.id);
+ return rule?choose(rule):null;
+}
+module.exports={routeIntent,directory};
