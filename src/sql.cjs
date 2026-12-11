@@ -6,4 +6,12 @@ function statement(db,sql){
  let stmt=cache.get(sql);if(!stmt){stmt=db.prepare(sql);if(cache.size>=128)cache.delete(cache.keys().next().value);cache.set(sql,stmt);}
  return stmt;
 }
-module.exports={statement};
+function cachedQuery(db,fn){
+ let revision=-1,value;
+ return ()=>{
+  const current=statement(db,'SELECT total_changes() AS n').get().n;
+  if(current!==revision){value=fn();revision=current;}
+  return value;
+ };
+}
+module.exports={statement,cachedQuery};
