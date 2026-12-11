@@ -1,0 +1,60 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {validateSpeech,publicSpeech,audioAsset,transcribe}=require('../src/speech.cjs');
+const {createReception}=require('../src/whatsapp.cjs');
+const endpoint='https://speech.example/v1/audio/transcriptions',cfg={enabled:true,url:endpoint,model:'whisper-test',key:'test-key'};
+const audio={data:Buffer.from('test fixture'),mime:'audio/ogg',name:'voice.ogg'};
+test('speech settings require explicit endpoint and model and never expose or forward old key to a new endpoint',()=>{
+ assert.equal(validateSpeech(cfg).key,'test-key');
+ assert.equal(publicSpeech(cfg).hasKey,true);assert.equal(publicSpeech(cfg).key,undefined);
+ assert.equal(validateSpeech({enabled:true,url:endpoint,model:'new'},cfg).key,'test-key');
+ assert.equal(validateSpeech({enabled:true,url:'https://other.example/audio/transcriptions',model:'new'},cfg).key,'');
+ assert.equal(validateSpeech({enabled:false,clear:true},cfg).enabled,false);
+ assert.throws(()=>validateSpeech({...cfg,url:'http://remote.example/audio/transcriptions'}));
+ assert.throws(()=>validateSpeech({...cfg,url:'https://speech.example/audio/transcriptions?token=secret'}));
+ assert.equal(validateSpeech({...cfg,url:'http://127.0.0.1:8000/v1/audio/transcriptions'}).enabled,true);
+ assert.ok(audioAsset(JSON.stringify({mime:'audio/ogg; codecs=opus'})));
+ assert.equal(audioAsset(JSON.stringify({mime:'image/jpeg'})),null);
+});
+test('transcription uses multipart upload, rejects redirects, and refuses empty transcripts',async()=>{
+ const text=await transcribe(cfg,audio,async(url,opts)=>{
+  assert.equal(url,endpoint);assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer test-key');assert.equal(opts.body.get('model'),'whisper-test');
+  assert.equal(opts.body.get('file').name,'voice.ogg');assert.equal(await opts.body.get('file').text(),'test fixture');
+  return Response.json({text:'  Price list please  '});
+ });
+ assert.equal(text,'Price list please');
+ await assert.rejects(transcribe(cfg,audio,async()=>Response.json({text:' '})),/有效语音/);
+ await assert.rejects(transcribe(cfg,{...audio,mime:'image/jpeg'},async()=>{throw Error('must not upload');}),/不支持/);
+});
+const clock=1800000000000,phone='123456789',message={id:'voice-1',from:phone,name:'Customer',text:'',timestamp:clock,attachment:{provider:'native',kind:'audio',mime:'audio/ogg',name:'voice.ogg'}};
+async function settle(s){for(let i=0;i<100&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.equal(s.idle(),true);}
+function setup({speech=()=>cfg,transcript='Price list',download=async()=>audio,notify=false}={}){
+ const calls={recognition:0,replies:[],notifications:[]};
+ const settings={kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeDownload:download,nativeSend:async(to,text)=>{calls.replies.push({to,text});return {ok:true,id:'out-'+calls.replies.length};}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getSpeech:speech,getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'How many?'}],getNotification:()=>notify?{enabled:true,url:'https://notify.example/hook',format:'json'}:null,fetchImpl:async(url,opts)=>{
+  if(url===endpoint){calls.recognition++;if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
+  if(url==='https://notify.example/hook'){calls.notifications.push(JSON.parse(opts.body));return Response.json({ok:true});}
+  throw Error('unexpected fetch');
+ }});
+ return {s,calls};
+}
+test('voice is persisted before intent reply, notification includes transcript, replay is deduplicated',async()=>{
+ const {s,calls}=setup({notify:true});
+ try{s.enqueue([message,message]);await settle(s);
+ const m=s.conversation(phone).inbound[0];assert.equal(m.body,'Price list');assert.equal(m.state,'sent');assert.equal(m.reply,'How many?');assert.ok(m.attachment);
+ assert.equal(calls.recognition,1);assert.deepEqual(calls.replies,[{to:phone,text:'How many?'}]);assert.equal(calls.notifications.length,1);
+ assert.ok(JSON.stringify(calls.notifications[0]).includes('Price list'));
+ s.enqueue([message]);await settle(s);assert.equal(calls.recognition,1);assert.equal(calls.replies.length,1);
+ }finally{s.close();}
+});
+test('recognition failure does not run intent rules or send an automatic reply',async()=>{
+ const {s,calls}=setup({transcript:null});try{s.enqueue([message]);await settle(s);const m=s.conversation(phone).inbound[0];assert.equal(m.state,'failed');assert.equal(m.body,'');assert.ok(m.attachment);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('disabled recognition never uploads audio; a recognized voice opt-out never receives a reply',async()=>{
+ const disabled=setup({speech:()=>null});try{disabled.s.enqueue([message]);await settle(disabled.s);assert.equal(disabled.calls.recognition,0);assert.equal(disabled.s.conversation(phone).inbound[0].state,'unsupported');}finally{disabled.s.close();}
+ const stop=setup({transcript:'STOP'});try{stop.s.enqueue([message]);await settle(stop.s);assert.equal(stop.calls.replies.length,0);assert.equal(stop.s.conversation(phone).customer.opted_out,1);}finally{stop.s.close();}
+});
+test('a configuration change during audio download prevents upload to the previous endpoint',async()=>{
+ let current=cfg,finish;const {s,calls}=setup({speech:()=>current,download:()=>new Promise(resolve=>{finish=resolve;})});
+ try{s.enqueue([message]);assert.equal(typeof finish,'function');current={...cfg,enabled:false};finish(audio);await settle(s);assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
