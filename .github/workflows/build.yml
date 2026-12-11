@@ -30,7 +30,7 @@ jobs:
         id: packaging
         shell: bash
         run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh scripts/build-lite-win.ps1 lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
@@ -133,7 +133,7 @@ jobs:
         id: packaging
         shell: bash
         run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh scripts/build-lite-win.ps1 lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
@@ -151,6 +151,18 @@ jobs:
         run: |
           node scripts/hot-package.cjs bundle preview
           node scripts/hot-package.cjs bundle preview lite
+      - name: Build and smoke test native Windows x64 Lite app
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/build-lite-win.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        with:
+          name: win-lite-experimental
+          path: dist-lite/*.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: Build Windows x64
         if: github.event_name != 'pull_request'
         run: npm run build -- --win --x64
@@ -215,6 +227,11 @@ jobs:
         with:
           name: mac-lite-experimental
           path: release
+      - uses: actions/download-artifact@v4
+        if: needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true'
+        with:
+          name: win-lite-experimental
+          path: release
       - name: Package compatible runtime
         env:
           MAC_SIGNED: ${{ needs.mac.outputs.signed }}
@@ -257,7 +274,8 @@ jobs:
             test -s "release/AutoMsg-$version-hot.json"
             test -s "release/AutoMsg-Lite-$version-mac-arm64.zip"
             test -s "release/AutoMsg-Lite-$version-hot.json"
-            files+=("release/AutoMsg-$version-hot.json" "release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-hot.json")
+            test -s "release/AutoMsg-Lite-$version-win-x64.zip"
+            files+=("release/AutoMsg-$version-hot.json" "release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
