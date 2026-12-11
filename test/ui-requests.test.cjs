@@ -83,3 +83,27 @@ test('pending manual IDs survive reload without storing customer addresses or me
  const next=second.manualRequest('A',phone,text,asset);assert.notEqual(next.id,pending.id);
  second.clearManualRequests();assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
 });
+
+test('silent SSE connection is replaced after missed heartbeats and old streams cannot affect the new connection',()=>{
+ const disconnect=extract('let heartbeatTimer=null;','function scheduleRefresh(){');
+ const connect=extract('function connectEvents(){','let bootIdentity=');
+ const setup=new Function(`
+  let events=null,live=false,eventTimer=null,pollTimer=null,account='A',accountLoadFailed=false,refreshes=0,polls=0,sequence=0;
+  const timers=new Map(),streams=[],status={textContent:''},dashboard={hidden:false};
+  const $=id=>id==='dashboard'?dashboard:status;
+  const setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence;},clearTimeout=id=>timers.delete(id);
+  const scheduleRefresh=()=>refreshes++,armPoll=()=>polls++,watchUpdate=async()=>{};
+  const URLSearchParams=class{constructor(value){this.value=value;}toString(){return 'account='+this.value.account;}};
+  class EventSource{constructor(url){this.url=url;this.handlers={};this.closed=false;streams.push(this);}addEventListener(name,fn){this.handlers[name]=fn;}close(){this.closed=true;}emit(name){this.handlers[name]?.();}}
+  ${disconnect}
+  ${connect}
+  return {connectEvents,disconnectEvents,streams,timers,status,live:()=>live,counts:()=>({refreshes,polls}),fire:()=>{const [id,t]=[...timers.entries()][0];timers.delete(id);t.fn();}};
+ `);
+ const h=setup();h.connectEvents();const first=h.streams[0];first.emit('ready');assert.equal(h.live(),true);assert.equal(h.timers.size,1);
+ const oldTimer=[...h.timers.keys()][0];first.emit('heartbeat');assert.equal(h.timers.size,1);assert.ok(!h.timers.has(oldTimer));assert.equal([...h.timers.values()][0].ms,45000);
+ h.fire();assert.equal(first.closed,true);assert.equal(h.streams.length,2);assert.equal(h.live(),false);assert.match(h.status.textContent,/定时补偿/);
+ assert.deepEqual(h.counts(),{refreshes:2,polls:2});
+ first.emit('ready');first.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,0);
+ const second=h.streams[1];second.emit('ready');assert.equal(h.live(),true);second.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,0);second.emit('ready');assert.equal(h.timers.size,1);
+ h.disconnectEvents();assert.equal(second.closed,true);assert.equal(h.timers.size,0);second.emit('heartbeat');assert.equal(h.timers.size,0);
+});
