@@ -120,7 +120,7 @@ async function init(){
   $('password').autocomplete=setup?'new-password':'current-password';
   $('auth-form').hidden=setup&&!auth.canSetup;
   $('auth-hint').textContent=setup&&!auth.canSetup?'请先在运行 AutoMsg 的电脑上设置密码。':'';
-  if(!auth.authenticated){manualRequests.clear();disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
+  if(!auth.authenticated){resetPreview();manualRequests.clear();disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
   if(auth.authenticated){await loadAccounts();const status=await api('status');$('status').textContent='WhatsApp '+(status.whatsapp==='configured'?'已配置':'未接入');
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();await loadNotification();await loadUpdateSettings();await loadLan();}
@@ -289,7 +289,7 @@ async function loadAccounts(){
 let accountChoices=[],accountLoadFailed=false;
 function renderAccountChoices(){const root=$('managed-accounts');root.replaceChildren();for(const item of accountChoices){const b=button('',action(()=>choose(item.phone)),{cls:'managed-account'});b.setAttribute('aria-pressed',String(item.phone===account));b.append(element('strong',item.label),element('small',[{native:'内置扫码',gateway:'WAHA',cloud:'Cloud API'}[item.kind]||item.kind,item.archived?'已停用':item.enabled?'自动回复开启':'自动回复关闭'].filter(Boolean).join(' · ')));root.append(b);}root.hidden=!accountChoices.length;}
 async function loadAccount(){
- const revision=++accountRevision,current=snapshot();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
+ const revision=++accountRevision,current=snapshot();resetPreview();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
  try{
   inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;
   resetConversation();$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('stage-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
@@ -445,7 +445,7 @@ $('system-diagnostics').onclick=action(async()=>downloadJson('automsg-diagnostic
 async function saveUpdateSettings(){const channel=$('update-channel'),proxy=$('update-proxy'),control=$('save-update-channel');if(control.disabled)throw Error('正在保存更新设置');channel.disabled=true;proxy.disabled=true;control.disabled=true;try{await api('update-settings',{channel:channel.value,proxy:proxy.value.trim()});configSaved('update');}finally{channel.disabled=false;proxy.disabled=false;control.disabled=false;}}
 $('save-update-channel').onclick=action(async()=>{await saveUpdateSettings();$('error').textContent='已保存';});
 $('check-update').onclick=action(async()=>{const control=$('check-update');if(control.disabled)return;if(configDrafts.has('update')&&!confirm('保存更新渠道与下载代理后检查更新？'))return;control.disabled=true;try{if(configDrafts.has('update'))await saveUpdateSettings();const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}}finally{control.disabled=false;}});
-let previewURL='',qrURL='';
+let previewURL='',qrURL='',previewController=null;
 function showGatewayFields(){
  const gateway=$('wa-kind').value==='gateway',native=$('wa-kind').value==='native';$('cloud-fields').hidden=gateway||native;$('gateway-fields').hidden=!gateway;$('native-hint').hidden=!native;$('gateway-controls').hidden=!(gateway||native)||!account;$('gateway-compose').hidden=!gateway;$('cloud-webhook-help').hidden=gateway||native;$('network-fields').hidden=gateway;$('network-check').disabled=!account||gateway;showNetworkFields();
  for(const el of $('cloud-fields').querySelectorAll('input'))el.disabled=gateway||native;
@@ -469,14 +469,25 @@ $('gateway-compose').onclick=action(async()=>{if(!confirm('部署文件包含当
 async function showGatewayStatus(){if(document.visibilityState==='hidden'||!account||!['native','gateway'].includes($('wa-kind').value)||$('gateway-controls').hidden||document.querySelector('[data-panel="accounts"]').hidden)return;const current=snapshot(),r=await api('gateway-monitor');if(isCurrent(current)&&activePanel()==='accounts'&&document.visibilityState==='visible'){$('gateway-state').textContent=connectionState(r.state)+(r.nextRetryAt?' · 下次尝试 '+beijingTime(r.nextRetryAt):r.lastRestart?' · 重连 '+r.lastRestart:'');if(r.state!=='SCAN_QR_CODE'){ $('gateway-qr-image').hidden=true;if(qrURL){URL.revokeObjectURL(qrURL);qrURL='';$('gateway-qr-image').removeAttribute('src');}}else if(r.state==='SCAN_QR_CODE')await showQR().catch(()=>{});}}
 async function showQR(){const current=snapshot(),r=await fetch('/api/gateway-qr?'+new URLSearchParams({account:current.account}));if(!r.ok)throw Error('二维码暂不可用，请先创建或启动会话');const b=await r.blob();if(!isCurrent(current)||activePanel()!=='accounts')return;if(qrURL)URL.revokeObjectURL(qrURL);qrURL=URL.createObjectURL(b);$('gateway-qr-image').src=qrURL;$('gateway-qr-image').hidden=false;}
 $('gateway-qr').onclick=action(showQR);
-async function previewFile(url,name){
- const current=account,r=await fetch(url);if(!r.ok)throw Error('附件不可用');const b=await r.blob();if(current!==account)return;
- if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(b);const root=$('preview-content');root.replaceChildren();$('preview-title').textContent=name;
- const kind=/^(image\/(?:png|jpeg|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr))$/.exec(b.type);
- if(kind){const el=document.createElement(b.type.startsWith('image/')?'img':b.type.startsWith('video/')?'video':'audio');el.src=previewURL;if(el.tagName!=='IMG')el.controls=true;root.append(el);}else{const link=document.createElement('a');link.href=previewURL;link.download=name;link.textContent='下载文件（不支持内联预览）';root.append(link);}
- $('preview-dialog').showModal();
+function resetPreview(){
+ previewController?.abort();previewController=null;
+ if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';
+ $('preview-content').replaceChildren();const dialog=$('preview-dialog');if(dialog.open)dialog.close();
 }
-$('preview-close').onclick=()=>$('preview-dialog').close();$('preview-dialog').onclose=()=>{if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';$('preview-content').replaceChildren();};
+async function previewFile(url,name){
+ previewController?.abort();const controller=new AbortController();previewController=controller;
+ const current=snapshot(),panel=activePanel(),stillCurrent=()=>previewController===controller&&isCurrent(current)&&activePanel()===panel&&!controller.signal.aborted;
+ try{
+  const r=await fetch(url,{signal:controller.signal});if(!stillCurrent())return;if(!r.ok)throw Error('附件不可用');
+  const b=await r.blob();if(!stillCurrent())return;
+  if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(b);const root=$('preview-content');root.replaceChildren();$('preview-title').textContent=name;
+  const kind=/^(image\/(?:png|jpeg|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr))$/.exec(b.type);
+  if(kind){const el=document.createElement(b.type.startsWith('image/')?'img':b.type.startsWith('video/')?'video':'audio');el.src=previewURL;if(el.tagName!=='IMG')el.controls=true;root.append(el);}else{const link=document.createElement('a');link.href=previewURL;link.download=name;link.textContent='下载文件（不支持内联预览）';root.append(link);}
+  const dialog=$('preview-dialog');if(!dialog.open)dialog.showModal();
+ }catch(err){if(stillCurrent())throw err;}finally{if(previewController===controller)previewController=null;}
+}
+$('preview-close').onclick=resetPreview;
+$('preview-dialog').onclose=()=>{if(!$('preview-dialog').open)resetPreview();};
 async function loadBackups(preloaded){
  const current=snapshot(),result=preloaded??await api('backups');if(!isCurrent(current))return;
  const root=$('backup-list');root.replaceChildren();
