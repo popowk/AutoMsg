@@ -20,6 +20,7 @@ const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
+const {validateSpeech,publicSpeech}=require('./speech.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -228,6 +229,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
          const password=bytes.subarray(2,2+n).toString('utf8'),value=await portable.open(bytes.subarray(2+n),password);
          return ok(createNew?accounts.portableNewNative(value):accounts.portableImport(accountId,value));
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
+      }
+      if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
+      if(method==='POST'&&route==='/api/speech'){
+        const next=validateSpeech(await body(req),config.speech||{});save({...config,speech:next});return ok(publicSpeech(next));
       }
       if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification-test'){
