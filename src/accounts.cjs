@@ -59,7 +59,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,emit:onChange});
   const readyAccounts=new Set();
-  const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,vault,network:phone=>{const value=find(phone)?.networkProxy;if(!value)return null;if(!transportFactory)throw Error('当前基础版本不支持网络代理');return transportFactory(value);},onChange:phone=>{onChange(phone);const a=find(phone);if(!a||a.archived||!native.status(phone).ok){readyAccounts.delete(phone);return;}if(!readyAccounts.has(phone)){readyAccounts.add(phone);service(phone).recover();}},onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
+  const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,vault,network:phone=>{const value=find(phone)?.networkProxy;if(!value)return null;if(!transportFactory)throw Error('当前基础版本不支持网络代理');return transportFactory(value);},onChange:phone=>{onChange(phone);const a=find(phone);if(!a||a.archived||!native.status(phone).ok){readyAccounts.delete(phone);return;}if(!readyAccounts.has(phone)){readyAccounts.add(phone);service(phone).recover();}},onPhoneMapping:(phone,from,number)=>{const a=find(phone);if(a&&!a.archived)service(phone).learnNumber(from,number);},unknownPhones:phone=>{const a=find(phone);return a&&!a.archived?service(phone).unknownPhones():[];},onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
   function service(phone){
     const a=find(phone);
     if(!a)throw Error('账号不存在');
