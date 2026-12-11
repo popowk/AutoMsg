@@ -6,9 +6,10 @@ function parseVless(raw){
  let u;try{u=new URL(raw);}catch{fail();}
  if(u.protocol!=='vless:'||u.password||!u.hostname||!u.port||Number(u.port)<1||Number(u.port)>65535||!['','/'].includes(u.pathname))fail();
  const id=u.username;if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))fail();
- const allowed=new Set(['type','security','encryption','flow','sni','fp','pbk','sid','spx','host','path','serviceName','alpn','mode','headerType']);
+ const allowed=new Set(['type','security','encryption','flow','sni','fp','pbk','sid','spx','host','path','serviceName','alpn','mode','headerType','allowInsecure','insecure']);
  const seen=new Set();for(const [k,v] of u.searchParams){if(!allowed.has(k)||seen.has(k)||v.length>2048||/[\r\n\0]/.test(v))fail();seen.add(k);}
- const p=k=>u.searchParams.get(k)||'',network=({tcp:'raw',raw:'raw',ws:'ws',grpc:'grpc',xhttp:'xhttp',httpupgrade:'httpupgrade'})[p('type')||'tcp'],security=p('security')||'none';
+ const p=k=>u.searchParams.get(k)||'',types={tcp:'raw',raw:'raw',ws:'ws',grpc:'grpc',xhttp:'xhttp',httpupgrade:'httpupgrade'},type=p('type')||'tcp',network=Object.hasOwn(types,type)?types[type]:null,security=p('security')||'none';
+ if(!['','0','false'].includes(p('allowInsecure'))||!['','0','false'].includes(p('insecure')))fail();
  if(!network||!['none','tls','reality'].includes(security)||!['','none'].includes(p('encryption'))||!['','none'].includes(p('headerType')))fail();
  const flow=p('flow');if(flow&&!(flow==='xtls-rprx-vision'&&network==='raw'&&security!=='none'))fail();
  const address=u.hostname.replace(/^\[|\]$/g,'');
