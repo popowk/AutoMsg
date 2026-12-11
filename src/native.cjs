@@ -24,12 +24,12 @@ function parse(msg,lib){
 }
 function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
   cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{s.timer=null;s.nextRetryAt=0;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
  }
- function release(s){const t=s.transport;s.transport=null;try{t?.close();}catch{}}
+ function release(s){cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
  function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  function retry(id,s,epoch,code){
   s.state='RECONNECTING';const delay=code===515&&s.attempts===0?1000:Math.min(120000,2000*2**Math.min(s.attempts,6));s.attempts=Math.min(s.attempts+1,7);reconnect(id,s,epoch,delay);
@@ -48,6 +48,14 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    const current=()=>!closed&&s.epoch===epoch&&s.socket===socket;
+   // A VLESS bridge can exit before its WebSocket reports a disconnect.
+   // Check only transports exposing a closed flag; never switch to direct access.
+   function watchTransport(){
+    s.watchdog=null;if(!current())return;
+    if(transport.closed&&!s.busy){stop(id);retry(id,s,s.epoch);onChange(id);return;}
+    s.watchdog=schedule(watchTransport,5000);s.watchdog?.unref?.();
+   }
+   if(typeof transport?.closed==='boolean'){s.watchdog=schedule(watchTransport,5000);s.watchdog?.unref?.();}
    const applyMapping=(lid,pn)=>{
     if(!current())return;
     const from=fromJid(lid,'s.whatsapp.net'),number=phoneFromJid(pn);
