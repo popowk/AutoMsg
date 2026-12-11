@@ -76,3 +76,48 @@ test('native migration creates a new archived account atomically and never impor
   assert.throws(()=>accounts.portableImport(result.phone,{...value,source:{kind:'gateway'}}),/类型不一致/);
  }finally{source.close();accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('direct account deletion does not require archive or wait for unrelated native startup',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-delete-'));
+ let config={rules:[],accounts:[]},finish,entered;
+ const loading=new Promise(r=>{entered=r;});
+ const lib={default:()=>({ev:new (require('node:events').EventEmitter)(),end(){}}),useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,nativeLoader:()=>{entered();return new Promise(r=>{finish=r;});}});
+ let pending;
+ try{
+  accounts.put({kind:'native',label:'Other',enabled:false});
+  const other=config.accounts[0].phone;
+  accounts.put({kind:'native',label:'Delete me',enabled:false});
+  const target=config.accounts[1].phone;
+  accounts.service(target);
+  const folder=path.join(dir,'native-sessions',target);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'test'),'credential');
+  pending=accounts.gatewayAction(other,'start','');await loading;
+  assert.throws(()=>accounts.deleteAccount(other),/正在处理/);
+  assert.equal(accounts.deleteAccount(target).ok,true);
+  assert.equal(accounts.find(target),undefined);assert.ok(accounts.find(other));
+  assert.equal(fs.existsSync(folder),false);
+  assert.equal(fs.existsSync(path.join(dir,'messages-'+target+'.sqlite')),false);
+  finish(lib);await pending;pending=null;
+ }finally{if(pending){finish?.(lib);await pending.catch(()=>{});}accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('authenticated direct deletion requires password and explicit confirmation',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-delete-api-'));
+ const {createServer}=require('../src/server.cjs');
+ const host=createServer({dataDir:dir,bindHost:'127.0.0.1',port:0,nativeLoader:async()=>{throw Error('not started');}});
+ try{
+  const base='http://127.0.0.1:'+(await host.listen());
+  const post=(route,data,cookie)=>fetch(base+route,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)});
+  assert.equal((await post('/api/setup',{password:'test-pass'})).status,200);
+  const login=await post('/api/login',{password:'test-pass'}),cookie=login.headers.get('set-cookie').split(';')[0];
+  const created=await post('/api/whatsapp',{kind:'native',label:'Delete me',enabled:false},cookie);
+  assert.equal(created.status,200);
+  const a=(await created.json()).account;
+  const route='/api/account-delete?account='+encodeURIComponent(a.phone);
+  assert.equal((await post(route,{password:'test-pass',confirmation:'DELETE'})).status,401);
+  assert.equal((await post(route,{password:'test-pass'},cookie)).status,400);
+  assert.equal((await post(route,{password:'wrong',confirmation:'DELETE'},cookie)).status,401);
+  assert.equal((await post(route,{password:'test-pass',confirmation:'DELETE'},cookie)).status,200);
+  const rows=await fetch(base+'/api/accounts',{headers:{Cookie:cookie}}).then(r=>r.json());
+  assert.equal(rows.accounts.length,0);
+ }finally{host.stopEvents();await new Promise(r=>host.server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
+});

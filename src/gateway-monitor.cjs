@@ -29,6 +29,6 @@ function createMonitor({list,fetchImpl,now=Date.now,emit=()=>{}}){
   if(closed||running)return;running=true;
   try{const rows=list().filter(a=>a.kind==='gateway');if(!rows.length)return;const batch=Array.from({length:Math.min(rows.length,4)},(_,i)=>rows[(offset+i)%rows.length]);offset=(offset+batch.length)%rows.length;await Promise.all(batch.map(check));}finally{running=false;}
  }
- return {tick,get,reset,activate,idle:()=>!running&&inflight.size===0,close:()=>{closed=true;entries.clear();}};
+ return {tick,get,reset,activate,idle:id=>id===undefined?!running&&inflight.size===0:!inflight.has(id),close:()=>{closed=true;entries.clear();}};
 }
 module.exports={createMonitor};

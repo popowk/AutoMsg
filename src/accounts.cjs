@@ -13,7 +13,7 @@ function migrate(config){
   return {...rest,accounts:legacy?[{...whatsapp,label:'WhatsApp',rules:config.rules,legacy:true}]:[]};
 }
 function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,onChange=()=>{},onInbound=()=>{}}){
-  const services=new Map();
+  const services=new Map(),gatewayActions=new Set();
   const list=()=>getConfig().accounts;
   let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
   const transports=new Map();
@@ -108,14 +108,14 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   function archive(phone,archived){
     const a=find(phone);if(!a||typeof archived!=='boolean')throw Error('无效账号');
-    const instance=services.get(phone);if(!native.idle()||!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
+    const instance=services.get(phone);if(!native.idle(phone)||!monitor.idle(phone)||gatewayActions.has(phone)||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
     updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
     if(archived)releaseTransport(phone);else monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
-    const a=find(phone);if(!a?.archived||!/^\d{5,30}$/.test(phone))throw Error('请先归档账号');
-    const instance=services.get(phone);if(!native.idle()||!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息');
+    const a=find(phone);if(!a||!/^\d{5,30}$/.test(phone))throw Error('账号不存在或编号无效');
+    const instance=services.get(phone);if(!native.idle(phone)||!monitor.idle(phone)||gatewayActions.has(phone)||(instance&&!instance.idle()))throw Error('账号正在处理消息');
     if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite');
     const sources=[file,file+'-wal',file+'-shm',path.join(dataDir,'backups',phone),path.join(dataDir,'native-sessions',phone)];
@@ -200,11 +200,15 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
       if(running&&find(phone)&&!find(phone).archived)updateAccount(phone,{nativeRunning:true});
       return result;
     }
+    if(gatewayActions.has(phone))throw Error('账号正在处理消息，请稍后操作');
+    gatewayActions.add(phone);
+    try{
     if(command==='stop'||command==='logout'){
       updateAccount(phone,{gateway:{...a.gateway,autoReconnect:false}});
       monitor.reset(phone);
     }
-    try{return await gateway.action(a.gateway,command,callback,fetchImpl);}finally{monitor.activate(phone);}
+    return await gateway.action(a.gateway,command,callback,fetchImpl);
+    }finally{gatewayActions.delete(phone);if(find(phone)&&!find(phone).archived)monitor.activate(phone);}
   }
   function gatewayCompose(phone){const a=find(phone);if(a?.kind!=='gateway')throw Error('非扫码账号');return gateway.compose(a.gateway);}
   function gatewayMonitor(phone){return find(phone)?.kind==='native'?native.status(phone):monitor.get(phone);}
@@ -230,6 +234,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};

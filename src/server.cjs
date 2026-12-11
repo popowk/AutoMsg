@@ -205,11 +205,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const saved=accounts.put(await body(req),accountId);return ok({ok:true,account:saved});
       }
       if(method==='POST'&&route==='/api/account-delete'){
-        if(!account?.archived)return json(res,400,{error:'请先归档账号'});
+        if(!account)return json(res,400,{error:'请选择要删除的账号'});
         const {password,confirmation}=await body(req);
         if(confirmation!=='DELETE'||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入密码和删除确认'});
         if(!await verifyPassword(req,res,password,'尝试过多，请稍后重试'))return;
-        return ok(accounts.deleteAccount(accountId));
+        try{return ok(accounts.deleteAccount(accountId));}catch(e){return json(res,409,{error:['账号不存在或编号无效','账号正在处理消息'].includes(e.message)?e.message:'删除失败，账号数据未确认清理，请检查本地配置或文件权限'});}
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return ok({ok:true});}
       if(method==='POST'&&route==='/api/portable-export'){
