@@ -26,11 +26,15 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
-  cancel(s.timer);s.timer=schedule(()=>{s.timer=null;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id).catch(()=>{});},delay);s.timer?.unref?.();
+  cancel(s.timer);s.timer=schedule(()=>{s.timer=null;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
  }
  function release(s){const t=s.transport;s.transport=null;try{t?.close();}catch{}}
  function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
- async function start(id,reset=false){
+ function retry(id,s,epoch,code){
+  if(s.attempts>=5){s.state='FAILED';return;}
+  s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;reconnect(id,s,epoch,delay);
+ }
+ async function start(id,reset=false,retrying=false){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
   if(reset)s.attempts=0;cancel(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
@@ -50,8 +54,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       if(code===401||(code!==undefined&&code===lib.DisconnectReason?.loggedOut)){s.state='LOGGED_OUT';}
-      else if(s.attempts>=5){s.state='FAILED';}
-      else{s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;reconnect(id,s,retryEpoch,delay);}
+      else retry(id,s,retryEpoch,code);
     }
     onChange(id);
    });
@@ -60,7 +63,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
     const rows=(event.messages||[]).map(m=>{try{return parse(m,lib);}catch{return null;}}).filter(Boolean);
     if(rows.length)try{onMessage(id,rows);}catch{console.error('AutoMsg native reception failed');}
    });
-  }catch(e){if(s.epoch===epoch){release(s);s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
+  }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  async function action(id,command){
   const s=get(id);
