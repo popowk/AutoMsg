@@ -25,7 +25,7 @@ function referral(value){
  const sourceId=clean(value.source_id||value.sourceId,128);
  const opaque=!!value.ctwaPayload;
  if(!['ad','post'].includes(type)&&!clickId&&!opaque)return null;
- return {type:type==='post'?'post':type==='ad'||clickId||opaque?'ad':'unknown',sourceId,headline:clean(value.headline||value.title,300),body:clean(value.body,1000),sourceApp:clean(value.sourceApp,64),clickId};
+ return {type:type==='post'?'post':type==='ad'||clickId||opaque?'ad':'unknown',sourceId,headline:clean(value.headline||value.title,300),body:clean(value.body,1000),sourceApp:clean(value.sourceApp||value.source_app,64),clickId};
 }
 function nativeReferral(content){
  for(const key of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage']){
