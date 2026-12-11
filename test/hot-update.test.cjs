@@ -34,3 +34,20 @@ test('HTTPS mirror fallback retains GitHub digest validation',async()=>{
  const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('network');return new Response(bytes);};
  try{const h=createHot({root,trust,installed:'0.1.1',fetchImpl});assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.match(calls[2],/^https:\/\/mirror\.example\/https:\/\/github\.com\/popowk\/AutoMsg/);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('activated runtime startup rejection restores packaged runtime without redownloading failed version',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-active-'));let v='0.1.2';
+ const fetchImpl=async url=>{const bytes=pack(v);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+v+'-preview',prerelease:true,assets:[{name:'AutoMsg-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}])):new Response(bytes);};
+ const create=()=>createHot({root,trust,installed:'0.1.1',fetchImpl});
+ try{
+  let h=create();assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().trial,true);h.healthy();
+  h=create();assert.deepEqual(h.boot(),{version:v,dir:path.join(root,'runtime-'+v),trial:false});
+  assert.equal(h.rejectBoot('0.9.9'),false);assert.equal(h.rejectBoot(v),true);assert.equal(h.rejectBoot(v),false);
+  assert.equal(fs.existsSync(path.join(root,v+'.bundle')),false);
+  h=create();assert.deepEqual(h.boot(),{version:'0.1.1',dir:null,trial:false});assert.equal((await h.check('0.1.1','preview')).state,'current');
+  v='0.1.3';assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().version,v);h.healthy();
+  v='0.1.4';assert.equal((await h.check('0.1.3','preview')).state,'staged');assert.equal(h.boot().trial,true);
+  assert.equal(h.rejectBoot(v),true);h=create();assert.equal(h.boot().version,'0.1.3');assert.equal(h.rejectBoot('0.1.3'),true);
+  h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'current');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
