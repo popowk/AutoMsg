@@ -1,15 +1,16 @@
 # AutoMsg
 
-本地 WhatsApp 自动接待工具，无需 AI。支持托盘常驻、局域网密码管理、多账号独立代理、客户管理及免签名业务热更新。
+本地 WhatsApp 自动接待工具，无需 AI。支持原生托盘常驻、本机密码管理、多账号独立代理、客户管理及免签名业务热更新。
 
 ## 安装
 
 从 [Releases](https://github.com/popowk/AutoMsg/releases) 下载：
-- macOS：Apple Silicon（M 系列），`AutoMsg-版本-mac-arm64.dmg`。不再构建 Intel 或 Universal 版。
-- Windows：x64，`AutoMsg-版本-win-x64.exe`。
-- `hot.json` 为程序自动更新使用，不需手动下载。
+- macOS：Apple Silicon（M 系列），`AutoMsg-Lite-版本-mac-arm64.zip`，解压后将 AutoMsg Lite.app 移入应用程序目录。
+- Windows：x64，`AutoMsg-Lite-版本-win-x64.zip`，完整解压后运行 AutoMsgLite.exe。
+- 仅维护原生 Lite，内置 Node.js，无 Electron、Chromium、Intel Mac 或 Universal 版。`hot.json` 由程序自动使用。
+- Mac 未公证测试版可能被 Gatekeeper 拒绝；优先使用公证版。不关闭系统级 Gatekeeper。可用 `codesign --verify --deep --strict --verbose=4 "/Applications/AutoMsg Lite.app"` 核查完整性，签名损坏则重新下载，不执行来源不明的文件。
 
-启动后在托盘打开管理页（默认 http://127.0.0.1:8765）。首次在本机设置非空访问密码。局域网 HTTP 未加密，仅用于可信网络，不应暴露后台到公网。
+启动后从托盘打开动态本机端口管理页。首次设置非空访问密码；原生客户端默认仅监听 127.0.0.1。
 
 ## 接入及代理
 
@@ -23,7 +24,7 @@
 
 按意向配置关键词、排除词、优先级、欢迎及默认规则；支持时区、工作日、跨午夜时段、多轮问答、条件跳转、素材附件和转人工。话术变量：{{name}}、{{phone}}、{{field:字段名}}。仅处理主动来信的客户，默认关闭自动回复；24 小时窗口、消息去重、退订及发送结果未知时不重试。规则修改后需保存。
 
-客户工作台支持实时更新、未读、快捷话术、标签、跟进人、备注、统计、JSON 导出及素材预览。消息通知优先使用钉钉群机器人 Webhook，兼容既有飞书/JSON Webhook 和 Electron 桌面通知。Webhook 会传输客户姓名、号码及消息内容。异常日志默认清理 7 天前记录，不删除聊天。素材 JPG/PNG 5 MB、MP4/PDF 16 MB，每账号 512 MB。
+客户工作台支持实时更新、未读、快捷话术、标签、跟进人、备注、统计、JSON 导出及素材预览。消息通知优先使用钉钉群机器人 Webhook，兼容既有飞书/JSON Webhook。Webhook 会传输客户姓名、号码及消息内容。异常日志默认清理 7 天前记录，不删除聊天。素材 JPG/PNG 5 MB、MP4/PDF 16 MB，每账号 512 MB。
 
 ## 数据及备份
 
@@ -31,13 +32,13 @@
 
 ## 开发、构建及更新
 
-Node.js 24。运行 `npm install`、`npm test`、`npm start`。Mac 本地构建 `npm run build -- --mac dmg --arm64`，Windows `npm run build -- --win --x64`。
+开发使用 Node.js 24。运行 `npm install`、`npm test`；Mac 构建 `npm run build:mac`，Windows 构建 `npm run build:win`。
 
-GitHub Actions 自动测试、合并仓库内 automsg/* 分支、发布并清理历史包。PR 双端测试；main 完整打包并执行安装包程序自检。未签名测试版仅发布 DMG、EXE 和热更新包；签名正式版额外生成 Mac ZIP 和系统更新元数据。保留最新 4 个正式版和 2 个测试版及当前/latest，旧 Universal 包按同一保留策略淘汰；工作流附件保留 7 天。不会删除未知标签或未合并分支。
+GitHub Actions 仅构建原生 Mac ARM64 ZIP、Windows x64 ZIP 和 Lite 专用业务热更新包；PR 双端测试及解压后程序自检，main 自动发布。Mac 先签署嵌套 Mach-O 再签整个应用，校验最终 ZIP 解压后的签名与启动；配置 Developer ID 与公证凭据后执行 Apple 公证、stapler 和 Gatekeeper 检查。两端正式签名及 Mac 公证均通过才发布正式版，否则仅发布测试版。保留最新 4 个正式版和 2 个测试版及当前/latest，兼容旧包清理策略。不会删除未知标签或未合并分支。
 
 业务更新启动时和每 15 分钟检查，下载 GitHub 附件并校验 SHA-256、版本及 ABI，空闲重启；启动失败回退。无需独立签名密钥。SHA-256 不验证发布者身份，请保护 GitHub 权限。可选 HTTPS 下载代理，GitHub API 仍直连。内核、依赖或启动器变化需完整安装包更新；系统签名机制保留。
 
-正式签名 Secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。可选 AUTOMSG_RELEASE_TOKEN（本仓库 Contents、Pull requests、Actions 写权限）；不要提交凭据。
+正式签名 Secrets（CSC_LINK 为 Base64 编码的 P12/PFX 文件）：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。可选 AUTOMSG_RELEASE_TOKEN（本仓库 Contents、Pull requests、Actions 写权限）；不要提交凭据。
 
 真实 WhatsApp 收发、独立代理全链路和双端跨版本更新仍需实际验收。
 
@@ -55,7 +56,7 @@ GitHub Actions 自动测试、合并仓库内 automsg/* 分支、发布并清理
 
 批量已读：单条更新沿用原路径；选择 20 条及以上时使用单条 JSON1 更新，Mac CI 基准中 20 条/200 条分别比逐条事务快约 28%/32%；不支持 JSON1 的运行环境自动回退原路径。
 
-## Lite 架构实验（非正式安装版）
+## 原生 Lite 运行及迁移
 
 `node scripts/lite-host.cjs --self-test` 在已安装 Node.js 24 与项目依赖的开发环境中验证无 Electron 后台启动。共享原有扫码引擎、代理、数据库及网页管理服务。
 
@@ -65,8 +66,8 @@ macOS Apple Silicon 可在 Node.js 24 arm64（建议官方发行版）及 Xcode 
 
 旧版内置扫码账号迁移：在原客户端的账号备份中导出 `.amsg` 加密文件，在 Lite 设置 → 旧版数据迁移中选择文件、输入备份密码，即可新建归档账号并导入客户、消息、素材、规则。无需手动建空账号；恢复后重新扫码并设置代理，确认无误再开启自动回复。登录凭据、代理密钥、通知配置不迁移。Cloud API 和 WAHA 仍按原备份导入流程操作。
 
-Lite 不开发原生桌面通知，使用共享 Webhook 通知模块。原生包为实验构建（CI 附件 mac-lite-experimental，未签名的测试版 Release 同时提供 Lite ZIP 和专用热更新包），尚未签名/公证或完成数据迁移，不替代当前发行版。程序启动及每 15 分钟自动检查 Lite 专用更新包，校验 SHA-256、目标、版本、ABI，业务空闲后重启 Node 服务，保留本机端口；启动检查失败回退。内核、原生壳或依赖变化需要完整 Lite ZIP。正式版渠道暂不发布 Lite 包。真实菜单栏、钥匙串交互和跨版本更新需在 Mac 上验收。
+Lite 仅使用 Webhook 消息通知。CI 提供两端 Lite ZIP，Release 仅发布原生客户端。程序启动及每 15 分钟自动检查 Lite 专用更新包，校验 SHA-256、目标、版本、ABI，业务空闲后重启 Node 服务，保留本机端口；启动检查失败回退。内核、原生壳或依赖变化需要完整 Lite ZIP。只有通过正式签名及公证的发布才进入正式版渠道。真实菜单栏、钥匙串交互和跨版本更新需在 Mac 上验收。
 
 钉钉通知：在设置 → 消息通知选择钉钉群机器人，填写群机器人 HTTPS Webhook；启用加签时填写 SEC 密钥。关键词安全模式可使用 AutoMsg。先点击发送测试（仅发送虚构客户数据，不保存表单），再启用并保存。地址与加签密钥不通过读取配置接口返回。Lite 采用同一 Webhook 通知模块，不计划新增原生桌面通知。
 
-Windows x64 Lite：在 Windows 10/11（.NET Framework 4.8、Node.js 24 x64 开发环境）执行 `pwsh -File scripts/build-lite-win.ps1`，构建独立 ZIP。解压后运行 AutoMsgLite.exe，任务栏托盘打开管理后台；内置 Node.js，无 Electron。配置主密钥由当前 Windows 用户 DPAPI 保护，数据位于 LocalAppData 下独立的 AutoMsg Lite 目录。退出时通过私有管道通知后台安全退出，热更新沿用 Lite 校验和回滚逻辑。实验版 ZIP 未签名，真实托盘和跨版本行为仍需 Windows 实机验收。Mac 与 Windows 共享 Lite 业务更新包，原生壳或依赖改变需完整更新。
+Windows x64 Lite：在 Windows 10/11（.NET Framework 4.8、Node.js 24 x64 开发环境）执行 `pwsh -File scripts/build-lite-win.ps1`，构建独立 ZIP。解压后运行 AutoMsgLite.exe，任务栏托盘打开管理后台；内置 Node.js，无 Electron。配置主密钥由当前 Windows 用户 DPAPI 保护，数据位于 LocalAppData 下独立的 AutoMsg Lite 目录。退出时通过私有管道通知后台安全退出，热更新沿用 Lite 校验和回滚逻辑。未配置 Windows 签名证书时 ZIP 为测试版，真实托盘和跨版本行为仍需 Windows 实机验收。Mac 与 Windows 共享 Lite 业务更新包，原生壳或依赖改变需完整更新。
