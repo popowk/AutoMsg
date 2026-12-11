@@ -25,5 +25,6 @@ function columns(db,table,schema='main'){
  const result=db.prepare('PRAGMA '+schema+'.table_info('+table+')').all();
  if(result.some(c=>!/^[a-z_]+$/.test(c.name)))throw Error('数据库结构异常');return result;
 }
-function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body,char(9,10,11,12,13,32))) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}
+// Match the exact ECMAScript String.trim() whitespace set used by the reception worker.
+function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body,char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}
 module.exports={statement,cachedQuery,transaction,columns,pendingStop};
