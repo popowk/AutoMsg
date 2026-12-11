@@ -1,5 +1,5 @@
 'use strict';
-const {statement}=require('./sql.cjs');
+const {statement,cachedQuery}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
@@ -30,7 +30,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');let count=0;db.exec('BEGIN IMMEDIATE');try{for(const id of ids)count+=Number(sql.run(phone,id).changes);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}return count;}
- function unreadCount(){return statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get();}
+ const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
  function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
   return statement(db,base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));

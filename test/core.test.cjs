@@ -40,3 +40,20 @@ test('shared account routes preserve unauthenticated, unselected and selected be
  assert.equal((await (await request('backups'+q)).json()).items.length,1);
  assert.equal((await request('constructor')).status,404);
 });
+
+test('account bootstrap preserves existing read contracts without exposing credentials',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-bootstrap-')),service=createServer({dataDir:dir,port:0});
+ const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ let cookie='';const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
+ assert.equal((await request('account-view')).status,401);
+ await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
+ const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'private-token',secret:'private-secret',verifyToken:'private-verify',enabled:false});assert.equal(create.status,200);
+ for(const scope of ['', '?account=12345']){
+  const response=await request('account-view'+scope);assert.equal(response.status,200);const view=await response.json();
+  for(const [route,key] of [['rules','rules'],['media','media'],['quick','quick'],['proxies','proxies'],['backups','backups'],['whatsapp','whatsapp']]){
+   const value=await(await request(route+scope)).json();assert.deepEqual(view[key],route==='whatsapp'?value:route==='rules'?value.rules:value.items);
+  }
+  assert.doesNotMatch(JSON.stringify(view),/private-token|private-secret|private-verify/);
+ }
+ assert.equal((await request('account-view?account=missing')).status,404);
+});
