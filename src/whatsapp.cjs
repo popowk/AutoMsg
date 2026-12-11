@@ -147,13 +147,18 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(closed||isDraining())return;
         update.run('failed','','','','语音识别失败，请查看语音或人工回复',m.id);onChange();return;
       }
-      // Persist the transcript before applying reception rules; on restart it
-      // can resume without sending the same recording to the provider again.
-      statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(text,m.id);
+      // Persist text and its reply eligibility together. A configuration
+      // change must remain effective even if a hot update is draining.
+      const settings=getSettings(),changed=getSpeech()!==speech||!settings||settings.archived;
+      if(changed){
+        statement(db,"UPDATE messages SET body=?,state='disabled',error=? WHERE id=? AND state='pending'").run(text,'语音识别配置已变更，未自动回复',m.id);
+        onChange();return;
+      }
+      const saved=statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(text,m.id);
+      if(!saved.changes)return;
       onChange();
       if(closed||isDraining())return;
-      if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
-      return processMessage({...m,body:text},getSettings());
+      return processMessage({...m,body:text},settings);
     })();
   }
   function processMessage(m,s){

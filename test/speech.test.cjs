@@ -28,11 +28,11 @@ test('transcription uses multipart upload, rejects redirects, and refuses empty 
 });
 const clock=1800000000000,phone='123456789',message={id:'voice-1',from:phone,name:'Customer',text:'',timestamp:clock,attachment:{provider:'native',kind:'audio',mime:'audio/ogg',name:'voice.ogg'}};
 async function settle(s){for(let i=0;i<100&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.equal(s.idle(),true);}
-function setup({speech=()=>cfg,transcript='Price list',download=async()=>audio,notify=false}={}){
+function setup({speech=()=>cfg,transcript='Price list',download=async()=>audio,notify=false,isDraining=()=>false,recognitionResponse}={}){
  const calls={recognition:0,replies:[],notifications:[]};
  const settings={kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeDownload:download,nativeSend:async(to,text)=>{calls.replies.push({to,text});return {ok:true,id:'out-'+calls.replies.length};}};
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getSpeech:speech,getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'How many?'}],getNotification:()=>notify?{enabled:true,url:'https://notify.example/hook',format:'json'}:null,fetchImpl:async(url,opts)=>{
-  if(url===endpoint){calls.recognition++;if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
+ const s=createReception({file:':memory:',now:()=>clock,isDraining,getSettings:()=>settings,getSpeech:speech,getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'How many?'}],getNotification:()=>notify?{enabled:true,url:'https://notify.example/hook',format:'json'}:null,fetchImpl:async(url,opts)=>{
+  if(url===endpoint){calls.recognition++;if(recognitionResponse)return recognitionResponse();if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
   if(url==='https://notify.example/hook'){calls.notifications.push(JSON.parse(opts.body));return Response.json({ok:true});}
   throw Error('unexpected fetch');
  }});
@@ -110,4 +110,25 @@ test('expired queued speech jobs never download or upload audio',async()=>{
  const first=limiter.run(()=>new Promise(resolve=>{finish=resolve;}));
  const queued=limiter.run(()=>{ran=true;});await assert.rejects(queued,/排队超时/);
  assert.equal(ran,false);assert.deepEqual(limiter.stats(),{active:1,queued:0});finish();await first;assert.deepEqual(limiter.stats(),{active:0,queued:0});
+});
+
+test('speech disabled during recognition and drain retains transcript without replaying a reply',async()=>{
+ let current=cfg,draining=false,finish;
+ const {s,calls}=setup({speech:()=>current,isDraining:()=>draining,recognitionResponse:()=>new Promise(resolve=>{finish=resolve;})});
+ try{
+  s.enqueue([message]);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof finish,'function');
+  current={...cfg,enabled:false};draining=true;finish(Response.json({text:'Price list'}));await settle(s);
+  const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'disabled');assert.equal(calls.replies.length,0);
+  draining=false;s.recover();await settle(s);assert.equal(calls.replies.length,0);assert.equal(calls.recognition,1);
+ }finally{s.close();}
+});
+test('unchanged speech configuration preserves pending transcript across update drain without duplicate recognition',async()=>{
+ let draining=false,finish;
+ const {s,calls}=setup({isDraining:()=>draining,recognitionResponse:()=>new Promise(resolve=>{finish=resolve;})});
+ try{
+  s.enqueue([message]);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof finish,'function');
+  draining=true;finish(Response.json({text:'Price list'}));await settle(s);
+  const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'pending');assert.equal(calls.replies.length,0);
+  draining=false;s.recover();await settle(s);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);assert.equal(s.conversation(phone).inbound[0].state,'sent');
+ }finally{s.close();}
 });
