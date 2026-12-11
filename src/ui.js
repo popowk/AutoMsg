@@ -165,7 +165,8 @@ const messageState=s=>({sent:'已发送',pending:'待处理',sending:'发送中'
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}
 function hasReplyDraft(){return !!($('manual-text').value.trim()||$('manual-media').value);}
-function hasUnsavedWork(){return dirty||profileDirty||hasReplyDraft()||configDrafts.size>0;}
+function hasAccountUnsavedWork(){return dirty||profileDirty||hasReplyDraft()||configDrafts.has('account');}
+function hasUnsavedWork(){return hasAccountUnsavedWork()||configDrafts.size>0;}
 function canLeaveConversation(){return (!profileDirty&&!hasReplyDraft())||confirm('放弃未保存的客户资料或回复草稿？');}
 function resetConversation(){selectedCustomer='';profileDirty=false;profilePhone='';chatFingerprint='';$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden)return;if(!canLeaveConversation())return;resetConversation();selectedCustomer=phone;const current=snapshot();try{await loadConversation();}catch(err){if(isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();}throw err;}}
@@ -224,7 +225,7 @@ $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,pho
 });
 $('check-account').onclick=action(async()=>{const r=await api('account-check',{});$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+connectionState(r.state||r.status||'网络异常');});
 $('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
-$('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;const current=snapshot();const payload=getFields(accountFields);form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
+$('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;if((dirty||profileDirty||hasReplyDraft())&&!confirm('保存账号配置需要重新加载账号，未保存的规则或客户资料、回复草稿将丢失，继续？'))return;const current=snapshot();const payload=getFields(accountFields);form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
 $('refresh-inbox').onclick=action(loadInbox);
 function notificationFormat(){$('notify-signing').hidden=$('notify-format').value!=='dingtalk';}
 $('notify-format').onchange=notificationFormat;
@@ -401,7 +402,7 @@ function renderLan(value){
 }
 async function loadLan(force=false){if(configDrafts.has('lan')&&!force)return;const value=await api('lan-settings',undefined,{},'');if(configDrafts.has('lan')&&!force)return;renderLan(value);configSaved('lan');}
 $('lan-enabled').onchange=()=>{$('lan-interface').disabled=!$('lan-enabled').checked;};
-$('lan-refresh').onclick=action(async()=>{if(configDrafts.has('lan')&&!confirm('刷新网卡将重新读取已保存的设置，继续？'))return;await loadLan(true);});
+$('lan-refresh').onclick=action(async()=>{if(configDrafts.has('lan')&&!confirm('刷新网卡将重新读取已保存的设置，继续？'))return;const form=$('lan-form');if(form.inert)return;form.inert=true;try{await loadLan(true);}finally{form.inert=false;}});
 $('lan-form').onsubmit=action(async()=>{
  const enabled=$('lan-enabled').checked;
  if(enabled&&!$('lan-interface').value)throw Error('请选择监听网卡');
@@ -411,7 +412,7 @@ $('lan-form').onsubmit=action(async()=>{
 });
 async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('update-proxy').value=r.proxy||'';configSaved('update');$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';await loadUpdateProgress();}
 $('system-diagnostics').onclick=action(async()=>downloadJson('automsg-diagnostics.json',await api('system-diagnostics')));
-async function saveUpdateSettings(){const channel=$('update-channel'),proxy=$('update-proxy'),control=$('save-update-channel');channel.disabled=true;proxy.disabled=true;control.disabled=true;try{await api('update-settings',{channel:channel.value,proxy:proxy.value.trim()});configSaved('update');}finally{channel.disabled=false;proxy.disabled=false;control.disabled=false;}}
+async function saveUpdateSettings(){const channel=$('update-channel'),proxy=$('update-proxy'),control=$('save-update-channel');if(control.disabled)throw Error('正在保存更新设置');channel.disabled=true;proxy.disabled=true;control.disabled=true;try{await api('update-settings',{channel:channel.value,proxy:proxy.value.trim()});configSaved('update');}finally{channel.disabled=false;proxy.disabled=false;control.disabled=false;}}
 $('save-update-channel').onclick=action(async()=>{await saveUpdateSettings();$('error').textContent='已保存';});
 $('check-update').onclick=action(async()=>{const control=$('check-update');if(control.disabled)return;if(configDrafts.has('update')&&!confirm('保存更新渠道与下载代理后检查更新？'))return;control.disabled=true;try{if(configDrafts.has('update'))await saveUpdateSettings();const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}}finally{control.disabled=false;}});
 let previewURL='',qrURL='';
