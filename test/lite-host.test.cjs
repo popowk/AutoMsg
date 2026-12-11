@@ -38,3 +38,24 @@ test('standalone Node host loads native engine, serves local UI and reopens isol
   host=await start({root,keyFile,port:0});assert.equal((await (await fetch(host.url+'/api/auth')).json()).configured,true);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
 });
+
+test('standalone child accepts master key via stdin without a key file',async()=>{
+ const {spawn}=require('node:child_process'),{once}=require('node:events');
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-pipe-')),root=path.join(temp,'data');
+ const child=spawn(process.execPath,[path.join(__dirname,'../scripts/lite-host.cjs'),'--data-dir',root,'--key-stdin','--port','0'],{stdio:['pipe','pipe','pipe']});
+ const exited=once(child,'exit');let output='',timer;
+ child.stdin.end(crypto.randomBytes(32));child.stderr.resume();
+ try{
+  const url=await new Promise((resolve,reject)=>{
+   timer=setTimeout(()=>reject(Error('Lite startup timeout')),15000);
+   child.once('error',reject);child.once('exit',code=>reject(Error('Lite exited '+code)));
+   child.stdout.on('data',chunk=>{output+=chunk.toString();const match=/AutoMsg Lite: (http:\/\/127\.0\.0\.1:\d+)\r?\n/.exec(output);if(match)resolve(match[1]);});
+  });
+  const response=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});assert.equal(response.ok,true);
+  assert.deepEqual(fs.readdirSync(temp),['data']);
+ }finally{
+  clearTimeout(timer);
+  // SIGTERM is graceful on Unix; Windows Node emulates termination and cannot validate this behavior.
+  child.kill('SIGTERM');await exited;fs.rmSync(temp,{recursive:true,force:true});
+ }
+});
