@@ -43,5 +43,24 @@ class CleanupTests(unittest.TestCase):
         release["assets"].pop()
         self.assertFalse(cleanup.complete(release))
 
+    def test_incomplete_history_preserved_and_not_counted_as_fallback(self):
+        def release(n, preview=False, valid=True):
+            v = f"1.2.{n}"
+            names = ["mac-arm64.zip", "win-x64.zip", "hot.json"]
+            return {"tag_name": f"v{v}" + ("-preview" if preview else ""),
+                    "name": f"AutoMsg Lite {v}", "prerelease": preview, "draft": False,
+                    "assets": [{"name": f"AutoMsg-Lite-{v}-{name}", "size": 1, "state": "uploaded"}
+                               for name in (names if valid else names[:1])]}
+        rows = [release(n) for n in range(1, 9)] + [release(9, valid=False)]
+        rows += [release(n, True) for n in range(1, 5)] + [release(5, True, False)]
+        remove, incomplete = cleanup.release_plan(rows, "v1.2.8", "v1.2.8")
+        self.assertEqual(set(remove), {"v1.2.1", "v1.2.2", "v1.2.3", "v1.2.4",
+                                       "v1.2.1-preview", "v1.2.2-preview"})
+        self.assertEqual(set(incomplete), {"v1.2.9", "v1.2.5-preview"})
+        self.assertNotIn("v1.2.9", remove)
+        self.assertNotIn("v1.2.1", cleanup.release_plan(rows, "v1.2.8", "v1.2.1")[0])
+        with self.assertRaises(RuntimeError):
+            cleanup.release_plan(rows, "v1.2.9")
+
 if __name__ == "__main__":
     unittest.main()

@@ -98,3 +98,29 @@ test('hot update cancels rejected response bodies and bounds release metadata',a
   mode='valid';assert.equal((await hot.check('0.1.1','preview')).state,'staged');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('unapproved pending update advances to newer release and keeps verified offline fallback',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-refresh-'));
+ let v='0.1.2',offline=false,bad=false,downloads=0;
+ const fetchImpl=async url=>{
+  const bytes=pack(v);
+  if(url.includes('api.github.com')){
+   if(offline)throw Error('offline');
+   return Response.json([{tag_name:'v'+v+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:bad?'sha256:'+'0'.repeat(64):digest(bytes)}]}]);
+  }
+  downloads++;return new Response(bytes);
+ };
+ try{
+  const h=createHot({root,trust,installed:'0.1.1',fetchImpl,manual:true});
+  assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');assert.equal(downloads,1);
+  assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');assert.equal(downloads,1);
+  offline=true;assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');offline=false;
+  v='0.1.3';bad=true;assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');
+  assert.equal(fs.existsSync(path.join(root,'0.1.2.bundle')),true);
+  bad=false;assert.equal((await h.check('0.1.1','preview')).version,'0.1.3');
+  assert.equal(fs.existsSync(path.join(root,'0.1.2.bundle')),false);
+  assert.equal(h.approvePending('0.1.3','preview'),true);
+  v='0.1.4';assert.equal((await h.check('0.1.1','preview')).version,'0.1.3');
+  assert.equal(h.boot().version,'0.1.3');h.healthy();
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

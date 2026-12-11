@@ -33,28 +33,40 @@ def complete(r):
 def owned(r):
     tag = r["tag_name"]
     return version(tag) is not None and not r["draft"] and r["prerelease"] == tag.endswith("-preview") and (r["name"] or "").startswith("AutoMsg ")
-def main():
-    releases = pages("releases?per_page=100")
-    current = next((r for r in releases if r["tag_name"] == CURRENT), None)
+def release_plan(releases, current_tag, latest_tag=None):
+    current = next((r for r in releases if r["tag_name"] == current_tag), None)
     if not current or not owned(current) or not complete(current):
         raise RuntimeError("Current release is incomplete; no cleanup.")
     candidates = [r for r in releases if owned(r)]
-    # Refuse deletion when any managed release is incomplete, so a damaged
-    # release cannot cause valid fallback packages to be removed.
-    if any(not complete(r) for r in candidates):
-        raise RuntimeError("Incomplete managed release; no cleanup.")
-    keep = {CURRENT}
+    # An incomplete historical release is never deleted or counted as a
+    # usable fallback. Retain the newest complete releases in each channel.
+    keep = {current_tag, latest_tag}
+    incomplete = [r["tag_name"] for r in candidates if not complete(r)]
+    keep.update(incomplete)
     for preview, retain in [(False, 4), (True, 2)]:
-        group = sorted((r for r in candidates if r["prerelease"] == preview), key=lambda r:version(r["tag_name"]), reverse=True)
+        group = sorted((r for r in candidates if r["prerelease"] == preview and complete(r)), key=lambda r:version(r["tag_name"]), reverse=True)
         keep.update(r["tag_name"] for r in group[:retain])
-    stable = [r for r in candidates if not r["prerelease"]]
-    if stable:
-        latest = api("releases/latest")
-        keep.add(latest["tag_name"])
-    for r in candidates:
-        if r["tag_name"] not in keep:
-            print("Remove managed release and tag:", r["tag_name"], flush=True)
-            gh("release","delete",r["tag_name"],"--repo",REPO,"--yes","--cleanup-tag")
+    # A publication that starts while cleanup runs must not be pruned.
+    keep.update(r["tag_name"] for r in candidates if version(r["tag_name"]) >= version(current_tag))
+    return [r["tag_name"] for r in candidates if r["tag_name"] not in keep], incomplete
+
+def main():
+    releases = pages("releases?per_page=100")
+    stable = any(owned(r) and not r["prerelease"] for r in releases)
+    latest = api("releases/latest")["tag_name"] if stable else None
+    remove, incomplete = release_plan(releases, CURRENT, latest)
+    for tag in incomplete:
+        print("Preserve incomplete managed release:", tag, flush=True)
+    for tag in remove:
+        live = api("releases/tags/" + urllib.parse.quote(tag, safe=""))
+        if not owned(live) or not complete(live) or live["tag_name"] != tag:
+            print("Preserve changed release:", tag, flush=True)
+            continue
+        if not live["prerelease"] and api("releases/latest")["tag_name"] == tag:
+            print("Preserve latest release:", tag, flush=True)
+            continue
+        print("Remove managed release and tag:", tag, flush=True)
+        gh("release","delete",tag,"--repo",REPO,"--yes","--cleanup-tag")
     branches = pages("branches?per_page=100")
     merged = pages("pulls?state=closed&base=main&per_page=100")
     opened = pages("pulls?state=open&per_page=100")
