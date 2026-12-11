@@ -48,6 +48,20 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
+// Track the async handler as well as the HTTP response. A disconnected browser
+// does not cancel work already in progress (e.g. scrypt or backup import).
+function createRequestTracker(now=Date.now){
+ let active=0,lastActivity=0;
+ function begin(res){
+  active++;lastActivity=now();
+  let settled=false,responded=!!(res.writableFinished||res.destroyed),released=false;
+  const release=()=>{if(settled&&responded&&!released){released=true;active--;lastActivity=now();}};
+  const responseDone=()=>{responded=true;res.removeListener('finish',responseDone);res.removeListener('close',responseDone);release();};
+  if(!responded){res.once('finish',responseDone);res.once('close',responseDone);}
+  return ()=>{settled=true;if(res.writableFinished||res.destroyed)responseDone();else release();};
+ }
+ return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
+}
 function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
@@ -68,16 +82,20 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
-  let activeRequests=0,lastActivity=0,portableBusy=false,draining=false;const bootId=crypto.randomUUID();
+  const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
   const handle=async (req,res) => {
-    const isStream=req.url?.startsWith('/api/events?');const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');if(draining)res.setHeader('Connection','close');if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}if(!isStream&&!(draining&&isHealth)){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
+    const isStream=req.method==='GET'&&/^\/api\/events(?:\?|$)/.test(req.url||'');
+    const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');
+    if(draining)res.setHeader('Connection','close');
+    if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}
+    const done=!isStream&&!(draining&&isHealth)?requests.begin(res):()=>{};
+    try {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
-    try {
       const local=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
       const lanRequest=bindHost==='127.0.0.1'&&!loopback(req.socket.localAddress);
       if(lanRequest&&(!lan?.allows(req)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
@@ -337,20 +355,20 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     } catch(e) {
       if(!res.headersSent) json(res,400,{error:'请求失败，请检查输入或本地配置'});
       else res.end();
-    }
+    } finally {done();}
   };
   const server=http.createServer(handle);
   if(bindHost==='127.0.0.1')lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
   server.requestTimeout=30000;
-  const cleanup=()=>{if(!draining&&activeRequests===0)accounts.cleanup();};
+  const cleanup=()=>{if(!draining&&requests.active()===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>activeRequests===0&&(manual||Date.now()-lastActivity>=1500)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};
 }
-module.exports={createServer,addresses};
+module.exports={createServer,addresses,createRequestTracker};
