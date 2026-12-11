@@ -24,6 +24,23 @@ if (!(Test-Path $csc)) { throw '.NET Framework compiler missing' }
 $exe = Join-Path $app 'AutoMsgLite.exe'
 & $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll (Join-Path $root 'lite\windows\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Native Windows shell compilation failed' }
+$signed = $false
+if ($env:WIN_CSC_LINK) {
+  $pfx = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.pfx')
+  $cert = $null
+  try {
+    [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:WIN_CSC_LINK))
+    $password = if ($env:WIN_CSC_KEY_PASSWORD) { ConvertTo-SecureString $env:WIN_CSC_KEY_PASSWORD -AsPlainText -Force } else { New-Object Security.SecureString }
+    $cert = Get-PfxCertificate -FilePath $pfx -Password $password
+    if (!$cert.HasPrivateKey) { throw 'Windows signing certificate has no private key' }
+    $signature = Set-AuthenticodeSignature -FilePath $exe -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if ($signature.Status -ne 'Valid') { throw 'Windows signature validation failed' }
+    $signed = $true
+  } finally {
+    if ($cert) { $cert.Dispose() }
+    Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+  }
+}
 $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw 'Windows Lite packaged self-test failed' }
 node scripts/package-size.cjs $app
@@ -32,4 +49,13 @@ $version = node -p 'require("./package.json").version'
 $archive = Join-Path $out "AutoMsg-Lite-$version-win-x64.zip"
 if (Test-Path $archive) { Remove-Item $archive -Force }
 Compress-Archive -LiteralPath $app -DestinationPath $archive -CompressionLevel Optimal
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('automsg-lite-' + [guid]::NewGuid().ToString())
+try {
+  Expand-Archive -LiteralPath $archive -DestinationPath $temp
+  $unpacked = Join-Path $temp 'AutoMsg Lite/AutoMsgLite.exe'
+  if ($signed -and (Get-AuthenticodeSignature $unpacked).Status -ne 'Valid') { throw 'Extracted Windows signature invalid' }
+  $p = Start-Process -FilePath $unpacked -ArgumentList '--self-test' -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw 'Extracted Windows ZIP startup failed' }
+} finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
+if ($env:GITHUB_OUTPUT) { "signed=$($signed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT }
 Get-Item $archive | Select-Object Name,Length
