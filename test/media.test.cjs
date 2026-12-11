@@ -18,3 +18,23 @@ test('manual and automatic attachment delivery',async()=>{
  assert.equal(calls.length,2);assert.equal(s.summary().messages[0].state,'sent');
  s.pause(phone,true);const out=await s.manualReply(phone,'', '0123456789abcdef',a.id);assert.equal(out.state,'sent');assert.equal(calls.length,4);s.close();
 });
+
+test('rejected attachment and QR response streams are cancelled',async()=>{
+ const {download,MAX}=require('../src/inbound-media.cjs');
+ const gateway=require('../src/gateway.cjs');
+ let cancelled=0;
+ function response(status,headers={}){
+  return new Response(new ReadableStream({cancel(){cancelled++;}}),{status,headers});
+ }
+ const settings={phone:'12345',version:'v25.0',token:'test'},asset={id:'42'};
+ await assert.rejects(download(settings,asset,async()=>response(404)),/附件已失效/);
+ const metadata=()=>new Response(JSON.stringify({url:'https://lookaside.fbsbx.com/media',file_size:20,mime_type:'image/png'}));
+ let calls=0;
+ await assert.rejects(download(settings,asset,async()=>++calls===1?metadata():response(200,{'content-length':String(MAX+1)})),/附件过大/);
+ calls=0;
+ await assert.rejects(download(settings,asset,async()=>++calls===1?metadata():response(503)),/附件下载失败/);
+ const g={port:3000,session:'default',key:'test'};
+ await assert.rejects(gateway.download(g,{path:'/api/files/default/file.png'},async()=>response(200,{'content-length':String(MAX+1)})),/附件不可用/);
+ await assert.rejects(gateway.qr(g,async()=>response(200,{'content-type':'text/html'})),/二维码暂不可用/);
+ assert.equal(cancelled,5);
+});
