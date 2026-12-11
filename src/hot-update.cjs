@@ -22,29 +22,29 @@ function verify(bytes,trust,expected){
  return p;
 }
 function atomic(file,bytes){const tmp=file+'.tmp';fs.writeFileSync(tmp,bytes,{mode:0o600});fs.renameSync(tmp,file);}
-function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
+function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false}){
  const product=productNames[trust?.target||'electron'];if(!product)throw Error('Invalid update target');
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const stateFile=path.join(root,'state.json'),bundle=v=>path.join(root,v+'.bundle');
- let state={active:null,pending:null,trial:null,rejected:null,digests:{}};
+ let state={active:null,pending:null,trial:null,rejected:null,approved:null,digests:{}};
  try{state={...state,...JSON.parse(fs.readFileSync(stateFile,'utf8'))};}catch{}
  if(!state.digests||typeof state.digests!=='object'||Array.isArray(state.digests))state.digests={};
- for(const k of ['active','pending','trial','rejected'])if(!version(state[k]))state[k]=null;
+ for(const k of ['active','pending','trial','rejected','approved'])if(!version(state[k]))state[k]=null;
  const save=()=>atomic(stateFile,JSON.stringify(state));
  const clear=v=>{if(version(v)){try{fs.unlinkSync(bundle(v));}catch{}delete state.digests[v];}};
  function load(v){if(!version(v)||compare(v,installed)<=0)return null;try{const p=verify(fs.readFileSync(bundle(v)),trust,state.digests[v]);return p.version===v?p:null;}catch{return null;}}
  function rejectBoot(v){
   if(!version(v)||![state.active,state.pending,state.trial].includes(v))return false;
   if(!state.rejected||compare(v,state.rejected)>0)state.rejected=v;
-  for(const k of ['active','pending','trial'])if(state[k]===v)state[k]=null;
+  for(const k of ['active','pending','trial','approved'])if(state[k]===v)state[k]=null;
   clear(v);save();return true;
  }
  function boot(){
   // A previous launch exited before confirming that the local service started.
   if(state.trial)rejectBoot(state.trial);
-  if(state.pending&&!load(state.pending)){clear(state.pending);state.pending=null;save();}
+  if(state.pending&&!load(state.pending)){clear(state.pending);state.pending=null;state.approved=null;save();}
   if(state.active&&!load(state.active)){clear(state.active);state.active=null;save();}
-  const p=load(state.pending)||load(state.active);
+  const p=(!manual||state.approved===state.pending?load(state.pending):null)||load(state.active);
   if(!p)return {version:installed,dir:null,trial:false};
   const trial=p.version===state.pending;
   const dir=path.join(root,'runtime-'+p.version);
@@ -56,7 +56,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   }catch{rejectBoot(p.version);return boot();}
  }
  function healthy(){
-  if(state.trial){const previous=state.active;state.active=state.trial;state.pending=null;state.trial=null;clear(previous);save();}
+  if(state.trial){const previous=state.active;state.active=state.trial;state.pending=null;state.approved=null;state.trial=null;clear(previous);save();}
   for(const name of fs.readdirSync(root))if(/^runtime-\d+\.\d+\.\d+$/.test(name)&&name!=='runtime-'+state.active)try{fs.rmSync(path.join(root,name),{recursive:true,force:true});}catch{}
  }
  async function bounded(response,limit=MAX,label='Download'){
@@ -74,7 +74,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   if(!trust?.abi)return {state:'unconfigured'};
   const staged=load(state.pending);
   if(staged&&(channel==='preview'||staged.channel==='stable'))return {state:'staged',version:staged.version,channel:staged.channel};
-  if(state.pending){clear(state.pending);state.pending=null;save();}
+  if(state.pending){clear(state.pending);state.pending=null;state.approved=null;save();}
   const res=await fetchImpl('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000)});
   const rows=JSON.parse((await bounded(res,2*1024*1024,'Release')).toString('utf8'));if(!Array.isArray(rows))throw Error('Invalid release list');
   const options=rows.filter(r=>!r.draft&&(channel==='preview'||!r.prerelease)).map(r=>{const match=/^v(\d+\.\d+\.\d+)(-preview)?$/.exec(r.tag_name);return match&&Boolean(match[2])===Boolean(r.prerelease)?{v:match[1],tag:r.tag_name,channel:r.prerelease?'preview':'stable',assets:r.assets}:null;}).filter(Boolean).filter(r=>compare(r.v,current)>0&&(!state.rejected||compare(r.v,state.rejected)>0)).sort((a,b)=>compare(b.v,a.v));
@@ -93,9 +93,10 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   if(!bytes)throw lastError||Error('Download failed');
   let p;try{p=verify(bytes,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return {state:'full_required',version:latest.v};throw e;}
   if(p.version!==latest.v||p.channel!==latest.channel||compare(p.version,current)<=0)throw Error('Update version/channel mismatch');
-  atomic(bundle(p.version),bytes);state.digests[p.version]=record.digest;state.pending=p.version;save();return {state:'staged',version:p.version,channel:p.channel};
+  atomic(bundle(p.version),bytes);state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;save();return {state:'staged',version:p.version,channel:p.channel};
  }
- function cancelPending(){if(state.pending&&!state.trial){clear(state.pending);state.pending=null;save();}}
- return {boot,healthy,check,cancelPending,rejectBoot};
+ function approvePending(v,channel){const p=load(state.pending);if(!p||p.version!==v||!(channel==='preview'||p.channel==='stable'))return false;state.approved=v;save();return true;}
+ function cancelPending(){if(state.pending&&!state.trial){clear(state.pending);state.pending=null;state.approved=null;save();}}
+ return {boot,healthy,check,approvePending,cancelPending,rejectBoot};
 }
 module.exports={MAX,allowed,verify,digest,compare,createHot};
