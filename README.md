@@ -17,7 +17,7 @@
 - **内置扫码**：Baileys，无需 Docker。保存账号、启动会话并扫码。支持单聊和媒体，非官方接入有账号限制和协议变化风险。
 - **官方 Cloud API**：配置 Phone Number ID、Access Token、App Secret、Verify Token；公网 HTTPS 反代只开放 `/webhook/whatsapp`，订阅 messages。
 - **WAHA**：可选本机 Docker 网关；下载 compose.json 后运行 `docker compose -f compose.json up -d`，仅绑定本机 API，HMAC 验证回调。外部网关的代理需自行配置。
-- 内置及官方账号支持独立 HTTP/HTTPS、SOCKS5 代理、复用代理库、出口 IP/地区/耗时检测；配置失败不自动退回系统网络。修改内置代理前停止会话。软件不提供代理节点，检测请求不等同于全部 WhatsApp 流量验证。
+- 内置及官方账号支持独立 HTTP/HTTPS、SOCKS5、VLESS 代理、复用代理库、出口 IP/地区/耗时检测；配置失败不自动退回系统网络。修改内置代理前停止会话。软件不提供代理节点，检测请求不等同于全部 WhatsApp 流量验证。
 - 配置和扫码凭据使用系统安全存储加密。
 
 ## 接待
@@ -73,3 +73,5 @@ Lite 仅使用 Webhook 消息通知。CI 提供两端 Lite ZIP，Release 仅发�
 Windows x64 Lite：在 Windows 10/11（.NET Framework 4.8、Node.js 24 x64 开发环境）执行 `pwsh -File scripts/build-lite-win.ps1`，构建独立 ZIP。解压后运行 AutoMsgLite.exe，任务栏托盘打开管理后台；内置 Node.js，无 Electron。配置主密钥由当前 Windows 用户 DPAPI 保护，数据位于 LocalAppData 下独立的 AutoMsg Lite 目录。退出时通过私有管道通知后台安全退出，热更新沿用 Lite 校验和回滚逻辑。未配置 Windows 签名证书时 ZIP 为测试版，真实托盘和跨版本行为仍需 Windows 实机验收。Mac 与 Windows 共享 Lite 业务更新包，原生壳或依赖改变需完整更新。
 
 界面聊天记录、异常日志、备份日期、Webhook 通知和今日/周/月统计统一使用北京时间（UTC+8）；JSON Webhook 时间带 +08:00 偏移，数据库时间戳和协议签名时间不变。规则已有的自定义执行时区保持原样。
+
+VLESS：在账号管理的代理库粘贴 `vless://` 分享链接，再为账号选择此代理；也可直接填入账号自定义代理。支持 TCP/RAW、WebSocket、gRPC、XHTTP、HTTPUpgrade 及 TLS/REALITY（具体组合以 Xray 支持为准），不支持自定义加密、关闭 TLS 验证或未识别扩展参数。内置 Xray-core v26.10.31，官方发布 ZIP 以固定 SHA-256 验证，仅复制内核和许可说明；构建时验证典型配置及本地启动。每个代理连接使用独立的本机认证 HTTP 桥接，关闭会话时释放，不修改系统代理。节点 UUID 等配置不出现在公开接口或日志；检测出口仅验证当前节点的探测请求，不代表真实 WhatsApp 全链路已验收。Xray 源码及许可：https://github.com/XTLS/Xray-core/tree/v26.10.31 。新增内核需要完整安装包更新一次。
