@@ -41,3 +41,24 @@ test('older conversation request cannot render after a later request starts for 
  `);
  const h=setup(requests,deferred),first=h.loadConversation(),second=h.loadConversation();requests[0].resolve({});await first;h.invalidate();requests[1].resolve({});await second;
 });
+
+test('manual retry reuses request identity across lost responses and account switches',async()=>{
+ const code=extract('const manualRequests=new Map();',"$('check-account').onclick");
+ const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},error:{textContent:''}},button={disabled:false};
+ let n=0;
+ const setup=new Function('controls','requests','random',`
+  let account='A',selectedCustomer='12345',accountRevision=1;
+  const $=id=>controls[id],action=fn=>fn,messageState=s=>s,loadConversation=async()=>{};
+  const crypto={getRandomValues:random};
+  const api=async(path,data,params,scope)=>{requests.push({scope,...data});if(requests.length===1)throw Error('network');return {state:requests.length===2?'sending':'sent'};};
+  ${code}
+  return {send:controls['manual-form'].onsubmit,select:(a)=>{account=a;accountRevision++;},manualRequest};
+ `);
+ const h=setup(controls,requests,arr=>arr.fill(++n));
+ await assert.rejects(h.send(),/沿用原请求编号/);
+ assert.equal(button.disabled,false);
+ h.select('B');assert.notEqual(h.manualRequest('B','12345','Hi','').id,requests[0].id);h.select('A');
+ await h.send();assert.equal(requests[1].id,requests[0].id);assert.equal(controls['manual-text'].value,'Hi');
+ await h.send();assert.equal(requests[2].id,requests[0].id);assert.equal(controls['manual-text'].value,'');
+ assert.notEqual(h.manualRequest('A','12345','Hi','').id,requests[0].id);
+});
