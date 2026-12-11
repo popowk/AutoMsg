@@ -104,7 +104,7 @@ $('add-templates').onclick=()=>{if(!confirm('追加采购、代理、售后、�
 $('add').onclick=()=>{dirty=true;rules.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2),intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
 $('save').onclick=action(async()=>{await api('rules',{rules});dirty=false;$('error').textContent='已保存';});
 $('preview-form').onsubmit=action(async()=>{const r=await api('preview',{message:$('message').value});$('result').textContent=r.match?'意向：'+r.match.intent+'\n回复：'+r.match.reply:'无匹配规则';});
-async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('delete-account').hidden=!account||!w.archived;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'恢复账号':'归档账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
+async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'恢复账号':'归档账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
 async function loadStats(){
  const currentAccount=snapshot(),{summary,stats:data}=await api('overview-view');if(!isCurrent(currentAccount))return;
  const fingerprint=JSON.stringify([account,summary,data]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
@@ -404,9 +404,26 @@ async function loadBackups(preloaded){
  if(!result.items.length)root.textContent='暂无备份';
 }
 $('archive-account').onclick=action(async()=>{if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？'))return;const archived=!archivedAccount;if(!confirm(archived?'归档后停止接收与自动回复，保留历史资料。':'恢复账号（自动回复仍关闭）？'))return;await api('archive',{archived});await loadAccounts();await loadAccount();});
-$('delete-account').onclick=()=>{$('delete-password').value='';$('delete-confirm').value='';$('delete-result').textContent='';$('delete-account-dialog').showModal();};
+let deleteTarget='';
+$('delete-account').onclick=()=>{
+ if(!account)return;
+ deleteTarget=account;$('delete-password').value='';$('delete-confirm').checked=false;$('delete-result').textContent='';
+ $('delete-target').textContent='账号：'+($('account-select').selectedOptions[0]?.textContent||account);
+ $('delete-account-dialog').showModal();
+};
 $('delete-cancel').onclick=()=>$('delete-account-dialog').close();
-$('delete-account-form').onsubmit=async e=>{e.preventDefault();const current=account;try{const r=await api('account-delete',{password:$('delete-password').value,confirmation:$('delete-confirm').value});$('delete-account-dialog').close();$('delete-password').value='';if(current===account){account='';dirty=false;profileDirty=false;await loadAccounts();await loadAccount();}if(r.cleanupPending)$('error').textContent='账号已删除，但本地暂存文件清理失败，请检查应用数据目录';}catch(err){$('delete-result').textContent=err.message;}};
+$('delete-account-form').onsubmit=async e=>{
+ e.preventDefault();if(!deleteTarget||!$('delete-confirm').checked)return;
+ const target=deleteTarget,submit=$('delete-submit');
+ submit.disabled=true;$('delete-cancel').disabled=true;$('delete-result').textContent='正在删除…';
+ try{
+  const r=await api('account-delete',{password:$('delete-password').value,confirmation:'DELETE'},{},target);
+  $('delete-account-dialog').close();$('delete-password').value='';deleteTarget='';
+  if(target===account){account='';dirty=false;profileDirty=false;}
+  await loadAccounts();await loadAccount();
+  $('error').textContent=r.cleanupPending?'账号已删除，但本地暂存文件清理失败，请检查应用数据目录':'账号已删除';
+ }catch(err){$('delete-result').textContent=err.message;}finally{submit.disabled=false;$('delete-cancel').disabled=false;}
+};
 $('portable-export').onclick=action(async()=>{
  const current=account,password=$('portable-password').value;if(password.length<8)throw Error('备份密码至少 8 个字符');
  const r=await fetch('/api/portable-export?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
