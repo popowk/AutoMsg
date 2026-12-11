@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {createAuthStore}=require('./auth-store.cjs');
 const {MAX,readAttachment}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
+const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const jid=id=>toJid(id,'s.whatsapp.net');
 function parse(msg,lib){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
@@ -19,9 +20,9 @@ function parse(msg,lib){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
   if(raw.length<=256*1024)attachment={provider:'native',raw,mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
- return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
+ return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},schedule=setTimeout,cancel=clearTimeout}){
+function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],schedule=setTimeout,cancel=clearTimeout}){
  const sessions=new Map();let closed=false;
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
@@ -47,10 +48,27 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
+   const current=()=>!closed&&s.epoch===epoch&&s.socket===socket;
+   const applyMapping=(lid,pn)=>{
+    if(!current())return;
+    const from=fromJid(lid,'s.whatsapp.net'),number=phoneFromJid(pn);
+    if(from?.startsWith('lid:')&&number)try{onPhoneMapping(id,from,number);}catch{}
+   };
+   async function resolveNumbers(ids){
+    const store=socket.signalRepository?.lidMapping;if(typeof store?.getPNForLID!=='function')return;
+    for(const from of new Set(ids)){
+     if(!current())return;
+     if(!from.startsWith('lid:'))continue;
+     const address=jid(from);try{const pn=await store.getPNForLID(address);if(pn)applyMapping(address,pn);}catch{}
+    }
+   }
+   socket.ev.on('lid-mapping.update',value=>{
+    for(const item of Array.isArray(value)?value:[value])if(item)applyMapping(item.lid,item.pn);
+   });
    socket.ev.on('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){s.qr=u.qr;s.state='SCAN_QR_CODE';}
-    if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;}
+    if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       if(code===401||(code!==undefined&&code===lib.DisconnectReason?.loggedOut)){s.state='LOGGED_OUT';}
@@ -61,7 +79,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    socket.ev.on('messages.upsert',event=>{
     if(closed||s.epoch!==epoch||event.type!=='notify')return;
     const rows=(event.messages||[]).map(m=>{try{return parse(m,lib);}catch{return null;}}).filter(Boolean);
-    if(rows.length)try{onMessage(id,rows);}catch{console.error('AutoMsg native reception failed');}
+    if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
    });
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
