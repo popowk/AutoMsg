@@ -1,0 +1,113 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech,createSpeechLimiter}=require('../src/speech.cjs');
+const {createReception}=require('../src/whatsapp.cjs');
+const endpoint='https://speech.example/v1/audio/transcriptions',cfg={enabled:true,url:endpoint,model:'whisper-test',key:'test-key'};
+const audio={data:Buffer.from('test fixture'),mime:'audio/ogg',name:'voice.ogg'};
+test('speech settings require explicit endpoint and model and never expose or forward old key to a new endpoint',()=>{
+ assert.equal(validateSpeech(cfg).key,'test-key');
+ assert.equal(publicSpeech(cfg).hasKey,true);assert.equal(publicSpeech(cfg).key,undefined);
+ assert.equal(validateSpeech({enabled:true,url:endpoint,model:'new'},cfg).key,'test-key');
+ assert.equal(validateSpeech({enabled:true,url:'https://other.example/audio/transcriptions',model:'new'},cfg).key,'');
+ assert.equal(validateSpeech({enabled:false,clear:true},cfg).enabled,false);
+ assert.throws(()=>validateSpeech({...cfg,url:'http://remote.example/audio/transcriptions'}));
+ assert.throws(()=>validateSpeech({...cfg,url:'https://speech.example/audio/transcriptions?token=secret'}));
+ assert.equal(validateSpeech({...cfg,url:'http://127.0.0.1:8000/v1/audio/transcriptions'}).enabled,true);
+ assert.ok(audioAsset(JSON.stringify({mime:'audio/ogg; codecs=opus'})));
+ assert.equal(audioAsset(JSON.stringify({mime:'image/jpeg'})),null);
+});
+test('transcription uses multipart upload, rejects redirects, and refuses empty transcripts',async()=>{
+ const text=await transcribe(cfg,audio,async(url,opts)=>{
+  assert.equal(url,endpoint);assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer test-key');assert.equal(opts.body.get('model'),'whisper-test');
+  assert.equal(opts.body.get('file').name,'voice.ogg');assert.equal(await opts.body.get('file').text(),'test fixture');
+  return Response.json({text:'  Price list please  '});
+ });
+ assert.equal(text,'Price list please');
+ await assert.rejects(transcribe(cfg,audio,async()=>Response.json({text:' '})),/有效语音/);
+ await assert.rejects(transcribe(cfg,{...audio,mime:'image/jpeg'},async()=>{throw Error('must not upload');}),/不支持/);
+});
+const clock=1800000000000,phone='123456789',message={id:'voice-1',from:phone,name:'Customer',text:'',timestamp:clock,attachment:{provider:'native',kind:'audio',mime:'audio/ogg',name:'voice.ogg'}};
+async function settle(s){for(let i=0;i<100&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.equal(s.idle(),true);}
+function setup({speech=()=>cfg,transcript='Price list',download=async()=>audio,notify=false}={}){
+ const calls={recognition:0,replies:[],notifications:[]};
+ const settings={kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeDownload:download,nativeSend:async(to,text)=>{calls.replies.push({to,text});return {ok:true,id:'out-'+calls.replies.length};}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getSpeech:speech,getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'How many?'}],getNotification:()=>notify?{enabled:true,url:'https://notify.example/hook',format:'json'}:null,fetchImpl:async(url,opts)=>{
+  if(url===endpoint){calls.recognition++;if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
+  if(url==='https://notify.example/hook'){calls.notifications.push(JSON.parse(opts.body));return Response.json({ok:true});}
+  throw Error('unexpected fetch');
+ }});
+ return {s,calls};
+}
+test('voice is persisted before intent reply, notification includes transcript, replay is deduplicated',async()=>{
+ const {s,calls}=setup({notify:true});
+ try{s.enqueue([message,message]);await settle(s);
+ const m=s.conversation(phone).inbound[0];assert.equal(m.body,'Price list');assert.equal(m.state,'sent');assert.equal(m.reply,'How many?');assert.ok(m.attachment);
+ assert.equal(calls.recognition,1);assert.deepEqual(calls.replies,[{to:phone,text:'How many?'}]);assert.equal(calls.notifications.length,1);
+ assert.ok(JSON.stringify(calls.notifications[0]).includes('Price list'));
+ s.enqueue([message]);await settle(s);assert.equal(calls.recognition,1);assert.equal(calls.replies.length,1);
+ }finally{s.close();}
+});
+test('recognition failure does not run intent rules or send an automatic reply',async()=>{
+ const {s,calls}=setup({transcript:null});try{s.enqueue([message]);await settle(s);const m=s.conversation(phone).inbound[0];assert.equal(m.state,'failed');assert.equal(m.body,'');assert.ok(m.attachment);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('disabled recognition never uploads audio; a recognized voice opt-out never receives a reply',async()=>{
+ const disabled=setup({speech:()=>null});try{disabled.s.enqueue([message]);await settle(disabled.s);assert.equal(disabled.calls.recognition,0);assert.equal(disabled.s.conversation(phone).inbound[0].state,'unsupported');}finally{disabled.s.close();}
+ const stop=setup({transcript:'STOP'});try{stop.s.enqueue([message]);await settle(stop.s);assert.equal(stop.calls.replies.length,0);assert.equal(stop.s.conversation(phone).customer.opted_out,1);}finally{stop.s.close();}
+});
+test('a configuration change during audio download prevents upload to the previous endpoint',async()=>{
+ let current=cfg,finish;const {s,calls}=setup({speech:()=>current,download:()=>new Promise(resolve=>{finish=resolve;})});
+ try{s.enqueue([message]);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof finish,'function');current={...cfg,enabled:false};finish(audio);await settle(s);assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+
+test('expired voice is not uploaded or automatically answered',async()=>{
+ const {s,calls}=setup();try{s.enqueue([{...message,timestamp:clock-86400000}]);await settle(s);assert.equal(s.conversation(phone).inbound[0].state,'expired');assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('manual pause still permits transcription but prevents an automatic reply',async()=>{
+ const {s,calls}=setup();try{s.enqueue([{...message,id:'initial',text:'hello',attachment:undefined}]);await settle(s);const before=calls.replies.length;s.pause(phone,true);s.enqueue([message]);await settle(s);const row=s.conversation(phone).inbound.find(m=>m.id===message.id);assert.equal(row.body,'Price list');assert.equal(row.state,'paused');assert.equal(calls.recognition,1);assert.equal(calls.replies.length,before);}finally{s.close();}
+});
+
+test('connectivity check uploads only a synthetic PCM WAV and accepts a valid empty transcript',async()=>{
+ const result=await testSpeech(cfg,async(url,opts)=>{
+  assert.equal(url,endpoint);assert.equal(opts.body.get('model'),cfg.model);const file=opts.body.get('file');
+  assert.equal(file.name,'voice.wav');assert.equal(file.type,'audio/wav');const data=Buffer.from(await file.arrayBuffer());
+  assert.equal(data.toString('ascii',0,4),'RIFF');assert.equal(data.toString('ascii',8,12),'WAVE');assert.equal(data.readUInt32LE(24),16000);assert.equal(data.readUInt32LE(40),32000);assert.equal(data.subarray(44).every(x=>x===0),true);
+  return Response.json({text:''});
+ });
+ assert.equal(result.ok,true);assert.ok(result.elapsedMs>=0);
+ await assert.rejects(testSpeech(cfg,async()=>Response.json({ok:true})),/响应格式/);
+});
+test('manual voice retry recovers only transcript, never automatically replays an old rule',async()=>{
+ let attempts=0;
+ const {s,calls}=setup({download:async()=>{if(++attempts===1)throw Error('offline');return audio;}});
+ try{s.enqueue([message]);await settle(s);assert.equal(s.conversation(phone).inbound[0].state,'failed');
+ await assert.rejects(s.retryVoice('999999999',message.id),/不能重新识别/);
+ assert.deepEqual(await s.retryVoice(phone,message.id),{ok:true});await settle(s);
+ const row=s.conversation(phone).inbound[0];assert.equal(row.state,'recognized');assert.equal(row.body,'Price list');assert.ok(row.attachment);assert.equal(calls.replies.length,0);assert.equal(calls.recognition,1);
+ await assert.rejects(s.retryVoice(phone,message.id),/不能重新识别/);assert.equal(calls.recognition,1);
+ }finally{s.close();}
+});
+test('retry reservation prevents duplicate concurrent recognition and keeps service busy',async()=>{
+ let release,attempts=0;const {s,calls}=setup({download:async()=>{if(++attempts===1)throw Error('offline');return new Promise(resolve=>{release=resolve;});}});
+ try{s.enqueue([message]);await settle(s);const pending=s.retryVoice(phone,message.id);await assert.rejects(s.retryVoice(phone,message.id),/消息处理中/);assert.equal(s.idle(),false);release(audio);await pending;await settle(s);assert.equal(s.idle(),true);assert.equal(calls.recognition,1);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('compact audio metadata marks voice without exposing the download locator',async()=>{
+ const {s}=setup({speech:()=>null});try{s.enqueue([{...message,attachment:{...message.attachment,raw:'private media locator'}}]);await settle(s);
+ const attachment=JSON.parse(s.conversation(phone,true).inbound[0].attachment);assert.equal(attachment.kind,'audio');assert.equal(attachment.raw,undefined);assert.equal(attachment.provider,undefined);
+ }finally{s.close();}
+});
+
+test('global speech limiter bounds active jobs, preserves FIFO and releases after failures',async()=>{
+ const limiter=createSpeechLimiter({limit:2,maxQueue:2,waitMs:1000}),started=[],releases=[];
+ const work=n=>limiter.run(()=>{started.push(n);return new Promise((resolve,reject)=>releases[n]={resolve,reject});});
+ const a=work(0),b=work(1),c=work(2),d=work(3);
+ await assert.rejects(work(4),/任务过多/);assert.deepEqual(started,[0,1]);assert.deepEqual(limiter.stats(),{active:2,queued:2});
+ releases[1].resolve('b');assert.equal(await b,'b');assert.deepEqual(started,[0,1,2]);
+ const failed=assert.rejects(a,/offline/);releases[0].reject(Error('offline'));await failed;assert.deepEqual(started,[0,1,2,3]);
+ releases[2].resolve('c');releases[3].resolve('d');assert.deepEqual(await Promise.all([c,d]),['c','d']);assert.deepEqual(limiter.stats(),{active:0,queued:0});
+});
+test('expired queued speech jobs never download or upload audio',async()=>{
+ const limiter=createSpeechLimiter({limit:1,maxQueue:2,waitMs:20});let finish,ran=false;
+ const first=limiter.run(()=>new Promise(resolve=>{finish=resolve;}));
+ const queued=limiter.run(()=>{ran=true;});await assert.rejects(queued,/排队超时/);
+ assert.equal(ran,false);assert.deepEqual(limiter.stats(),{active:1,queued:0});finish();await first;assert.deepEqual(limiter.stats(),{active:0,queued:0});
+});

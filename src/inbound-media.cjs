@@ -1,7 +1,7 @@
 'use strict';
 const MAX=16*1024*1024;
 const kinds=new Set(['image','video','audio','document','sticker']);
-const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','application/pdf','application/octet-stream']);
+const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/wav','audio/x-wav','audio/webm','application/pdf','application/octet-stream']);
 async function discardBody(response){try{await response?.body?.cancel?.();}catch{}}
 async function readAttachment(stream,mime,name){
  let size=0;const chunks=[];
