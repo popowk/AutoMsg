@@ -7,6 +7,10 @@ $app = Join-Path $out 'AutoMsg Lite'
 $resources = Join-Path $app 'resources'
 if (Test-Path $app) { Remove-Item $app -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $resources 'app/scripts') -Force | Out-Null
+if (!(Test-Path package-lock.json)) {
+  npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw 'Dependency lock generation failed' }
+}
 node scripts/hot-package.cjs prepare lite
 if ($LASTEXITCODE -ne 0) { throw 'Compatibility metadata generation failed' }
 Copy-Item src (Join-Path $resources 'app/src') -Recurse
@@ -14,11 +18,11 @@ Copy-Item scripts/lite-host.cjs (Join-Path $resources 'app/scripts/')
 Copy-Item (Get-Command node.exe).Source (Join-Path $resources 'node.exe')
 node scripts/xray-release.cjs $resources
 if ($LASTEXITCODE -ne 0) { throw 'Xray installation failed' }
-node -e "const fs=require('node:fs'),p=require('./package.json'),d={...p.dependencies};delete d['electron-updater'];fs.writeFileSync(process.argv[1],JSON.stringify({name:'automsg-lite',version:p.version,private:true,dependencies:d}));" (Join-Path $resources 'app/package.json')
+node scripts/lite-dependencies.cjs (Join-Path $resources 'app')
 if ($LASTEXITCODE -ne 0) { throw 'Package manifest generation failed' }
 Push-Location (Join-Path $resources 'app')
 try {
-  npm install --omit=dev --no-audit --no-fund
+  npm ci --omit=dev --no-audit --no-fund --prefer-offline
   if ($LASTEXITCODE -ne 0) { throw 'Production dependency installation failed' }
 } finally { Pop-Location }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
