@@ -30,7 +30,15 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   statement(db,'INSERT INTO profiles(phone,tags,note,stage,owner) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage,owner=excluded.owner').run(phone,JSON.stringify(tags),input.note,input.stage,owner.trim());
  }
  const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
- function markRead(phone,ids){if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');if(!ids.length)return 0;const sql=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');return transaction(db,()=>{let count=0;for(const id of new Set(ids))count+=Number(sql.run(phone,id).changes);return count;});}
+ const markOne=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
+ let jsonEach=false;try{jsonEach=statement(db,"SELECT COUNT(*) AS n FROM json_each('[]')").get().n===0;}catch{}
+ const markMany=jsonEach?statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN (SELECT value FROM json_each(?))'):null;
+ function markRead(phone,ids){
+  if(!Array.isArray(ids)||ids.length>200||ids.some(id=>typeof id!=='string'||id.length>512))throw Error('已读参数无效');
+  if(!ids.length)return 0;const unique=[...new Set(ids)];if(!unique.length)return 0;
+  if(unique.length>=20&&markMany)return Number(markMany.run(phone,JSON.stringify(unique)).changes);
+  return transaction(db,()=>{let count=0;for(const id of unique)count+=Number(markOne.run(phone,id).changes);return count;});
+ }
  const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
  function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
