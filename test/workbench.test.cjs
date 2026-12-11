@@ -16,7 +16,7 @@ test('manual reply requires pause and deduplicates; stats and customer search',a
  assert.equal(s.conversation(phone).outgoing.length,1);assert.equal(s.search('Customer').length,1);assert.equal(s.stats().all.manual,1);assert.equal(s.stats().all.messages,1);assert.equal(periods(clock).lastWeek[1],periods(clock).week[0]);s.close();
 });
 
-test('statistics aggregate all periods in two prepared queries without changing results',()=>{
+test('statistics preserve all six period results using two cached prepared statements',()=>{
  const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
  const raw=new DatabaseSync(':memory:'),prepared=[];
  raw.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0)');
@@ -38,6 +38,6 @@ test('statistics aggregate all periods in two prepared queries without changing 
    const o=raw.prepare("SELECT COUNT(*) total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to);
    expected[key]={...m,manual:o.total};
   }
-  prepared.length=0;assert.deepEqual(wb.stats(),expected);assert.equal(prepared.length,2);
+  prepared.length=0;const actual=Object.fromEntries(Object.entries(wb.stats()).map(([key,row])=>[key,{...row}]));assert.deepEqual(actual,expected);assert.equal(prepared.length,2); // One cached statement per table; each is reused across six periods.
  }finally{raw.close();}
 });

@@ -22,10 +22,22 @@ const ranges=periods(statsNow);
 const messageSql="SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?";
 const outgoingSql="SELECT COUNT(*) AS total FROM outgoing WHERE created>=? AND created<? AND state='sent'";
 function legacyStats(){const result={};for(const [key,[from,to]] of Object.entries(ranges)){const m=statement(statsDb,messageSql).get(from,to),manual=statement(statsDb,outgoingSql).get(from,to).total;result[key]={messages:m.messages,customers:m.customers,automatic:m.automatic,errors:m.errors,manual};}return result;}
-const entries=Object.entries(ranges),messageUnion=entries.map(([key])=>`SELECT '${key}' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?`).join(' UNION ALL '),outgoingUnion=entries.map(([key])=>`SELECT '${key}' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'`).join(' UNION ALL ');
+const entries=Object.entries(ranges),messageUnion=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL '),outgoingUnion=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'").join(' UNION ALL ');
 function unionStats(){const m=statement(statsDb,messageUnion).all(...entries.flatMap(([,range])=>range)),o=statement(statsDb,outgoingUnion).all(...entries.flatMap(([,range])=>range)),manual=new Map(o.map(x=>[x.period,x.manual]));return Object.fromEntries(m.map(x=>[x.period,{messages:x.messages,customers:x.customers,automatic:x.automatic,errors:x.errors,manual:manual.get(x.period)}]));}
-assert.deepEqual(stats.stats(),legacyStats());assert.deepEqual(unionStats(),legacyStats());
-const timeStats=fn=>{const t=performance.now();for(let i=0;i<20;i++)fn();return +(performance.now()-t).toFixed(2);};
-const oldStatsMs=timeStats(legacyStats),newStatsMs=timeStats(()=>stats.stats()),unionStatsMs=timeStats(unionStats);
-console.log(JSON.stringify({statistics:{iterations:20,legacyCachedMs:oldStatsMs,fullScanAggregateMs:newStatsMs,indexedUnionMs:unionStatsMs,aggregateVsLegacy:+(oldStatsMs/Math.max(newStatsMs,.001)).toFixed(2),unionVsLegacy:+(oldStatsMs/Math.max(unionStatsMs,.001)).toFixed(2),periodQueries:12,aggregateQueries:2,unionQueries:2}},null,2));
+function aggregateStats(){
+ const messageFields=[],messageArgs=[],outgoingFields=[],outgoingArgs=[];
+ for(const [key,[from,to]] of entries){
+  const range='received>=? AND received<?';
+  messageFields.push('COUNT(CASE WHEN '+range+' THEN 1 END) AS '+key+'_messages','COUNT(DISTINCT CASE WHEN '+range+' THEN phone END) AS '+key+'_customers',"COALESCE(SUM(CASE WHEN "+range+" AND state='sent' THEN 1 ELSE 0 END),0) AS "+key+'_automatic',"COALESCE(SUM(CASE WHEN "+range+" AND state IN ('failed','uncertain','interrupted') THEN 1 ELSE 0 END),0) AS "+key+'_errors');
+  for(let i=0;i<4;i++)messageArgs.push(from,to);
+  outgoingFields.push("COALESCE(SUM(CASE WHEN created>=? AND created<? AND state='sent' THEN 1 ELSE 0 END),0) AS "+key+'_manual');outgoingArgs.push(from,to);
+ }
+ const [from,to]=ranges.all,m=statement(statsDb,'SELECT '+messageFields.join(',')+' FROM messages WHERE received>=? AND received<?').get(...messageArgs,from,to),o=statement(statsDb,'SELECT '+outgoingFields.join(',')+' FROM outgoing WHERE created>=? AND created<?').get(...outgoingArgs,from,to);
+ return Object.fromEntries(entries.map(([key])=>[key,{messages:m[key+'_messages'],customers:m[key+'_customers'],automatic:m[key+'_automatic'],errors:m[key+'_errors'],manual:o[key+'_manual']}]));
+}
+const normalizeStats=value=>Object.fromEntries(Object.entries(value).map(([key,row])=>[key,{...row}]));
+assert.deepEqual(normalizeStats(stats.stats()),legacyStats());assert.deepEqual(unionStats(),legacyStats());assert.deepEqual(aggregateStats(),legacyStats());
+const timeStats=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let i=0;i<50;i++)fn();return +(performance.now()-t).toFixed(2);};
+const productionMs=timeStats(()=>stats.stats()),aggregateMs=timeStats(aggregateStats),unionMs=timeStats(unionStats);
+console.log(JSON.stringify({statistics:{iterations:50,productionCachedMs:productionMs,fullScanAggregateMs:aggregateMs,indexedUnionMs:unionMs,aggregateVsProduction:+(productionMs/Math.max(aggregateMs,.001)).toFixed(2),unionVsProduction:+(productionMs/Math.max(unionMs,.001)).toFixed(2),productionStatements:2,productionExecutions:12,candidateStatements:2}},null,2));
 statsDb.close();
