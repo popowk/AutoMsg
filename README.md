@@ -31,9 +31,9 @@
 
 使用 Node.js 24。首次执行 `npm install --package-lock-only --ignore-scripts` 生成 npm 锁文件，随后执行 `npm ci`、`npm test`。已有锁文件时直接使用 npm ci。运行 `npm run benchmark` 查看局部规则及数据库基准。Mac 使用 Apple Silicon + Xcode 命令行工具，运行 `npm run build:mac`；Windows 使用 x64 + .NET Framework 4.8，运行 `npm run build:win`。输出位于 dist-lite。
 
-CI 统一生成或使用已有 npm 锁文件，作为 dependency-lock 构建附件传给双端测试、原生打包及热更新发布。打包使用相同依赖解析结果；依赖图变化纳入 ABI 校验。生成锁文件可提交至仓库，以固定跨构建版本的依赖。
+CI 统一生成或使用已有 npm 锁文件，作为 dependency-lock 构建附件传给双端测试、原生打包及热更新发布。打包使用相同依赖解析结果；依赖图变化纳入 ABI 校验。首次 main 双端验证通过后，发布任务仅提交经过测试的锁文件（普通 fast-forward push，不绕过分支保护），再触发一次固定依赖的构建；后续使用仓库锁文件，不再重复解析。
 
-GitHub Actions 双端测试、打包及解压后自检；main 自动发布。只有 Windows 正式签名和 Mac 公证均通过才发布正式版，否则为测试版。自动合并工作流仅接受本仓库所有者、automsg/ 或 feat/ 分支、双端成功且基于当前 main 的 PR，不绕过分支保护。使用 GitHub Actions 默认令牌合并后显式触发 main 构建；需仓库允许相应写权限。
+GitHub Actions 双端测试、打包及解压后自检；main 自动发布。只有 Windows 正式签名和 Mac 公证均通过才发布正式版，否则为测试版。自动合并工作流仅接受本仓库所有者、automsg/ 或 feat/ 分支、双端成功且基于当前 main 的 PR，不绕过分支保护。使用 GitHub Actions 默认令牌合并后显式触发 main 构建；需仓库允许相应写权限。每30分钟检查当前 main 是否缺少发布构建，缺失时补触发；已存在的构建（包括失败任务）不反复重试。
 
 热更新在启动及每15分钟检查，校验 SHA-256、版本、渠道及 ABI；用户确认后等待业务空闲、安全重启，失败回退。无需额外业务包签名密钥，但 SHA-256 不验证发布者身份，请保护仓库权限。内核、原生壳和依赖图变化需完整安装包升级。可选 HTTPS 下载代理，GitHub API 仍直连。清理保留当前/latest、最近4个完整正式版和2个完整测试版，保留残缺历史包、未知标签及未合并分支。
 
