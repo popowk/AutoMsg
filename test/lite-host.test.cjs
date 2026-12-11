@@ -59,3 +59,29 @@ test('standalone child accepts master key via stdin without a key file',async()=
   child.kill('SIGTERM');await exited;fs.rmSync(temp,{recursive:true,force:true});
  }
 });
+
+test('Lite hot update stages, requests idle restart, activates and rolls back invalid runtime',async()=>{
+ const {allowed,digest,createHot}=require('../src/hot-update.cjs');
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-hot-')),root=path.join(temp,'data'),key=crypto.randomBytes(32);
+ const trust={abi:'test-lite',target:'lite'},installed=require('../package.json').version;
+ const parts=installed.split('.').map(Number),next=parts.slice(0,2).concat(parts[2]+1).join('.'),broken=parts.slice(0,2).concat(parts[2]+2).join('.');
+ const src=path.join(__dirname,'../src');let offered=next,host,resolveRestart;
+ const restarted=new Promise(r=>{resolveRestart=r;});
+ function pack(v){return Buffer.from(JSON.stringify({format:2,...trust,version:v,channel:'preview',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:(v===broken&&name==='server.cjs'?Buffer.from('throw Error("broken runtime")'):fs.readFileSync(path.join(src,name))).toString('base64')}))}));}
+ const fetchImpl=async url=>{const data=pack(offered);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+offered+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:data.length,digest:digest(data)}]}])):new Response(data);};
+ try{
+  host=await start({root,key,port:0,trust,fetchImpl,onRestart:resolveRestart});
+  assert.equal(host.version,installed);
+  assert.match((await host.check()).state,/等待空闲/);
+  let timer;try{await Promise.race([restarted,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('restart timeout')),10000);})]);}finally{clearTimeout(timer);}
+  assert.equal(fs.existsSync(path.join(root,'.running')),false);host=null;
+  host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
+  assert.equal((await fetch(host.url+'/api/auth')).ok,true);
+  await host.close();host=null;offered=broken;
+  const hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl});
+  assert.equal((await hot.check(next,'preview')).state,'staged');
+  host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
+  assert.equal((await fetch(host.url+'/api/auth')).ok,true);
+  assert.match((await host.check()).state,/最新版/);
+ }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
+});
