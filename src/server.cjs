@@ -11,6 +11,7 @@ const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
+const {createLan,interfaces}=require('./lan.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
@@ -47,7 +48,7 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron'}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -68,7 +69,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   let activeRequests=0,lastActivity=0,portableBusy=false;
-  const server = http.createServer(async (req,res) => {
+  let lan;
+  const handle=async (req,res) => {
     const isStream=req.url?.startsWith('/api/events?');if(!isStream){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -76,6 +78,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
     try {
+      const local=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
+      const lanRequest=bindHost==='127.0.0.1'&&!loopback(req.socket.localAddress);
+      if(lanRequest&&(!lan?.allows(req)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
       if(req.url==='/webhook/gateway'){
         if(req.method!=='POST')return json(res,405,{error:'仅 POST'});
         const raw=await rawBody(req);
@@ -94,9 +99,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!accounts.receive(raw,req.headers['x-hub-signature-256']))return json(res,403,{error:'签名无效'});
         return json(res,200,{ok:true});
       }
-      const actualPort = server.address().port;
+      const actualPort = req.socket.localPort;
       const host = req.headers.host || '';
-      const validHosts = ['localhost',...reachableAddresses()].map(x=>x+':'+actualPort);
+      const validHosts = (lanRequest?[req.socket.localAddress]:['localhost',...reachableAddresses()]).map(x=>x+':'+actualPort);
       if (!validHosts.includes(host)) return json(res,403,{error:'无效访问地址'});
       const url = new URL(req.url,'http://'+host);
       if (url.origin !== 'http://'+host) return json(res,403,{error:'无效请求'});
@@ -143,6 +148,16 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
       }
+      if(route==='/api/lan-settings'&&bindHost==='127.0.0.1'){
+        if(method==='GET'){const value=lan.status();return json(res,200,local?{...value,editable:true}:{enabled:value.enabled,state:value.state,url:value.url,port:value.port,editable:false,interfaces:[]});}
+        if(method==='POST'){
+          if(!local)return json(res,403,{error:'请在本机管理页修改局域网设置'});
+          const {enabled,name,address}=await body(req);
+          if(typeof enabled!=='boolean'||(enabled&&!interfaces(networkInterfaces).some(x=>x.name===name&&x.address===address)))return json(res,400,{error:'请选择当前可用的局域网网卡'});
+          save({...config,lan:enabled?{enabled,name,address}:{enabled:false}});
+          await lan.reconcile();return json(res,200,{...lan.status(),editable:true});
+        }
+      }
       const accountId=url.searchParams.get('account')||'';
       const account=accountId?accounts.find(accountId):null;
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
@@ -180,7 +195,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget);void Promise.resolve().then(requestUpdate).catch(()=>{});return ok(result);}
-      if(method==='GET' && route==='/api/status') return ok({version,addresses:reachableAddresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
+      if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
       if(method==='GET'&&route==='/api/accounts')return ok({accounts:accounts.list()});
@@ -313,16 +328,19 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(!res.headersSent) json(res,400,{error:'请求失败，请检查输入或本地配置'});
       else res.end();
     }
-  });
+  };
+  const server=http.createServer(handle);
+  if(bindHost==='127.0.0.1')lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
   server.requestTimeout=30000;
   const cleanup=()=>{if(activeRequests===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
-  server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
+  const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
+  server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
-    server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
+    server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};
 }
 module.exports={createServer,addresses};

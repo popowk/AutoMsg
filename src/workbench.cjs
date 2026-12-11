@@ -3,10 +3,10 @@ const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
 const {number,lid}=require('./message-address.cjs');
 function periods(clock=Date.now()){
- const d=new Date(clock);d.setHours(0,0,0,0);
- const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
- const week=shift(d,-((d.getDay()+6)%7));
- return {all:[0,clock+1],today:[+d,clock+1],week:[week,clock+1],lastWeek:[shift(week,-7),week],month:[+new Date(d.getFullYear(),d.getMonth(),1),clock+1],lastMonth:[+new Date(d.getFullYear(),d.getMonth()-1,1),+new Date(d.getFullYear(),d.getMonth(),1)]};
+ const offset=8*3600000,d=new Date(clock+offset);
+ const day=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())-offset,week=day-((d.getUTCDay()+6)%7)*86400000;
+ const month=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)-offset,lastMonth=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,1)-offset;
+ return {all:[0,clock+1],today:[day,clock+1],week:[week,clock+1],lastWeek:[week-7*86400000,week],month:[month,clock+1],lastMonth:[lastMonth,month]};
 }
 function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");

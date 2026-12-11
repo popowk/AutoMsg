@@ -18,8 +18,8 @@ function validateNotification(input,previous={}){
 }
 function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',desktop:s?.desktop===true,silent:s?.silent!==false};}
 function payload(message,format){
- const data={event:'whatsapp.inbound',account_id:message.account||'',customer_name:message.name,customer_phone:message.phone,message_id:message.id,message:message.body,received_at:message.received?new Date(message.received).toISOString():null};
- const text=[message.test?'AutoMsg · 通知测试':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_id||'默认'),'客户：'+data.customer_name,'号码：'+data.customer_phone,'时间：'+(data.received_at||'-'),'内容：'+(data.message||'非文本消息')].join('\n');
+ const data={event:'whatsapp.inbound',account_id:message.account||'',customer_name:message.name,customer_phone:message.phone,message_id:message.id,message:message.body,received_at:message.received?new Date(new Date(message.received).getTime()+8*3600000).toISOString().replace('Z','+08:00'):null};
+ const text=[message.test?'AutoMsg · 通知测试':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_id||'默认'),'客户：'+data.customer_name,'号码：'+data.customer_phone,'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(data.message||'非文本消息')].join('\n');
  if(format==='dingtalk'){
   let content=text;while(Buffer.byteLength(content,'utf8')>19000)content=content.slice(0,Math.floor(content.length*0.9));return {msgtype:'text',text:{content},at:{isAtAll:false}};
  }
