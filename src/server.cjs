@@ -20,7 +20,7 @@ const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
-const {validateSpeech,publicSpeech}=require('./speech.cjs');
+const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -231,6 +231,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
+      if(method==='POST'&&route==='/api/speech-test'){
+        const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
+        try{return ok(await testSpeech(settings));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
+      }
+      if(method==='POST'&&route==='/api/speech-retry'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {phone,id}=await body(req);if(typeof phone!=='string'||typeof id!=='string'||!id||id.length>256)return json(res,400,{error:'无效消息'});
+        try{return ok(await service().retryVoice(phone,id));}catch(e){return json(res,400,{error:['请先启用语音识别','该消息不能重新识别','消息处理中，请稍后重试','服务正在关闭或更新','重新识别失败，请检查识别服务或语音附件'].includes(e.message)?e.message:'重新识别失败'});}
+      }
       if(method==='POST'&&route==='/api/speech'){
         const next=validateSpeech(await body(req),config.speech||{});save({...config,speech:next});return ok(publicSpeech(next));
       }
