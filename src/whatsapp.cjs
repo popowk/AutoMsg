@@ -55,7 +55,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   let running=false,notifying=false,closed=false,dbClosed=false,compiled,ruleSource;
   const active=new Set(),limit=Math.max(1,Math.min(3,Number.isInteger(parallel)?parallel:3));
   function matcher(){const rules=getRules();if(rules!==ruleSource||!compiled){ruleSource=rules;compiled=compileRules(rules);}return compiled;}
-  db.exec("CREATE INDEX IF NOT EXISTS messages_pending ON messages(received,id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS messages_received ON messages(received); CREATE INDEX IF NOT EXISTS messages_cooldown ON messages(phone,received) WHERE state IN ('sent','sending','uncertain'); CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(message_id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS contacts_updated ON contacts(updated DESC,phone)");
+  db.exec("CREATE INDEX IF NOT EXISTS messages_pending_order ON messages(received) WHERE state='pending'; DROP INDEX IF EXISTS messages_pending; CREATE INDEX IF NOT EXISTS messages_received ON messages(received); CREATE INDEX IF NOT EXISTS messages_cooldown ON messages(phone,received) WHERE state IN ('sent','sending','uncertain'); CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(message_id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS contacts_updated ON contacts(updated DESC,phone)");
   const queueNotification=statement(db,"INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
   const finish=()=>{if(closed&&!running&&!active.size&&!notifying&&!workbench.active()&&!dbClosed){dbClosed=true;db.close();}};
   async function notify(){
@@ -63,7 +63,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
     try{
       for(;;){
         if(closed)break;
-        const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.id LIMIT 1").get();
+        const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.rowid LIMIT 1").get();
         if(!m)break;
         const settings=getNotification();
         const mark=(state,error='')=>{statement(db,'UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
@@ -98,7 +98,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         const current=state&&state.account===s?.phone?rules.find(state.ruleId):null;
         const continuation=state&&current?advance(current,state,m.body,now()):null;
         if(existing&&!continuation)clearFlow.run(m.phone);
-        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:rules.match(m.body,{clock:now(),first:!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND id<?)) LIMIT 1').get(m.phone,m.received,m.received,m.id)});
+        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:rules.match(m.body,{clock:now(),first:!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND rowid<?)) LIMIT 1').get(m.phone,m.received,m.received,m.seq)});
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',match?.intent||'');return;
@@ -140,7 +140,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
       while(!closed&&active.size<limit){
         const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
         const excluded=[...active];while(excluded.length<3)excluded.push('');
-        const m=statement(db,"SELECT * FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) ORDER BY received,id LIMIT 1").get(...excluded);
+        const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) ORDER BY received,rowid LIMIT 1").get(...excluded);
         if(!m)break;
         let task;
         try{task=processMessage(m,s);}
