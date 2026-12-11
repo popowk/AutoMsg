@@ -25,7 +25,7 @@ function extract(event,session){
  const sender=fromJid(p.from,'c.us');if(!sender||!Number.isFinite(Number(p.timestamp)))return [];
  const file=p.hasMedia?mediaPath(p.media?.url):'',body=String(p.body||'');
  const attachment=file?{provider:'gateway',path:file,mime:String(p.media?.mimetype||'application/octet-stream').slice(0,100),name:String(p.media?.filename||'attachment').slice(0,120),caption:body.slice(0,4096)}:null;
- return [{id:p.id.slice(0,256),from:sender,name:String(p._data?.notifyName||sender).slice(0,200),text:body.slice(0,8192),timestamp:Number(p.timestamp)*1000,...(attachment?{attachment}:{})}];
+ return [{id:p.id.slice(0,256),from:sender,name:String(p._data?.notifyName||sender).slice(0,200),text:body.slice(0,8192),timestamp:Number(p.timestamp)*1000,phoneNumber:require('./customer-attribution.cjs').phoneFromJid(p.from),referral:require('./customer-attribution.cjs').referral(p.referral||p._data?.referral)||require('./customer-attribution.cjs').nativeReferral(p._data?.message),...(attachment?{attachment}:{})}];
 }
 async function call(g,path,options={},fetchImpl=globalThis.fetch){
  const headers={'X-Api-Key':g.key,...options.headers};
