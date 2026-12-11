@@ -58,3 +58,20 @@ const inboxTime=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let 
 const inboxBench=inboxCases.map(args=>({case:args[0]?'text-search':args[4]?'unread-only':'default-list',indexedCorrelatedMs:inboxTime(()=>inbox.search(...args)),groupedCteMs:inboxTime(()=>cteSearch(...args))}));
 console.log(JSON.stringify({inboxSearch:{contacts:10000,messages:20000,iterations:50,cases:inboxBench}},null,2));
 inboxDb.close();
+
+const markDb=new DatabaseSync(':memory:');
+markDb.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0); CREATE INDEX messages_unread ON messages(phone,unread)');
+const markPhone='p00000',markInsert=markDb.prepare('INSERT INTO messages(id,phone,unread) VALUES(?,?,1)');
+markDb.exec('BEGIN');for(let i=0;i<20000;i++)markInsert.run('m'+String(i).padStart(5,'0'),'p'+String(i%100).padStart(5,'0'));markDb.exec('COMMIT');
+const markIds=Array.from({length:200},(_,i)=>'m'+String(i*100).padStart(5,'0'));
+const markOne=statement(markDb,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
+const markJson=statement(markDb,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN (SELECT value FROM json_each(?))');
+const markFixed=statement(markDb,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN ('+Array(200).fill('?').join(',')+')');
+const resetMarks=statement(markDb,'UPDATE messages SET unread=1 WHERE phone=? AND id IN (SELECT value FROM json_each(?))');
+function markLoop(ids){markDb.exec('BEGIN IMMEDIATE');try{let n=0;for(const id of ids)n+=markOne.run(markPhone,id).changes;markDb.exec('COMMIT');return n;}catch(e){markDb.exec('ROLLBACK');throw e;}}
+function markJsonBulk(ids){return markJson.run(markPhone,JSON.stringify(ids)).changes;}
+function markFixedBulk(ids){return markFixed.run(markPhone,...ids,...Array(200-ids.length).fill(null)).changes;}
+function timeMark(fn,ids){for(let i=0;i<5;i++){resetMarks.run(markPhone,JSON.stringify(ids));assert.equal(fn(ids),ids.length);}const t=performance.now();for(let i=0;i<50;i++){resetMarks.run(markPhone,JSON.stringify(ids));assert.equal(fn(ids),ids.length);}return +(performance.now()-t).toFixed(2);}
+const markBench=[1,20,200].map(size=>{const ids=markIds.slice(0,size);return {selected:size,loopMs:timeMark(markLoop,ids),jsonBulkMs:timeMark(markJsonBulk,ids),fixedBulkMs:timeMark(markFixedBulk,ids)};});
+console.log(JSON.stringify({markRead:{iterations:50,markBench}},null,2));
+markDb.close();
