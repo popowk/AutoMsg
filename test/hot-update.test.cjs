@@ -51,3 +51,23 @@ test('activated runtime startup rejection restores packaged runtime without redo
   h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'current');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('Lite accepts only its own release artifact and target even with matching ABI',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-hot-'));
+ const electron=pack('0.1.2'),lite=Buffer.from(JSON.stringify({...JSON.parse(electron),target:'lite'}));
+ const liteTrust={abi:'abi',target:'lite'};
+ assert.throws(()=>verify(electron,liteTrust,digest(electron)),/Incompatible/);
+ assert.throws(()=>verify(lite,trust,digest(lite)),/Incompatible/);
+ assert.equal(verify(lite,liteTrust,digest(lite)).target,'lite');
+ const records=[['AutoMsg-0.1.2-hot.json',electron],['AutoMsg-Lite-0.1.2-hot.json',lite]].map(([name,data])=>({name,state:'uploaded',size:data.length,digest:digest(data)}));
+ let urls=[],offerLite=false;
+ const fetchImpl=async url=>{urls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:offerLite?records:records.slice(0,1)}]));return new Response(url.includes('AutoMsg-Lite-')?lite:electron);};
+ try{
+  const h=createHot({root,trust:liteTrust,installed:'0.1.1',fetchImpl});
+  assert.equal((await h.check('0.1.1','preview')).state,'full_required');
+  assert.equal(urls.length,1);offerLite=true;
+  assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.match(urls.at(-1),/AutoMsg-Lite-0\.1\.2-hot\.json$/);
+  assert.equal(h.boot().trial,true);h.healthy();
+  assert.equal(createHot({root,trust:liteTrust,installed:'0.1.1',fetchImpl}).boot().version,'0.1.2');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
