@@ -487,7 +487,7 @@ async function previewFile(url,name){
  }catch(err){if(stillCurrent())throw err;}finally{if(previewController===controller)previewController=null;}
 }
 $('preview-close').onclick=resetPreview;
-$('preview-dialog').onclose=()=>{if(!$('preview-dialog').open)resetPreview();};
+$('preview-dialog').oncancel=e=>{e.preventDefault();resetPreview();};
 async function loadBackups(preloaded){
  const current=snapshot(),result=preloaded??await api('backups');if(!isCurrent(current))return;
  const root=$('backup-list');root.replaceChildren();
