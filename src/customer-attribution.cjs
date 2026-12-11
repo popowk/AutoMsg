@@ -21,7 +21,7 @@ function country(value){
 const clean=(v,n=256)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,n):'';
 function referral(value){
  if(!value||typeof value!=='object')return null;
- const type=clean(value.source_type||value.sourceType,32).toLowerCase(),clickId=clean(value.ctwa_clid||value.ctwaClid,1024);
+ const type=clean(value.source_type||value.sourceType||value.type,32).toLowerCase(),clickId=clean(value.ctwa_clid||value.ctwaClid||value.clickId,1024);
  const sourceId=clean(value.source_id||value.sourceId,128);
  const opaque=!!value.ctwaPayload;
  if(!['ad','post'].includes(type)&&!clickId&&!opaque)return null;
@@ -36,7 +36,6 @@ function nativeReferral(content){
  }
  return null;
 }
-function stored(value){try{return referral(JSON.parse(value));}catch{return null;}}
 function attribution(row){
  const info=country(row.phone_number||row.phone);
  let source=null;try{const x=JSON.parse(row.referral||'null');if(x&&['ad','post'].includes(x.type))source=x;}catch{}
