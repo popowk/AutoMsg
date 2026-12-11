@@ -40,3 +40,18 @@ test('native disposes a transport that finishes starting after close',async()=>{
  const n=createNative({root,load:async()=>lib,network});
  try{const pending=n.start('12345');await ready;n.close();finish({close:()=>closed++});await pending;assert.equal(closed,1);assert.equal(started,0);}finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('closed VLESS bridge reconnects even without a socket close event',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-bridge-watch-')),timers=new Map(),transports=[],sockets=[];
+ let seq=0;
+ const lib={default:()=>{const ev=new EventEmitter(),socket={ev,ended:0,end(){this.ended++;}};sockets.push(socket);return socket;},useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
+ const n=createNative({root,load:async()=>lib,network:()=>{const t={closed:false,close(){this.closed=true;}};transports.push(t);return t;},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const run=async delay=>{assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;assert.equal(t.delay,delay);timers.delete(id);t.fn();await new Promise(r=>setImmediate(r));};
+ try{
+  await n.action('12345','start');sockets[0].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'WORKING');
+  transports[0].closed=true;await run(5000);assert.equal(sockets[0].ended,1);assert.equal(n.status('12345').state,'RECONNECTING');
+  sockets[0].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'RECONNECTING');
+  await run(2000);assert.equal(transports.length,2);sockets[1].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'WORKING');
+  n.stop('12345');assert.equal(transports[1].closed,true);assert.equal(timers.size,0);
+ }finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
+});
