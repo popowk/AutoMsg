@@ -46,3 +46,17 @@ test('reconnect retries transient initialization failure and respects retry limi
   assert.equal(engine.canConfigure('12345'),true);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native resolves cached LID numbers on reconnect and incoming messages without replacing routing ID',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lid-')),ev=new EventEmitter(),rows=[],mapped=[];
+ const store={getPNForLID:async id=>id==='123456789@lid'?'60123456789@s.whatsapp.net':null};
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},signalRepository:{lidMapping:store}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:(_id,m)=>rows.push(...m),unknownPhones:()=>['lid:123456789'],onPhoneMapping:(...args)=>mapped.push(args)});
+ try{
+  await engine.start('12345');ev.emit('connection.update',{connection:'open'});await new Promise(r=>setImmediate(r));
+  assert.deepEqual(mapped[0],['12345','lid:123456789','60123456789']);
+  ev.emit('messages.upsert',{type:'notify',messages:[{key:{id:'a',fromMe:false,remoteJid:'123456789@lid'},messageTimestamp:1800000000,message:{conversation:'hi'}}]});await new Promise(r=>setImmediate(r));assert.equal(rows[0].from,'lid:123456789');
+  ev.emit('lid-mapping.update',{lid:'987654321@lid',pn:'919876543210@s.whatsapp.net'});
+  assert.deepEqual(mapped.at(-1),['12345','lid:987654321','919876543210']);const before=mapped.length;engine.stop('12345');ev.emit('lid-mapping.update',{lid:'987654321@lid',pn:'919876543210@s.whatsapp.net'});assert.equal(mapped.length,before);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
