@@ -92,6 +92,6 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    return await readAttachment(stream,asset.mime,asset.name);
   }finally{s.busy--;}
  }
- return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED'].includes(s.state);},idle:()=>[...sessions.values()].every(s=>!s.busy),close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
+ return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
 }
 module.exports={createNative,parse,jid};
