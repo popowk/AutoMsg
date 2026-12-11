@@ -80,3 +80,13 @@ test('configuration workspaces mark unsaved settings and guard refresh and dupli
  assert.match(js,/function connectionState\(s\)/);
  assert.match(css,/\.form-state\.is-dirty/);
 });
+
+test('account switches protect local form edits and disable stale workspaces after failed loads',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['account-load-error','retry-account-load','stats-account-label','media-kind-filter','profile-save-state'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.match(js,/!accountLoadFailed&&hasAccountUnsavedWork\(\)&&!confirm/);
+ assert.match(js,/\$\('dashboard'\)\.inert=accountLoadFailed/);
+ assert.match(js,/if\(!isCurrent\(current\)\|\|phone!==selectedCustomer\)return;profileDirty=false/);
+ assert.match(js,/if\(await choose\(a.phone\)\)\{tab\('inbox'\)/);
+ assert.match(css,/\.account-load-error:not\(\[hidden\]\)\+#dashboard\{display:none\}/);
+});
