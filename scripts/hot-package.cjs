@@ -7,7 +7,9 @@ if(target!=='lite')throw Error('Invalid update target');
 const source=name=>fs.readFileSync(name,'utf8').replace(/\r\n/g,'\n');
 const shared=[source('src/engine-loader.cjs'),source('src/hot-update.cjs'),source('src/proxy.cjs'),source('src/proxy-transport.cjs'),source('src/xray-client.cjs'),source('src/vless.cjs'),source('scripts/xray-release.cjs')];
 const dependencies={...pkg.dependencies};delete dependencies['electron-updater'];
-const compatibility=['lite',24,dependencies,source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),source('lite/windows/Program.cs'),source('scripts/build-lite-win.ps1'),...shared];
+const {graph}=require('./lite-dependencies.cjs');
+const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+const compatibility=['lite',24,dependencies,graph(lock),source('scripts/lite-dependencies.cjs'),source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),source('lite/windows/Program.cs'),source('scripts/build-lite-win.ps1'),...shared];
 const abi=crypto.createHash('sha256').update(JSON.stringify(compatibility)).digest('hex');
 const trust={abi,target};
 if(mode==='prepare'){
