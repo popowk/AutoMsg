@@ -43,7 +43,7 @@ test('older conversation request cannot render after a later request starts for 
 });
 
 test('manual retry reuses request identity across lost responses and account switches',async()=>{
- const code=extract('const manualRequests=new Map();',"$('check-account').onclick");
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
  const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},error:{textContent:''}},button={disabled:false};
  let n=0;
  const setup=new Function('controls','requests','random',`
@@ -64,7 +64,7 @@ test('manual retry reuses request identity across lost responses and account swi
 });
 
 test('pending manual IDs survive reload without storing customer addresses or message text',async()=>{
- const code=extract('const manualRequests=new Map();',"$('check-account').onclick");
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
  const setup=new Function('sessionStorage','random',`
   const $=()=>({}),action=fn=>fn,crypto={getRandomValues:random};
