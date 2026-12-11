@@ -149,7 +149,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!value.tables||!Array.isArray(value.rules))throw Error('备份格式不兼容');
     let phone,file;
     do{phone='98'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');file=path.join(dataDir,'messages-'+phone+'.sqlite');}while(find(phone)||fs.existsSync(file)||fs.existsSync(file+'-wal')||fs.existsSync(file+'-shm')||fs.existsSync(path.join(dataDir,'backups',phone)));
-    const backupRoot=path.join(dataDir,'backups',phone);
+    const backupRoot=path.join(dataDir,'backups',phone),hadBackupParent=fs.existsSync(path.dirname(backupRoot));
     const account={phone,kind:'native',label:String(value.source.label||'迁移账号').trim().slice(0,100)||'迁移账号',legacy:false,archived:true,enabled:false,nativeRunning:false,networkProxy:'',proxyProfile:'',rules:[]};
     let instance,result;
     try{
@@ -160,6 +160,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     }catch(e){
       instance?.close();
       for(const p of [file,file+'-wal',file+'-shm',backupRoot])try{fs.rmSync(p,{recursive:true,force:true});}catch{}
+      if(!hadBackupParent)try{fs.rmdirSync(path.dirname(backupRoot));}catch{}
       throw e;
     }
     onChange(phone);
