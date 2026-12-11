@@ -311,6 +311,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         service().pause(phone,paused);return ok({ok:true});
       }
       if(method==='GET' && route==='/api/rules') return ok({rules:currentRules});
+      if(method==='POST'&&route==='/api/rule-delete'){
+        const {id}=await body(req);
+        if(typeof id!=='string'||!id||id.length>512)return json(res,400,{error:'无效规则编号'});
+        const latest=accountId?accounts.find(accountId)?.rules:config.rules;
+        if(!latest)return json(res,404,{error:'账号不存在'});
+        const next=latest.filter(r=>r.id!==id);
+        if(next.length!==latest.length){if(accountId)accounts.setRules(accountId,next);else save({...config,rules:next});}
+        return ok({ok:true,deleted:next.length!==latest.length});
+      }
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
         const validated=validateRules(rules);const available=new Set(account?service().media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id))))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
