@@ -279,7 +279,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return ok({rules:validateRules(rules)});}
       if(method==='GET'&&route==='/api/conversation'){
-        const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1'):null;
+        const pending=url.searchParams.get('pending')||'';
+        const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
+        const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids):null;
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media-file'){
