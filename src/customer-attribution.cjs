@@ -14,7 +14,7 @@ function country(value){
   const nanp={'242':'BS','246':'BB','264':'AI','268':'AG','284':'VG','340':'VI','345':'KY','441':'BM','473':'GD','649':'TC','658':'JM','664':'MS','670':'MP','671':'GU','684':'AS','721':'SX','758':'LC','767':'DM','784':'VC','787':'PR','809':'DO','829':'DO','849':'DO','868':'TT','869':'KN','876':'JM','939':'PR'};
   const region=nanp[phone.slice(1,4)];if(region)list=[region];
  }
- if(code==='7'&&phone[1]==='7')list=['KZ'];else if(code==='7'&&['9','8','4','3'].includes(phone[1]))list=['RU'];
+ if(code==='7'&&['6','7'].includes(phone[1]))list=['KZ'];else if(code==='7'&&['9','8','4','3'].includes(phone[1]))list=['RU'];
  const names=list.filter(x=>x!=='001').map(x=>display.of(x));
  return {number:'+'+phone,country:names.length===1?names[0]:names.length?'共享区号（+'+code+'）': '',callingCode:code?'+'+code:''};
 }
@@ -38,7 +38,7 @@ function nativeReferral(content){
 }
 function attribution(row){
  const info=country(row.phone_number||row.phone);
- let source=null;try{const x=JSON.parse(row.referral||'null');if(x&&['ad','post'].includes(x.type))source=x;}catch{}
+ let source=null;try{const x=JSON.parse(row.referral||'null');source=referral(x);}catch{}
  return {...row,...info,source:source?.type||'unknown',ad:source};
 }
 module.exports={digits,phoneFromJid,country,referral,nativeReferral,attribution};
