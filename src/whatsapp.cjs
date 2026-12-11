@@ -111,6 +111,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function processIncoming(m,s){
     const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?audioAsset(m.attachment):null;
     if(!asset)return processMessage(m,s);
+    if(!m.received||m.received>now()+60000||now()-m.received>=86400000){update.run('expired','','','','',m.id);onChange();return;}
     return (async()=>{
       let text;
       try{
@@ -118,7 +119,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(closed||isDraining())return;
         // Do not send audio to a provider changed or disabled during the download.
         if(getSpeech()!==speech||getSettings()?.archived){update.run('unsupported','','','','语音识别配置已变更',m.id);onChange();return;}
-        text=await transcribe(speech,audio,fetchImpl);
+        text=await transcribe(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl);
       }catch{
         if(closed||isDraining())return;
         update.run('failed','','','','语音识别失败，请查看语音或人工回复',m.id);onChange();return;
@@ -128,6 +129,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(text,m.id);
       onChange();
       if(closed||isDraining())return;
+      if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
       return processMessage({...m,body:text},getSettings());
     })();
   }
