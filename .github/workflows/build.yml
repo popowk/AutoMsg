@@ -32,6 +32,8 @@ jobs:
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
       - run: npm run benchmark
+      - name: Verify release cleanup protections
+        run: python3 -m unittest discover -s test -p 'test_cleanup.py'
       - name: Sign, package and verify extracted macOS Lite ZIP
         id: package
         timeout-minutes: 30
@@ -122,7 +124,9 @@ jobs:
               test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
               gh release upload "$tag" "${files[@]}" --clobber
             else
-              echo "Already published."
+              test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
+              echo "Already published; retry safe cleanup."
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           else
