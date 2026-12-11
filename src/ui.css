@@ -58,3 +58,24 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 
 /* Keep account selection in the header, account creation in management only. */
 #dashboard{grid-template-rows:1fr}#nav{grid-row:1}[data-panel]{grid-row:1;margin-top:22px}.header-account{display:flex;align-items:center;min-width:0}.header-account select{width:clamp(110px,16vw,240px);text-overflow:ellipsis}.top-actions{min-width:0}.top-actions select{max-width:100%}#new-account{margin:0} @media(max-width:760px){[data-panel]{margin-top:14px}.header-account select{width:clamp(86px,25vw,150px);padding:5px 7px}.top-actions .theme-control select{min-width:0;max-width:90px;font-size:12px}.topbar{gap:5px}.brand-mark{display:none}} @media(max-width:420px){.brand h1{font-size:13px}.top-actions{gap:3px}.header-account select{width:95px}.top-actions #logout{font-size:11px;padding:5px}}
+
+/* Task-focused workspaces: smaller windows show either customers or chat. */
+.managed-accounts{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;margin-bottom:4px}
+.managed-account{flex:0 0 auto;display:grid;gap:3px;min-width:145px;max-width:240px;text-align:left;padding:10px 12px;background:var(--surface);border:1px solid var(--border);overflow-wrap:anywhere}
+.managed-account strong{font-weight:650}.managed-account small{font-size:11px}.managed-account[aria-pressed=true]{border-color:var(--accent);background:var(--selected)}
+.account-heading{margin-bottom:12px}.account-actions{align-items:center}.account-actions #archive-account,.account-actions #delete-account{margin:0}
+.conversation-heading{align-items:center}#conversation-back{font-size:12px;flex:none;min-height:32px;padding:4px 8px;color:var(--muted)}
+#chat-history{scrollbar-gutter:stable;max-height:clamp(180px,55vh,700px);padding:8px 4px}
+#manual-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#manual-text{grid-column:1/-1;width:100%;min-height:54px;max-height:220px;resize:vertical}
+#manual-media{width:100%;min-width:0}#manual-form button{min-width:76px}
+#reply-tools{margin-bottom:0}#reply-hint{font-size:12px;margin:6px 0 0}
+.recent-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 8px}
+.recent-message{display:grid;gap:4px;width:100%;text-align:left;padding:10px 8px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent}
+.recent-message:last-child{border-bottom:0}.recent-message:hover:not(:disabled){background:var(--subtle)}
+.recent-message-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.recent-message-head strong{overflow-wrap:anywhere;min-width:0;font-size:13px}.recent-time{flex:none;font-size:11px}.recent-body{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+#contacts-empty{padding:16px 4px}
+#rule-save-state.is-dirty{color:var(--accent);font-weight:650}.rules-header{position:sticky;top:var(--header);z-index:4;padding:8px 0;background:var(--surface);border-bottom:1px solid var(--border)}
+@media(min-width:1001px){.rules-sidebar{position:sticky;top:calc(var(--header) + 75px)}}
+@media(max-width:1000px){#inbox-workspace:not(.has-conversation) .chat-pane{display:none}#inbox-workspace.has-conversation .customer-pane{display:none}#contacts{max-height:calc(100dvh - 265px);min-height:100px}#chat-history{max-height:calc(100dvh - 345px);min-height:140px}.inbox-layout{gap:0}.customer-pane,.chat-pane{min-height:0}#conversation-title{font-size:14px}}
+@media(max-width:760px){.rules-header{position:static}.managed-account{min-width:130px}.recent-time{white-space:normal}.conversation-heading{gap:6px}.conversation-heading .conversation-identity{min-width:100px}.account-heading .account-actions button{min-height:32px;font-size:12px}.topbar .top-actions{gap:5px}#chat-history{max-height:calc(100dvh - 365px)}}
