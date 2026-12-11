@@ -118,7 +118,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
         return res.end(fs.readFileSync(path.join(__dirname,name)));
       }
-      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress),version,bootId});
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress),version,bootId,...(authed?{update:getUpdate()}:{})});
       if(method==='POST' && route==='/api/setup') {
         if(config.password || settingUp || !loopback(req.socket.remoteAddress)) return json(res,403,{error:'请在本机首次设置密码'});
         settingUp=true;
