@@ -18,11 +18,23 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1; CREATE INDEX IF NOT EXISTS outgoing_sent ON outgoing(created) WHERE state=\'sent\'');
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  let active=0;
- function conversation(phone,compact=false,pendingIds=[]){
+ function readConversation(phone,compact){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
-  const outgoing=statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone);
-  const data={customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...((a?.kind==='audio'||/^audio\//i.test(a?.mime||''))?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
+  const outgoing=statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200').all(phone);
+  return {customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...((a?.kind==='audio'||/^audio\//i.test(a?.mime||''))?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
+ }
+ // Cache one compact conversation per account connection, not full attachment envelopes.
+ // Pending reply lookups stay separate and are scoped to the requested customer.
+ let compactPhone=null,compactRows=null;
+ function conversation(phone,compact=false,pendingIds=[]){
+  let data;
+  if(compact){
+   if(compactPhone!==phone||!compactRows){compactPhone=phone;compactRows=cachedQuery(db,()=>readConversation(phone,true));}
+   data=structuredClone(compactRows());
+  }else data=readConversation(phone,false);
+  if(!data)return null;
+  const {outgoing}=data;
   // Recover only explicitly supplied request IDs, scoped to this customer and database.
   if(Array.isArray(pendingIds)&&pendingIds.length<=64){
    const visible=new Set(outgoing.map(row=>row.id)),ids=[...new Set(pendingIds)].filter(id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)&&!visible.has(id));
