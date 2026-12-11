@@ -7,7 +7,7 @@ if(!['electron','lite'].includes(target))throw Error('Invalid update target');
 const source=name=>fs.readFileSync(name,'utf8').replace(/\r\n/g,'\n');
 const shared=[source('src/engine-loader.cjs'),source('src/hot-update.cjs'),source('src/proxy.cjs'),source('src/proxy-transport.cjs')];
 const dependencies={...pkg.dependencies};delete dependencies['electron-updater'];
-const compatibility=target==='lite'?['lite',24,dependencies,source('scripts/lite-host.cjs'),...shared]:[pkg.dependencies,pkg.devDependencies,pkg.build,source('src/main.cjs'),...shared];
+const compatibility=target==='lite'?['lite',24,dependencies,source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),...shared]:[pkg.dependencies,pkg.devDependencies,pkg.build,source('src/main.cjs'),...shared];
 const abi=crypto.createHash('sha256').update(JSON.stringify(compatibility)).digest('hex');
 const trust=target==='lite'?{abi,target}:{abi};
 if(mode==='prepare'){
