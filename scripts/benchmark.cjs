@@ -41,3 +41,20 @@ const timeStats=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let 
 const legacyMs=timeStats(legacyStats),productionMs=timeStats(()=>stats.stats()),aggregateMs=timeStats(aggregateStats),unionMs=timeStats(unionStats);
 console.log(JSON.stringify({statistics:{iterations:50,legacyCachedMs:legacyMs,productionIndexedUnionMs:productionMs,fullScanAggregateMs:aggregateMs,indexedUnionReferenceMs:unionMs,productionSpeedupVsLegacy:+(legacyMs/Math.max(productionMs,.001)).toFixed(2),aggregateSpeedVsLegacy:+(legacyMs/Math.max(aggregateMs,.001)).toFixed(2),productionStatements:2,productionExecutions:2,legacyStatements:2,legacyExecutions:12}},null,2));
 statsDb.close();
+
+const inboxDb=new DatabaseSync(':memory:');
+inboxDb.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0); CREATE TABLE leads(phone TEXT PRIMARY KEY,level TEXT NOT NULL DEFAULT 'normal',fields TEXT NOT NULL DEFAULT '[]',completed INTEGER NOT NULL DEFAULT 0)");
+const inboxNow=Date.now(),inbox=createWorkbench(inboxDb,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>inboxNow,media:{get:()=>null}});
+const addContact=inboxDb.prepare('INSERT INTO contacts(phone,name,intent,paused,updated) VALUES(?,?,?,?,?)'),addMessage=inboxDb.prepare('INSERT INTO messages(id,phone,received,state,unread) VALUES(?,?,?,?,?)');
+inboxDb.exec('BEGIN');
+for(let i=0;i<10000;i++)addContact.run('p'+String(i).padStart(5,'0'),'Customer '+i,'intent '+(i%20),0,inboxNow-(i%1000)*1000);
+for(let i=0;i<20000;i++)addMessage.run('i'+i,'p'+String(i%10000).padStart(5,'0'),inboxNow-(i%180)*86400000,'disabled',i%3===0?1:0);
+inboxDb.exec('COMMIT');
+const inboxSql="WITH unread_counts AS (SELECT phone,COUNT(*) AS unread FROM messages WHERE unread=1 GROUP BY phone) SELECT c.*,COALESCE(u.unread,0) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN unread_counts u ON u.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+function cteSearch(q='',stage='',level='',page=1,unread=false){const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;return statement(inboxDb,inboxSql+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR COALESCE(u.unread,0)>0) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));}
+const inboxCases=[['','','',1,false],['Customer 42','','',1,false],['','','',1,true]];
+for(const args of inboxCases)assert.deepEqual(cteSearch(...args),inbox.search(...args));
+const inboxTime=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let i=0;i<50;i++)fn();return +(performance.now()-t).toFixed(2);};
+const inboxBench=inboxCases.map(args=>({case:args[0]?'text-search':args[4]?'unread-only':'default-list',indexedCorrelatedMs:inboxTime(()=>inbox.search(...args)),groupedCteMs:inboxTime(()=>cteSearch(...args))}));
+console.log(JSON.stringify({inboxSearch:{contacts:10000,messages:20000,iterations:50,cases:inboxBench}},null,2));
+inboxDb.close();
