@@ -169,7 +169,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});
           if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
           const contacts=()=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1');
-          if(endpoint==='inbox-view')return ok(account?{contacts:contacts(),counts:service().inboxCounts(),messages:q('selected')?[]:service().recentMessages(),unread:service().unreadCount()}:{contacts:[],counts:[],messages:[],unread:{messages:0,customers:0}});
+          if(endpoint==='inbox-view')return ok(account?{contacts:contacts(),counts:service().inboxCounts(),messages:q('selected')?[]:service().recentPreviews(),unread:service().unreadCount()}:{contacts:[],counts:[],messages:[],unread:{messages:0,customers:0}});
           const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
@@ -279,7 +279,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return ok({rules:validateRules(rules)});}
       if(method==='GET'&&route==='/api/conversation'){
-        const data=account?service().conversation(url.searchParams.get('phone')||''):null;
+        const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1'):null;
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media-file'){
