@@ -11,7 +11,29 @@ concurrency:
   group: automsg-build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Resolve shared npm lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f package-lock.json ]]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
+          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 14
   mac:
+    needs: dependencies
     runs-on: macos-15
     outputs:
       notarized: ${{ steps.package.outputs.notarized }}
@@ -26,15 +48,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
+      - run: npm ci --no-audit --no-fund --prefer-offline
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
@@ -53,6 +79,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   windows:
+    needs: dependencies
     runs-on: windows-2025
     outputs:
       signed: ${{ steps.package.outputs.signed }}
@@ -64,15 +91,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
           path: ~/AppData/Local/npm-cache
-          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
+      - run: npm ci --no-audit --no-fund --prefer-offline
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
@@ -100,6 +131,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
       - run: node scripts/build-version.cjs
       - uses: actions/download-artifact@v4
         with:
