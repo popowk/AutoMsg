@@ -31,8 +31,9 @@ function report(app){
  for(const [name,n] of breakdown(root))lines.push('| '+name+' | '+mib(n)+' |');
  lines.push('','| Resources | MiB |','| --- | ---: |');
  for(const [name,n] of breakdown(resources))lines.push('| '+name+' | '+mib(n)+' |');
+ const deps=fs.existsSync(unpacked)?path.join(unpacked,'node_modules'):path.join(resources,'app','node_modules');
  lines.push('','| Largest unpacked dependencies | MiB |','| --- | ---: |');
- for(const [name,n] of modules(path.join(unpacked,'node_modules')).slice(0,20))lines.push('| '+name+' | '+mib(n)+' |');
+ for(const [name,n] of modules(deps).slice(0,20))lines.push('| '+name+' | '+mib(n)+' |');
  return lines.join('\n')+'\n';
 }
 if(require.main===module){
