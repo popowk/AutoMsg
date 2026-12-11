@@ -14,194 +14,62 @@ jobs:
   mac:
     runs-on: macos-15
     outputs:
-      signed: ${{ steps.verify.outputs.signed }}
+      notarized: ${{ steps.package.outputs.notarized }}
     env:
-      CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_LINK || '' }}
-      CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+      MAC_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_LINK || '' }}
+      MAC_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
       APPLE_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_ID || '' }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
       APPLE_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_TEAM_ID || '' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: Detect packaging changes
-        if: github.event_name == 'pull_request'
-        id: packaging
-        shell: bash
-        run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh scripts/build-lite-win.ps1 lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
-            echo "required=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Set automatic build version
-        run: node scripts/build-version.cjs
+      - run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
-      - name: Build and smoke test native Apple Silicon Lite app
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
-        timeout-minutes: 10
+      - run: npm run benchmark
+      - name: Sign, package and verify extracted macOS Lite ZIP
+        id: package
+        timeout-minutes: 30
         run: bash scripts/build-lite-mac.sh
+      - run: node scripts/hot-package.cjs bundle preview lite
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
         with:
-          name: mac-lite-experimental
+          name: mac-lite-build
           path: dist-lite/*.zip
-          if-no-files-found: error
-          retention-days: 7
-      - name: Benchmark rules, database statements and dashboard statistics
-        if: runner.os == 'macOS'
-        run: npm run benchmark
-      - name: Embed hot-update compatibility
-        run: node scripts/hot-package.cjs prepare
-      - name: Verify hot package generation
-        run: |
-          node scripts/hot-package.cjs bundle preview
-          node scripts/hot-package.cjs bundle preview lite
-      - name: Build Apple Silicon DMG (ZIP only for signed updates)
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          if [[ -z "$CSC_LINK" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npm run build -- --mac dmg --arm64
-          else
-            npm run build -- --mac dmg zip --arm64
-          fi
-      - name: Build unsigned Apple Silicon app for packaging PR
-        if: github.event_name == 'pull_request' && steps.packaging.outputs.required == 'true'
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run build -- --mac dir --arm64
-      - name: Smoke test packaged Mac app
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          bundle="$(find dist -name 'AutoMsg.app' -type d -print -quit)"
-          test -n "$bundle"
-          test "$(lipo -archs "$bundle/Contents/MacOS/AutoMsg")" = arm64
-          test "$(lipo -archs "$bundle/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework")" = arm64
-          du -sh "$bundle"
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then ls -lh dist/*.dmg; fi
-          node scripts/package-size.cjs "$bundle"
-          "$bundle/Contents/MacOS/AutoMsg" --automsg-self-test
-      - name: Verify release signing
-        if: github.event_name != 'pull_request'
-        id: verify
-        shell: bash
-        run: |
-          echo "signed=false" >> "$GITHUB_OUTPUT"
-          if [[ -n "$CSC_LINK" && -n "$APPLE_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" && -n "$APPLE_TEAM_ID" ]]; then
-            bundle="$(find dist -name 'AutoMsg.app' -type d -print -quit)"
-            test -n "$bundle"
-            codesign --verify --deep --strict "$bundle"
-            codesign -dvv "$bundle" 2>&1 | grep -F 'Authority=Developer ID Application:'
-            xcrun stapler validate "$bundle"
-            test -s dist/latest-mac.yml
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          name: mac-build
-          path: |
-            dist/*.dmg
-            dist/*.zip
-            dist/*.blockmap
-            dist/latest-mac.yml
           if-no-files-found: error
           retention-days: 7
   windows:
     runs-on: windows-2025
     outputs:
-      signed: ${{ steps.verify.outputs.signed }}
+      signed: ${{ steps.package.outputs.signed }}
     env:
-      CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_LINK || '' }}
-      CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+      WIN_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_LINK || '' }}
+      WIN_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: Detect packaging changes
-        if: github.event_name == 'pull_request'
-        id: packaging
-        shell: bash
-        run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh scripts/build-lite-win.ps1 lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
-            echo "required=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Set automatic build version
-        run: node scripts/build-version.cjs
+      - run: node scripts/build-version.cjs
       - run: npm install --no-audit --no-fund
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
-      - name: Embed hot-update compatibility
-        run: node scripts/hot-package.cjs prepare
-      - name: Verify hot package generation
-        run: |
-          node scripts/hot-package.cjs bundle preview
-          node scripts/hot-package.cjs bundle preview lite
-      - name: Build and smoke test native Windows x64 Lite app
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
-        timeout-minutes: 10
+      - name: Build and verify native Windows x64 Lite ZIP
+        id: package
+        timeout-minutes: 15
         shell: pwsh
         run: ./scripts/build-lite-win.ps1
+      - run: node scripts/hot-package.cjs bundle preview lite
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
         with:
-          name: win-lite-experimental
+          name: win-lite-build
           path: dist-lite/*.zip
-          if-no-files-found: error
-          retention-days: 7
-      - name: Build Windows x64
-        if: github.event_name != 'pull_request'
-        run: npm run build -- --win --x64
-      - name: Build unsigned Windows app for packaging PR
-        if: github.event_name == 'pull_request' && steps.packaging.outputs.required == 'true'
-        run: npm run build -- --win dir --x64
-      - name: Smoke test packaged Windows app
-        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem dist -Recurse -Filter AutoMsg.exe | Where-Object { $_.DirectoryName -like '*win-unpacked*' } | Select-Object -First 1
-          if (!$exe) { throw 'Packaged executable missing' }
-          node scripts/package-size.cjs $exe.DirectoryName
-          if ($LASTEXITCODE -ne 0) { throw 'Package size audit failed' }
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--automsg-self-test' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Packaged startup failed' }
-      - name: Verify release signing
-        if: github.event_name != 'pull_request'
-        id: verify
-        shell: pwsh
-        run: |
-          "signed=false" >> $env:GITHUB_OUTPUT
-          if ($env:CSC_LINK) {
-            $installer = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
-            if (!$installer -or (Get-AuthenticodeSignature $installer.FullName).Status -ne 'Valid') { throw 'Installer signature invalid' }
-            $app = Get-ChildItem dist -Recurse -Filter AutoMsg.exe | Where-Object { $_.DirectoryName -like '*win-unpacked*' } | Select-Object -First 1
-            if (!$app -or (Get-AuthenticodeSignature $app.FullName).Status -ne 'Valid') { throw 'Application signature invalid' }
-            if (!(Test-Path dist/latest.yml)) { throw 'Update metadata missing' }
-            "signed=true" >> $env:GITHUB_OUTPUT
-          }
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          name: win-build
-          path: |
-            dist/*.exe
-            dist/*.blockmap
-            dist/latest.yml
           if-no-files-found: error
           retention-days: 7
   publish:
@@ -220,33 +88,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
-          pattern: '*-build'
+          pattern: '*-lite-build'
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        if: needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true'
-        with:
-          name: mac-lite-experimental
-          path: release
-      - uses: actions/download-artifact@v4
-        if: needs.mac.outputs.signed != 'true' || needs.windows.outputs.signed != 'true'
-        with:
-          name: win-lite-experimental
-          path: release
-      - name: Package compatible runtime
-        env:
-          MAC_SIGNED: ${{ needs.mac.outputs.signed }}
-          WIN_SIGNED: ${{ needs.windows.outputs.signed }}
-        shell: bash
-        run: |
-          channel=preview
-          if [[ "$MAC_SIGNED" == true && "$WIN_SIGNED" == true ]]; then channel=stable; fi
-          node scripts/hot-package.cjs bundle "$channel"
-          if [[ "$channel" == preview ]]; then node scripts/hot-package.cjs bundle preview lite; fi
-      - name: Publish complete release
+      - name: Publish native Lite release only
         id: publish
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
-          MAC_SIGNED: ${{ needs.mac.outputs.signed }}
+          MAC_NOTARIZED: ${{ needs.mac.outputs.notarized }}
           WIN_SIGNED: ${{ needs.windows.outputs.signed }}
         shell: bash
         run: |
@@ -256,27 +104,18 @@ jobs:
             exit 0
           fi
           version="$(node -p "require('./package.json').version")"
-          test -s "release/AutoMsg-$version-mac-arm64.dmg"
-          test -s "release/AutoMsg-$version-win-x64.exe"
-          test -s "release/AutoMsg-$version-hot.json"
-          tag="v$version"
-          files=("release/AutoMsg-$version-mac-arm64.dmg" "release/AutoMsg-$version-win-x64.exe")
-          args=(--title "AutoMsg $version" --notes "AutoMsg automated build. Commit: $GITHUB_SHA")
-          if [[ "$MAC_SIGNED" == true && "$WIN_SIGNED" == true ]]; then
-            test -s release/latest.yml
-            test -s release/latest-mac.yml
-            test -s "release/AutoMsg-$version-mac-arm64.zip"
-            files=(release/*)
-            args+=(--latest)
-          else
-            tag="$tag-preview"
-            args+=(--prerelease --latest=false)
-            test -s "release/AutoMsg-$version-hot.json"
-            test -s "release/AutoMsg-Lite-$version-mac-arm64.zip"
-            test -s "release/AutoMsg-Lite-$version-hot.json"
-            test -s "release/AutoMsg-Lite-$version-win-x64.zip"
-            files+=("release/AutoMsg-$version-hot.json" "release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
+          channel=preview
+          tag="v$version-preview"
+          args=(--prerelease --latest=false)
+          if [[ "$MAC_NOTARIZED" == true && "$WIN_SIGNED" == true ]]; then
+            channel=stable
+            tag="v$version"
+            args=(--latest)
           fi
+          node scripts/hot-package.cjs bundle "$channel" lite
+          files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
+          for f in "${files[@]}"; do test -s "$f"; done
+          notes="Native Lite only. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED; Windows signed: $WIN_SIGNED."
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
             if [[ "$(jq -r .isDraft <<< "$info")" == true ]]; then
@@ -287,7 +126,7 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" "${args[@]}" --draft
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "AutoMsg Lite $version" --notes "$notes" "${args[@]}" --draft
           fi
           gh release edit "$tag" --draft=false
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
