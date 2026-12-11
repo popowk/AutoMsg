@@ -78,10 +78,27 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
   const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral) VALUES(?,?,?,?,?,'pending',?,1,?)");
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
+  const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
+  const enrichContact=statement(db,"UPDATE contacts SET phone_number=CASE WHEN phone_number='' THEN ? ELSE phone_number END,referral=CASE WHEN referral='' THEN ? ELSE referral END WHERE phone=? AND ((phone_number='' AND ?<>'') OR (referral='' AND ?<>'')) AND EXISTS(SELECT 1 FROM messages WHERE id=? AND phone=contacts.phone)");
   function enqueue(items){
     if(!items.length)return;const notificationEnabled=!!getNotification()?.enabled;
-    const added=transaction(db,()=>{let n=0;for(const m of items){const source=referral(m.referral),meta=source?JSON.stringify(source):'';if(insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'',meta).changes){n++;contact.run(m.from,m.name,m.timestamp,digits(m.phoneNumber)||digits(m.from),meta);if(notificationEnabled)queueNotification.run(m.id);}}return n;});
-    if(added){onChange();try{onInbound(added);}catch{}} 
+    const result=transaction(db,()=>{
+      let added=0,enriched=0;
+      for(const m of items){
+        const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
+        if(insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'',meta).changes){
+          added++;contact.run(m.from,m.name,m.timestamp,phone,meta);if(notificationEnabled)queueNotification.run(m.id);
+        }else if(phone||meta){
+          // Replay may contain metadata that was absent on the first delivery.
+          // Only fill missing values for the same message and routing address.
+          if(meta)enriched+=Number(enrichMessage.run(meta,m.id,m.from).changes);
+          enriched+=Number(enrichContact.run(phone,meta,m.from,phone,meta,m.id).changes);
+        }
+      }
+      return {added,enriched};
+    });
+    if(result.added||result.enriched)onChange();
+    if(result.added)try{onInbound(result.added);}catch{}
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }

@@ -50,3 +50,26 @@ test('existing unknown LID contact can be updated without creating a second conv
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345'}),getRules:()=>[]});
  try{s.enqueue([{id:'one',from:phone,name:'A',text:'Hello',timestamp:clock}]);assert.deepEqual(s.unknownPhones(),[phone]);s.learnNumber(phone,'60123456789');assert.deepEqual(s.unknownPhones(),[]);assert.equal(s.conversation(phone).customer.number,'+60123456789');assert.equal(s.search('+60123456789').length,1);assert.equal(s.conversation(phone).inbound.length,1);}finally{s.close();}
 });
+
+test('duplicate delivery enriches only missing attribution for the same customer without replaying the message',()=>{
+ const clock=1800000000000,phone='lid:123456789',other='lid:987654321';
+ let received=0,changes=0;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],onInbound:n=>received+=n,onChange:()=>changes++});
+ const message={id:'original',from:phone,name:'Customer',text:'Hello',timestamp:clock};
+ try{
+  s.enqueue([message,{id:'other',from:other,name:'Other',text:'Hi',timestamp:clock}]);
+  assert.equal(received,2);assert.equal(s.conversation(phone).customer.number,'');
+  const before=changes;
+  s.enqueue([{...message,phoneNumber:'60123456789',referral:{type:'ad',sourceId:'ad1',headline:'Camera'}}]);
+  assert.equal(received,2);assert.ok(changes>before);
+  const c=s.conversation(phone);
+  assert.equal(c.customer.number,'+60123456789');assert.equal(c.customer.ad.sourceId,'ad1');assert.equal(c.inbound.length,1);assert.equal(c.inbound[0].ad.sourceId,'ad1');
+  assert.equal(s.search('+60123456789').length,1);
+  assert.equal(s.recentPreviews().find(x=>x.id==='original').ad.sourceId,'ad1');
+  s.enqueue([{...message,phoneNumber:'919876543210',referral:{type:'post',sourceId:'ad2'}}]);
+  s.enqueue([{...message,from:other,phoneNumber:'8613800138000',referral:{type:'ad',sourceId:'wrong'}}]);
+  assert.equal(s.conversation(phone).customer.number,'+60123456789');assert.equal(s.conversation(phone).customer.ad.sourceId,'ad1');
+  assert.equal(s.conversation(other).customer.number,'');assert.equal(s.conversation(other).customer.source,'unknown');
+  assert.equal(s.unreadCount().messages,2);assert.equal(received,2);
+ }finally{s.close();}
+});
