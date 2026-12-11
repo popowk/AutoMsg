@@ -46,3 +46,15 @@ test('account selector lives in header, creation lives only in account managemen
  assert.doesNotMatch(html,/<div class="accountbar">/);
  assert.doesNotMatch(js,/新增账号 \/ 默认规则/);
 });
+
+test('compact workspace keeps mobile conversation navigation and account controls reachable',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['inbox-workspace','conversation-back','contacts-empty','managed-accounts','account-editor-title','reply-tools','recent-heading'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.match(html,/<textarea id="manual-text"/);
+ assert.match(js,/function canLeaveConversation\(\)/);
+ assert.match(js,/function resetConversation\(\)/);
+ assert.match(js,/function markRulesDirty\(\)/);
+ assert.match(js,/function renderAccountChoices\(\)/);
+ assert.match(css,/#inbox-workspace:not\(\.has-conversation\) \.chat-pane\{display:none\}/);
+ assert.match(css,/#inbox-workspace\.has-conversation \.customer-pane\{display:none\}/);
+});
