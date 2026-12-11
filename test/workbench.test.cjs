@@ -72,3 +72,30 @@ test('inbox cache invalidates after writes, isolates callers and supports litera
   assert.equal(s.search('VIP','following').length,1);assert.equal(s.search('VIP','won').length,0);
  }finally{s.close();}
 });
+
+test('compact conversation cache avoids repeat SQL reads and invalidates after writes',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
+ const raw=new DatabaseSync(':memory:');let reads=0;
+ raw.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0,attachment TEXT NOT NULL DEFAULT '')");
+ const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const stmt=target.prepare(sql);if(!/SELECT c\.\*,COALESCE\(p\.tags|SELECT rowid AS seq,\* FROM messages WHERE phone=|SELECT \* FROM outgoing WHERE phone=/.test(sql))return stmt;return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all'||k==='get')return (...args)=>{reads++;return v.apply(s,args);};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+ const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+ try{
+  const add=raw.prepare('INSERT INTO contacts(phone,name,updated) VALUES(?,?,?)'),msg=raw.prepare("INSERT INTO messages(id,phone,name,body,received,state,attachment) VALUES(?,?,?,?,?,'sent',?)");
+  add.run('12345','A',clock);add.run('67890','B',clock);
+  const envelope=JSON.stringify({name:'file.pdf',caption:'caption',privateLocator:'secret'});
+  msg.run('m1','12345','A','hello',clock,envelope);
+  const first=wb.conversation('12345',true);assert.equal(reads,3);assert.deepEqual(JSON.parse(first.inbound[0].attachment),{name:'file.pdf',caption:'caption'});
+  first.inbound[0].body='mutated';assert.equal(wb.conversation('12345',true).inbound[0].body,'hello');assert.equal(reads,3);
+  assert.equal(JSON.parse(wb.conversation('12345').inbound[0].attachment).privateLocator,'secret');assert.equal(reads,6);
+  wb.markRead('12345',['m1']); // No change if already read.
+  raw.prepare('UPDATE messages SET unread=1 WHERE id=?').run('m1');
+  assert.equal(wb.conversation('12345',true).inbound[0].unread,1);assert.equal(reads,9);
+  assert.equal(wb.conversation('67890',true).customer.name,'B');assert.equal(reads,12);
+  assert.equal(wb.conversation('12345',true).customer.name,'A');assert.equal(reads,15);
+  const insert=raw.prepare("INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?,'sent')");
+  insert.run('old','12345','first',clock);insert.run('new','12345','second',clock);
+  assert.deepEqual(wb.conversation('12345',true).outgoing.map(row=>row.id),['new','old']);assert.equal(reads,18);
+  raw.exec('BEGIN');raw.prepare("UPDATE contacts SET name='temporary' WHERE phone='12345'").run();assert.equal(wb.conversation('12345',true).customer.name,'temporary');raw.exec('ROLLBACK');
+  assert.equal(wb.conversation('12345',true).customer.name,'A');
+ }finally{raw.close();}
+});
