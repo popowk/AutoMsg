@@ -30,9 +30,15 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
  const save=()=>atomic(stateFile,JSON.stringify(state));
  const clear=v=>{if(version(v)){try{fs.unlinkSync(bundle(v));}catch{}delete state.digests[v];}};
  function load(v){if(!version(v)||compare(v,installed)<=0)return null;try{const p=verify(fs.readFileSync(bundle(v)),trust,state.digests[v]);return p.version===v?p:null;}catch{return null;}}
+ function rejectBoot(v){
+  if(!version(v)||![state.active,state.pending,state.trial].includes(v))return false;
+  if(!state.rejected||compare(v,state.rejected)>0)state.rejected=v;
+  for(const k of ['active','pending','trial'])if(state[k]===v)state[k]=null;
+  clear(v);save();return true;
+ }
  function boot(){
   // A previous launch exited before confirming that the local service started.
-  if(state.trial){state.rejected=state.trial;clear(state.trial);state.trial=null;state.pending=null;save();}
+  if(state.trial)rejectBoot(state.trial);
   if(state.pending&&!load(state.pending)){clear(state.pending);state.pending=null;save();}
   if(state.active&&!load(state.active)){clear(state.active);state.active=null;save();}
   const p=load(state.pending)||load(state.active);
@@ -44,7 +50,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
    for(const file of p.files)fs.writeFileSync(path.join(dir,file.name),Buffer.from(file.data,'base64'),{mode:0o600,flag:'wx'});
    if(trial){state.trial=p.version;save();}
    return {version:p.version,dir,trial};
-  }catch{if(trial){state.rejected=p.version;state.pending=null;state.trial=null;clear(p.version);save();return boot();}return {version:installed,dir:null,trial:false};}
+  }catch{rejectBoot(p.version);return boot();}
  }
  function healthy(){
   if(state.trial){const previous=state.active;state.active=state.trial;state.pending=null;state.trial=null;clear(previous);save();}
@@ -78,6 +84,6 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   atomic(bundle(p.version),bytes);state.digests[p.version]=record.digest;state.pending=p.version;save();return {state:'staged',version:p.version,channel:p.channel};
  }
  function cancelPending(){if(state.pending&&!state.trial){clear(state.pending);state.pending=null;save();}}
- return {boot,healthy,check,cancelPending};
+ return {boot,healthy,check,cancelPending,rejectBoot};
 }
 module.exports={MAX,allowed,verify,digest,compare,createHot};
