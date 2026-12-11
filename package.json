@@ -61,7 +61,18 @@
           ]
         }
       ],
-      "artifactName": "AutoMsg-${version}-mac-${arch}.${ext}"
+      "artifactName": "AutoMsg-${version}-mac-${arch}.${ext}",
+      "electronLanguages": [
+        "en",
+        "en_US",
+        "en_GB",
+        "en-US",
+        "en-GB",
+        "zh_CN",
+        "zh_TW",
+        "zh-CN",
+        "zh-TW"
+      ]
     },
     "win": {
       "target": [
@@ -73,7 +84,13 @@
         }
       ],
       "verifyUpdateCodeSignature": true,
-      "artifactName": "AutoMsg-${version}-win-${arch}.${ext}"
+      "artifactName": "AutoMsg-${version}-win-${arch}.${ext}",
+      "electronLanguages": [
+        "en-US",
+        "en-GB",
+        "zh-CN",
+        "zh-TW"
+      ]
     },
     "nsis": {
       "oneClick": true,
