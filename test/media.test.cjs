@@ -53,3 +53,18 @@ test('manual attachment retry checks the original caption even if the asset was 
   assert.equal(calls.length,2);
  }finally{s.close();}
 });
+
+test('manual recovery finds older request IDs without expanding history or crossing customer scope',async()=>{
+ let clock=1800000000000,calls=0;const phone='123456789',other='123456780',id='1'.padStart(32,'0'),otherId='2'.padStart(32,'0');
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'out'+(++calls)}]})})});
+ try{
+  for(const [index,p] of [phone,other].entries()){s.enqueue([{id:'in'+index,from:p,name:'Customer',text:'hello',timestamp:clock}]);s.pause(p,true);}
+  await s.manualReply(phone,'old message',id);await s.manualReply(other,'other customer',otherId);
+  for(let i=3;i<=202;i++){clock++;await s.manualReply(phone,'new '+i,String(i).padStart(32,'0'));}
+  const normal=s.conversation(phone,true);assert.equal(normal.outgoing.length,200);assert.ok(!normal.outgoing.some(row=>row.id===id));assert.equal(normal.pendingOutgoing,undefined);
+  const recovered=s.conversation(phone,true,[id,id,otherId,'invalid',normal.outgoing[0].id]);
+  assert.equal(recovered.outgoing.length,200);assert.deepEqual(recovered.pendingOutgoing.map(row=>row.id),[id]);assert.equal(recovered.pendingOutgoing[0].body,'old message');
+  assert.equal(s.conversation(phone,true,Array(65).fill(id)).pendingOutgoing,undefined);
+  const before=calls;assert.equal((await s.manualReply(phone,'old message',id)).state,'sent');assert.equal(calls,before);
+ }finally{s.close();}
+});
