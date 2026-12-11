@@ -1,6 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
-const {MAX,readAttachment}=require('./inbound-media.cjs');
+const {MAX,readAttachment,discardBody}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 function validate(input,old={}){
  const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.gatewaySecret||old.secret||'');
@@ -47,7 +47,7 @@ async function action(g,command,callback,fetchImpl){
 }
 async function qr(g,fetchImpl){
  const r=await call(g,'/api/'+encodeURIComponent(g.session)+'/auth/qr',{headers:{Accept:'image/png'}},fetchImpl);
- if(!r.ok||!r.body||!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||''))throw Error('二维码暂不可用');
+ if(!r.ok||!r.body||!/^image\/png(?:;|$)/i.test(r.headers.get('content-type')||'')){await discardBody(r);throw Error('二维码暂不可用');}
  let n=0;const chunks=[];for await(const c of r.body){n+=c.length;if(n>1024*1024)throw Error('二维码过大');chunks.push(Buffer.from(c));}
  const bytes=Buffer.concat(chunks);if(!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('二维码格式无效');return bytes;
 }
@@ -61,7 +61,7 @@ async function send(g,phone,text,fetchImpl,asset=null){
 }
 async function download(g,asset,fetchImpl){
  const p=mediaPath('http://localhost'+asset.path);if(!p||p!==asset.path)throw Error('无效附件地址');
- const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>MAX)throw Error('附件不可用');
+ const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>MAX){await discardBody(r);throw Error('附件不可用');}
  return readAttachment(r.body,r.headers.get('content-type')||asset.mime,asset.name);
 }
 function compose(g){
