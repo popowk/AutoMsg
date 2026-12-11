@@ -61,7 +61,7 @@ function render(){
   const i=rules.findIndex(r=>r.id===selectedRuleId);
   if(i<0){$('rules').append(element('p','选择或新增规则开始编辑','muted rule-empty'));return;}
   const r=rules[i],panel=element('div','','rule-edit-panel'),header=element('div','','rule-editor-heading');
-  header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;$('rule-search').value='';})),button('删除',()=>{if(!confirm('删除此规则？保存后生效。'))return;rules.splice(i,1);dirty=true;render();},{cls:'rule-delete'}));panel.append(header);
+  header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;$('rule-search').value='';})),button('删除',action(async()=>{if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;await api('rule-delete',{id:r.id},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);render();$('error').textContent='规则已删除';}),{cls:'rule-delete'}));panel.append(header);
   const editor=element('div','','rule-editor-body');
   const node=ruleGroup(editor,'基本设置');
     field(node,'意向名称',r.intent,v=>{r.intent=v;header.querySelector('h3').textContent=v||'未命名规则';});
@@ -246,7 +246,7 @@ async function loadAccount(){
  const revision=++accountRevision,current=snapshot();loadingAccount=true;$('dashboard').inert=true;
  try{
   inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;
-  $('conversation').hidden=true;$('inbox-empty').hidden=true;$('manual-text').value='';$('customer-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
+  $('conversation').hidden=true;$('inbox-empty').hidden=true;$('manual-text').value='';$('customer-search').value='';$('media-search').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
   const view=await api('account-view');if(!isCurrent(current))return;
   rules=view.rules;selectedRuleId='';$('rule-search').value='';dirty=false;$('result').textContent='';$('simulation-result').replaceChildren();await loadMedia({items:view.media});if(!isCurrent(current))return;
   render();await loadWA(view);if(!isCurrent(current))return;
