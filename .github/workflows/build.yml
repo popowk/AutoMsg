@@ -32,6 +32,9 @@ jobs:
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
+      - name: Benchmark rules, database statements and dashboard statistics
+        if: runner.os == 'macOS'
+        run: npm run benchmark
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
       - name: Verify hot package generation
