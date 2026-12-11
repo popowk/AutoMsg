@@ -17,7 +17,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   const list=()=>getConfig().accounts;
   let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
   const transports=new Map();
-  function releaseTransport(phone){const t=transports.get(phone);if(t){transports.delete(phone);t.value.close();}}
+  function releaseTransport(phone){const t=transports.get(phone);if(t){transports.delete(phone);closeTransport(t.value);}}
+  function closeTransport(value){try{value?.close();}catch{}}
   function transport(phone){
     const url=find(phone)?.networkProxy;if(!url)return null;
     if(!transportFactory)throw Error('当前基础版本不支持网络代理');
@@ -33,7 +34,11 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function proxyList(){return profiles().map(p=>({id:p.id,label:p.label,address:publicProxy(p.url).networkProxyLabel,accounts:list().filter(a=>a.proxyProfile===p.id).length}));}
   function proxyAdd(input){const label=String(input.label||'').trim();if(!label||label.length>80||profiles().length>=50)throw Error('代理名称无效或数量已达上限');const url=validateProxy({networkMode:'proxy',networkProxy:input.url});const id=crypto.randomUUID();save({...getConfig(),proxyProfiles:[...profiles(),{id,label,url}]});return {id};}
   function proxyDelete(id){if(list().some(a=>a.proxyProfile===id))throw Error('代理正在被账号使用');save({...getConfig(),proxyProfiles:profiles().filter(p=>p.id!==id)});}
-  async function proxyCheck(id){const p=profiles().find(p=>p.id===id);if(!p||!transportFactory)throw Error('代理不可用');const t=transportFactory(p.url);try{return await detectExit(t.fetch);}finally{t.close();}}
+  async function probe(url){
+    if(!url)return detectExit(fetchImpl||globalThis.fetch);
+    let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=transportFactory(url);return await detectExit(t.fetch);}catch{return {ok:false};}finally{closeTransport(t);}
+  }
+  async function proxyCheck(id){const p=profiles().find(p=>p.id===id);if(!p||!transportFactory)throw Error('代理不可用');return probe(p.url);}
   function networkValue(input,previous){
     let profile=input.proxyProfile||'';
     if(input.networkMode===undefined)profile=previous?.proxyProfile||'';
@@ -49,8 +54,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   async function networkCheck(phone){
     const a=find(phone);if(!a||a.kind==='gateway')return {ok:false,reason:'external_gateway'};
-    const value=transport(phone);
-    return {...await detectExit(value?value.fetch:(fetchImpl||globalThis.fetch)),mode:value?'proxy':'system'};
+    const url=a.networkProxy;
+    return {...await probe(url),mode:url?'proxy':'system'};
   }
   const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,emit:onChange});
   const readyAccounts=new Set();
@@ -106,7 +111,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const instance=services.get(phone);if(!native.idle()||!monitor.idle()||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
     updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
-    if(!archived)monitor.activate(phone);onChange(phone);
+    if(archived)releaseTransport(phone);else monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
     const a=find(phone);if(!a?.archived||!/^\d{5,30}$/.test(phone))throw Error('请先归档账号');
