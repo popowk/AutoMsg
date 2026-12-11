@@ -12,6 +12,22 @@ async function readAttachment(stream,mime,name){
  const type=String(mime||'').split(';')[0].toLowerCase();
  return {data:Buffer.concat(chunks,size),mime:allowed.has(type)?type:'application/octet-stream',name:String(name||'attachment').slice(0,120)};
 }
+// Bound the entire native media operation, including opening the stream.
+// Some engine versions may ignore AbortSignal; destroy any late-arriving stream.
+async function readNativeAttachment(open,mime,name,timeoutMs=45000){
+ const controller=new AbortController();let stream,timer,expired=false;
+ const stop=()=>{try{stream?.destroy?.();}catch{}};
+ const deadline=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{expired=true;controller.abort();stop();reject(Error('附件下载超时'));},timeoutMs);
+ });
+ const operation=(async()=>{
+  stream=await open(controller.signal);
+  if(expired){stop();throw Error('附件下载超时');}
+  return readAttachment(stream,mime,name);
+ })();
+ try{return await Promise.race([operation,deadline]);}
+ finally{clearTimeout(timer);}
+}
 function metadata(m){
  if(!kinds.has(m.type)||!/^\d{1,40}$/.test(String(m[m.type]?.id||'')))return null;
  const a=m[m.type];return {id:String(a.id),kind:m.type,mime:String(a.mime_type||'').slice(0,100),name:String(a.filename||m.type).slice(0,120),caption:String(a.caption||'').slice(0,4096)};
@@ -29,4 +45,4 @@ async function download(settings,asset,fetchImpl=globalThis.fetch){
  if(Number(response.headers.get('content-length'))>MAX){await discardBody(response);throw Error('附件过大');}
  return readAttachment(response.body,meta.mime_type||asset.mime,asset.name);
 }
-module.exports={MAX,metadata,download,readAttachment,discardBody};
+module.exports={MAX,metadata,download,readAttachment,readNativeAttachment,discardBody};
