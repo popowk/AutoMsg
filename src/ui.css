@@ -40,3 +40,5 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 @media(max-width:1150px){.settings-grid{grid-template-columns:1fr}}@media(max-width:600px){#update-banner{display:none}.settings-card{padding:14px}.top-actions #apply-update-top{font-size:11px;padding:5px 7px;min-height:30px}.brand h1 small{display:none}}
 
 .account-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.account-heading h2{margin:0}.account-actions{display:flex;gap:8px;flex-wrap:wrap}.danger-button,#delete-submit{background:#b83c43;color:#fff;border-color:#b83c43}#delete-submit:hover{background:#9c2933;color:#fff}#delete-target{font-weight:600;overflow-wrap:anywhere}#delete-account-dialog .toggle{grid-column:1/-1}
+
+.rule-panel>summary{position:relative;padding-right:100px;min-height:44px}.rule-panel>summary .rule-delete{position:absolute;right:10px;top:6px;min-height:30px;color:var(--danger);font-size:12px;padding:4px 10px}.ad-source{display:block;color:var(--accent);font-weight:600;font-size:11px;margin-bottom:6px}#customer-attribution{margin:-6px 0 12px;overflow-wrap:anywhere}
