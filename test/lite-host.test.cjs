@@ -94,3 +94,28 @@ test('Lite full update link never selects an Electron installer',()=>{
  assert.equal(selectRelease(rows,'0.1.1','preview','darwin','arm64').asset,'AutoMsg-0.1.3-mac-arm64.dmg');
  assert.equal(selectRelease(rows,'0.1.1','stable','darwin','arm64','lite').state,'no_release');
 });
+
+test('parent control pipe delivers key without EOF and closes service gracefully on EOF',async()=>{
+ const {spawn}=require('node:child_process'),{once}=require('node:events');
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-control-')),root=path.join(temp,'data');
+ const child=spawn(process.execPath,[path.join(__dirname,'../scripts/lite-host.cjs'),'--data-dir',root,'--key-stdin','--control-stdin','--port','0'],{stdio:['pipe','pipe','pipe']});
+ const exited=once(child,'exit');let output='',timer;
+ child.stderr.resume();child.stdin.write(crypto.randomBytes(32));
+ try{
+  const url=await new Promise((resolve,reject)=>{
+   timer=setTimeout(()=>reject(Error('Lite startup timeout')),15000);
+   child.once('error',reject);child.once('exit',code=>reject(Error('Lite exited '+code)));
+   child.stdout.on('data',chunk=>{output+=chunk.toString();const match=/AutoMsg Lite: (http:\/\/127\.0\.0\.1:\d+)\r?\n/.exec(output);if(match)resolve(match[1]);});
+  });
+  clearTimeout(timer);assert.equal((await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)})).ok,true);
+  child.stdin.end();
+  const result=await Promise.race([exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Graceful shutdown timeout')),15000);})]);
+  assert.equal(result[0],0);assert.equal(fs.existsSync(path.join(root,'.running')),false);
+ }finally{clearTimeout(timer);if(child.exitCode===null&&child.signalCode===null){child.kill();await exited;}fs.rmSync(temp,{recursive:true,force:true});}
+});
+test('Windows Lite full update selects only x64 ZIP',()=>{
+ const {selectRelease}=require('../src/releases.cjs');
+ const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-win-x64.exe',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-win-x64.zip',state:'uploaded',size:1}]}];
+ assert.equal(selectRelease(rows,'0.1.1','preview','win32','x64','lite').asset,'AutoMsg-Lite-0.1.2-win-x64.zip');
+ assert.equal(selectRelease(rows,'0.1.1','preview','win32','arm64','lite').state,'unsupported');
+});
