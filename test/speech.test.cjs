@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validateSpeech,publicSpeech,audioAsset,transcribe}=require('../src/speech.cjs');
+const {validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech}=require('../src/speech.cjs');
 const {createReception}=require('../src/whatsapp.cjs');
 const endpoint='https://speech.example/v1/audio/transcriptions',cfg={enabled:true,url:endpoint,model:'whisper-test',key:'test-key'};
 const audio={data:Buffer.from('test fixture'),mime:'audio/ogg',name:'voice.ogg'};
@@ -64,4 +64,34 @@ test('expired voice is not uploaded or automatically answered',async()=>{
 });
 test('manual pause still permits transcription but prevents an automatic reply',async()=>{
  const {s,calls}=setup();try{s.enqueue([{...message,id:'initial',text:'hello',attachment:undefined}]);await settle(s);s.pause(phone,true);s.enqueue([message]);await settle(s);assert.equal(s.conversation(phone).inbound.find(m=>m.id===message.id).body,'Price list');assert.equal(calls.recognition,1);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+
+test('connectivity check uploads only a synthetic PCM WAV and accepts a valid empty transcript',async()=>{
+ const result=await testSpeech(cfg,async(url,opts)=>{
+  assert.equal(url,endpoint);assert.equal(opts.body.get('model'),cfg.model);const file=opts.body.get('file');
+  assert.equal(file.name,'voice.wav');assert.equal(file.type,'audio/wav');const data=Buffer.from(await file.arrayBuffer());
+  assert.equal(data.toString('ascii',0,4),'RIFF');assert.equal(data.toString('ascii',8,12),'WAVE');assert.equal(data.readUInt32LE(24),16000);assert.equal(data.readUInt32LE(40),32000);assert.equal(data.subarray(44).every(x=>x===0),true);
+  return Response.json({text:''});
+ });
+ assert.equal(result.ok,true);assert.ok(result.elapsedMs>=0);
+ await assert.rejects(testSpeech(cfg,async()=>Response.json({ok:true})),/响应格式/);
+});
+test('manual voice retry recovers only transcript, never automatically replays an old rule',async()=>{
+ let attempts=0;
+ const {s,calls}=setup({download:async()=>{if(++attempts===1)throw Error('offline');return audio;}});
+ try{s.enqueue([message]);await settle(s);assert.equal(s.conversation(phone).inbound[0].state,'failed');
+ await assert.rejects(s.retryVoice('999999999',message.id),/不能重新识别/);
+ assert.deepEqual(await s.retryVoice(phone,message.id),{ok:true});await settle(s);
+ const row=s.conversation(phone).inbound[0];assert.equal(row.state,'recognized');assert.equal(row.body,'Price list');assert.ok(row.attachment);assert.equal(calls.replies.length,0);assert.equal(calls.recognition,1);
+ await assert.rejects(s.retryVoice(phone,message.id),/不能重新识别/);assert.equal(calls.recognition,1);
+ }finally{s.close();}
+});
+test('retry reservation prevents duplicate concurrent recognition and keeps service busy',async()=>{
+ let release,attempts=0;const {s,calls}=setup({download:async()=>{if(++attempts===1)throw Error('offline');return new Promise(resolve=>{release=resolve;});}});
+ try{s.enqueue([message]);await settle(s);const pending=s.retryVoice(phone,message.id);await assert.rejects(s.retryVoice(phone,message.id),/消息处理中/);assert.equal(s.idle(),false);release(audio);await pending;await settle(s);assert.equal(s.idle(),true);assert.equal(calls.recognition,1);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('compact audio metadata marks voice without exposing the download locator',async()=>{
+ const {s}=setup({speech:()=>null});try{s.enqueue([{...message,attachment:{...message.attachment,raw:'private media locator'}}]);await settle(s);
+ const attachment=JSON.parse(s.conversation(phone,true).inbound[0].attachment);assert.equal(attachment.kind,'audio');assert.equal(attachment.raw,undefined);assert.equal(attachment.provider,undefined);
+ }finally{s.close();}
 });
