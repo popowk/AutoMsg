@@ -28,9 +28,13 @@ test('standalone Node host loads native engine, serves local UI and reopens isol
   const status=await fetch(host.url+'/api/auth');
   assert.equal(status.ok,true);assert.equal((await status.json()).configured,false);
   const page=await fetch(host.url+'/');assert.equal(page.ok,true);assert.match(await page.text(),/AutoMsg/);
+  const setup=await fetch(host.url+'/api/setup',{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json'},body:JSON.stringify({password:'test-password'})});
+  assert.equal(setup.ok,true);
+  const stored=JSON.parse(fs.readFileSync(path.join(root,'settings.json'),'utf8'));
+  assert.equal(stored.format,'automsg-os-encrypted-v1');assert.equal(stored.password,undefined);
   await assert.rejects(start({root,keyFile,port:0}),/已锁定/);
   await host.close();host=null;
   assert.equal(fs.existsSync(path.join(root,'.running')),false);
-  host=await start({root,keyFile,port:0});assert.equal((await fetch(host.url+'/api/auth')).ok,true);
+  host=await start({root,keyFile,port:0});assert.equal((await (await fetch(host.url+'/api/auth')).json()).configured,true);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
 });
