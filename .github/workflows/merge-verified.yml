@@ -1,0 +1,64 @@
+name: Merge verified AutoMsg changes
+on:
+  workflow_run:
+    workflows: [Build AutoMsg]
+    types: [completed]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: automsg-verified-merge
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout, artifacts or scripts from the PR run in this privileged job.
+      - name: Validate trusted PR, merge and dispatch main build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$REPO/actions/runs/$RUN_ID")"
+          expected_workflow="$(gh api "repos/$REPO/actions/workflows/build.yml" --jq .id)"
+          if ! jq -e --arg repo "$REPO" --arg owner "$OWNER" --argjson workflow "$expected_workflow" --argjson attempt "$RUN_ATTEMPT" '
+            .workflow_id == $workflow and .run_attempt == $attempt and
+            .status == "completed" and .conclusion == "success" and .event == "pull_request" and
+            .head_repository.full_name == $repo and .actor.login == $owner and
+            (.pull_requests | length) == 1
+          ' <<<"$run" >/dev/null; then
+            echo "Not an eligible owner build; skip."
+            exit 0
+          fi
+          number="$(jq -r '.pull_requests[0].number' <<<"$run")"
+          head="$(jq -r '.head_sha' <<<"$run")"
+          base="$(jq -r '.pull_requests[0].base.sha' <<<"$run")"
+          pr="$(gh api "repos/$REPO/pulls/$number")"
+          if ! jq -e --arg repo "$REPO" --arg owner "$OWNER" --arg head "$head" '
+            .state == "open" and .draft == false and .user.login == $owner and
+            .base.ref == "main" and .head.repo.full_name == $repo and .head.sha == $head and
+            (.head.ref | startswith("automsg/") or startswith("feat/")) and .mergeable == true
+          ' <<<"$pr" >/dev/null; then
+            echo "PR is not an eligible, mergeable owner branch at the tested commit; skip."
+            exit 0
+          fi
+          jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"
+          if ! jq -e '([.jobs[] | select(.name == "mac" and .conclusion == "success")] | length) == 1 and
+            ([.jobs[] | select(.name == "windows" and .conclusion == "success")] | length) == 1' <<<"$jobs" >/dev/null; then
+            echo "Both native builds must succeed; skip."
+            exit 0
+          fi
+          if [[ "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" != "$base" ]]; then
+            echo "Main advanced since the tested merge base; rebuild the PR before merging."
+            exit 0
+          fi
+          gh pr merge "$number" --repo "$REPO" --squash --match-head-commit "$head"
+          # GITHUB_TOKEN-created pushes do not trigger ordinary push workflows.
+          gh workflow run build.yml --repo "$REPO" --ref main
