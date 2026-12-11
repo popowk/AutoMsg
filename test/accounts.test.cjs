@@ -52,3 +52,27 @@ test('exit probes release isolated transports and never fall back to direct netw
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
  assert.ok(created.every(t=>t.closed===1));
 });
+
+test('native migration creates a new archived account atomically and never imports credentials',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-migrate-'));
+ const {createReception}=require('../src/whatsapp.cjs'),{seal,open}=require('../src/portable-backup.cjs');
+ const source=createReception({file:':memory:',backupRoot:path.join(dir,'source'),getSettings:()=>({enabled:false}),getRules:()=>[]});
+ let config={rules:[],accounts:[]},failSave=false;
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>{if(failSave)throw Error('save failed');config=v;},nativeLoader:async()=>{throw Error('must not start native engine');}});
+ try{
+  const clock=Date.now(),phone='123456789';
+  source.enqueue([{id:'m1',from:phone,name:'Customer',text:'hello',timestamp:clock}]);
+  const rules=[{id:'r',intent:'问价',keywords:['price'],reply:'Hi',mode:'contains',priority:1,enabled:true}];
+  const value=await open(await seal({...source.backups.portableData(rules),source:{kind:'native',label:'销售',token:'not imported',networkProxy:'not imported'}},'password123'),'password123');
+  const before=fs.readdirSync(dir).sort();
+  failSave=true;assert.throws(()=>accounts.portableNewNative(value),/save failed/);assert.equal(config.accounts.length,0);assert.deepEqual(fs.readdirSync(dir).sort(),before);
+  failSave=false;
+  const bad=structuredClone(value);bad.tables.quick_replies.push({id:'bad',body:42});assert.throws(()=>accounts.portableNewNative(bad));assert.equal(config.accounts.length,0);assert.deepEqual(fs.readdirSync(dir).sort(),before);
+  assert.throws(()=>accounts.portableNewNative({...value,source:{kind:'cloud'}}),/仅内置扫码/);
+  const result=accounts.portableNewNative(value),a=accounts.find(result.phone);
+  assert.equal(a.label,'销售');assert.equal(a.archived,true);assert.equal(a.enabled,false);assert.equal(a.nativeRunning,false);assert.equal(a.networkProxy,'');assert.equal(a.token,undefined);assert.equal(a.rules[0].enabled,false);
+  assert.equal(accounts.service(result.phone).conversation(phone).customer.paused,1);
+  assert.equal(accounts.service(result.phone).unreadCount().messages,0);
+  assert.throws(()=>accounts.portableImport(result.phone,{...value,source:{kind:'gateway'}}),/类型不一致/);
+ }finally{source.close();accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
