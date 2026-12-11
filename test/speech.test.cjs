@@ -58,3 +58,10 @@ test('a configuration change during audio download prevents upload to the previo
  let current=cfg,finish;const {s,calls}=setup({speech:()=>current,download:()=>new Promise(resolve=>{finish=resolve;})});
  try{s.enqueue([message]);assert.equal(typeof finish,'function');current={...cfg,enabled:false};finish(audio);await settle(s);assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
 });
+
+test('expired voice is not uploaded or automatically answered',async()=>{
+ const {s,calls}=setup();try{s.enqueue([{...message,timestamp:clock-86400000}]);await settle(s);assert.equal(s.conversation(phone).inbound[0].state,'expired');assert.equal(calls.recognition,0);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
+test('manual pause still permits transcription but prevents an automatic reply',async()=>{
+ const {s,calls}=setup();try{s.enqueue([{...message,id:'initial',text:'hello',attachment:undefined}]);await settle(s);s.pause(phone,true);s.enqueue([message]);await settle(s);assert.equal(s.conversation(phone).inbound.find(m=>m.id===message.id).body,'Price list');assert.equal(calls.recognition,1);assert.equal(calls.replies.length,0);}finally{s.close();}
+});
