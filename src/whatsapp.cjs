@@ -70,7 +70,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         mark('sending');
         try{await sendNotification(settings,{...m,account},fetchImpl);mark('sent');}
-        catch(e){mark('failed',/^HTTP \d+$|^飞书返回错误$/.test(e.message)?e.message:'通知发送失败');}
+        catch(e){mark('failed',/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知发送失败');}
       }
     }finally{notifying=false;finish();}
   }
