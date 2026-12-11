@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
 const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
-const {start,advance}=require('./flows.cjs');
+const {routeIntent}=require('./intent-menu.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
@@ -95,22 +95,20 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
-        const current=state&&state.account===s?.phone?rules.find(state.ruleId):null;
-        const continuation=state&&current?advance(current,state,m.body,now()):null;
-        if(existing&&!continuation)clearFlow.run(m.phone);
-        const match=continuation?{id:current.id,intent:current.intent,reply:current.reply}:rules.match(m.body,{clock:now(),first:!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND rowid<?)) LIMIT 1').get(m.phone,m.received,m.received,m.seq)});
+        const first=!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND rowid<?)) LIMIT 1').get(m.phone,m.received,m.received,m.seq);
+        const route=routeIntent(rules,m.body,{state,first,clock:now(),account:s?.phone});
+        const {rule,match,plan}=route||{};
         if(!s?.enabled||s.archived||c.paused){
-          if(match&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
-          set(c.paused?'paused':'disabled',match?.intent||'');return;
+          if(match&&!plan.menu&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
+          set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'');return;
         }
-        const rule=continuation?current:rules.find(match?.id);
-        if(!rule){set('unmatched');return;}
-        const plan=continuation||start(rule,now(),s.phone);
-        statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+        if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
+        if(!plan.menu)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
         const commitPlan=()=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
           if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
+          if(plan.menu)return;
           if(rule.steps?.length)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.handoff)pauseContact.run(1,m.phone);
@@ -129,9 +127,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
           if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
-          else if(rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(plan.menu||rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'');
-        }catch{if(rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
+        }catch{if(plan.menu||rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
         })();
   }
   async function drain(){

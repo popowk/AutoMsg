@@ -51,11 +51,11 @@ function render(){
     field(node,'关键词（逗号分隔）',r.keywords.join(', '),v=>r.keywords=splitWords(v));
     field(node,'排除词（逗号分隔）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));
     field(node,'优先级',r.priority,v=>r.priority=Number(v),'number');
-    selectField(node,'匹配方式',[['contains','任一关键词'],['all','全部关键词'],['exact','完全匹配'],['welcome','首次来信（未匹配）'],['fallback','默认回复（未匹配）']],r.mode,v=>r.mode=v);
+    selectField(node,'匹配方式',[['contains','任一关键词'],['all','全部关键词'],['exact','完全匹配'],['welcome','目录欢迎语（首次未匹配）'],['fallback','默认回复（未匹配）']],r.mode,v=>{r.mode=v;render();});
     field(node,'回复内容（变量：{{name}}、{{phone}}、{{field:字段名}}）',r.reply,v=>r.reply=v,'textarea');
     const defaultSchedule={zone:'Asia/Shanghai',days:[1,2,3,4,5],start:'09:00',end:'18:00'};r.schedule??={...defaultSchedule,mode:'any'};selectField(node,'触发时间',[['any','全天'],['inside','工作时间'],['outside','非工作时间']],r.schedule.mode,v=>{r.schedule={...defaultSchedule,...r.schedule,mode:v};render();});
     if(r.schedule.mode!=='any'){field(node,'时区（IANA）',r.schedule.zone,v=>r.schedule.zone=v);field(node,'工作日（0=周日，6=周六）',r.schedule.days.join(','),v=>r.schedule.days=v.split(/[,，]/).map(x=>Number(x.trim())));field(node,'工作开始',r.schedule.start,v=>r.schedule.start=v,'time');field(node,'工作结束',r.schedule.end,v=>r.schedule.end=v,'time');}
-    mediaField(node,'首轮回复附件',r.mediaId,v=>r.mediaId=v);field(node,'启用',r.enabled,v=>r.enabled=v,'checkbox');selectField(node,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
+    mediaField(node,'首轮回复附件',r.mediaId,v=>r.mediaId=v);field(node,'启用',r.enabled,v=>r.enabled=v,'checkbox');if(!['welcome','fallback'].includes(r.mode))field(node,'显示在业务目录',r.menu!==false,v=>r.menu=v,'checkbox');selectField(node,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
     field(node,'流程完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');
     const steps=document.createElement('div');steps.className='wide flow-steps';
     const title=document.createElement('strong');title.textContent='多轮问答';steps.append(title);

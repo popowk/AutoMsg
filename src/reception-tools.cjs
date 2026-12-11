@@ -1,7 +1,7 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
-const {start,advance}=require('./flows.cjs');
+const {routeIntent}=require('./intent-menu.cjs');
 const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages){
  rules=validateRules(rules);const matcher=compileRules(rules);
@@ -11,12 +11,10 @@ function simulate(rules,messages){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
-  let rule=state?matcher.find(state.ruleId):null;
-  let plan=rule?advance(rule,state,message,clock+i):null;
-  if(!plan){const match=matcher.match(message,{first:i===0,clock:clock+i});rule=matcher.find(match?.id);plan=rule?start(rule,clock+i,'simulation'):null;}
+  const {rule,plan}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation'})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,intent:rule.intent,reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }
