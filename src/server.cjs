@@ -18,7 +18,7 @@ const portable=require('./portable-backup.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
-const {validateNotification,publicNotification}=require('./notifications.cjs');
+const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -213,6 +213,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、空白归档账号及规则状态'});}finally{portableBusy=false;}
       }
       if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
+      if(method==='POST'&&route==='/api/notification-test'){
+        const notification=validateNotification({...await body(req),enabled:true},config.notification);try{await sendNotification(notification,{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:Date.now()});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
+      }
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});return ok({ok:true});
       }
