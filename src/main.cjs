@@ -5,8 +5,7 @@ const path=require('node:path');
 const {addresses}=require('./server.cjs');
 const {createHot,compare}=require('./hot-update.cjs');
 const {createTransport}=require('./proxy-transport.cjs');
-let nativeModules;
-async function nativeLoader(){if(!nativeModules)nativeModules=(async()=>{const entry=require.resolve('baileys').replace(/app\.asar([\\/])/,'app.asar.unpacked$1');const lib=await import(require('node:url').pathToFileURL(entry).href);const qr=require('qrcode');const logger=require('pino')({level:'silent'});return {...lib,logger,qr:value=>qr.toBuffer(value,{type:'png',width:360,margin:2})};})();try{return await nativeModules;}catch(e){nativeModules=null;throw e;}}
+const {nativeLoader}=require('./engine-loader.cjs');
 let hot=null,runtimeVersion=app.getVersion(),runtimeDir=null,trial=false,service=null,restartTimer=null;
 let tray,server,port=8765,timer,stopEvents,trayTimer,lastNotice=0;
 let updater=null, busy=false, update={state:'initializing'};
