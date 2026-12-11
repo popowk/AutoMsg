@@ -47,7 +47,9 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable'}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0'}) {
+  if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
+  const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
@@ -94,7 +96,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       const actualPort = server.address().port;
       const host = req.headers.host || '';
-      const validHosts = ['localhost',...addresses()].map(x=>x+':'+actualPort);
+      const validHosts = ['localhost',...reachableAddresses()].map(x=>x+':'+actualPort);
       if (!validHosts.includes(host)) return json(res,403,{error:'无效访问地址'});
       const url = new URL(req.url,'http://'+host);
       if (url.origin !== 'http://'+host) return json(res,403,{error:'无效请求'});
@@ -178,7 +180,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return ok(result);}
-      if(method==='GET' && route==='/api/status') return ok({version,addresses:addresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
+      if(method==='GET' && route==='/api/status') return ok({version,addresses:reachableAddresses().map(x=>'http://'+x+':'+actualPort),update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
       if(method==='GET'&&route==='/api/accounts')return ok({accounts:accounts.list()});
@@ -316,7 +318,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
   return {server,health,overview:accounts.overview,stopEvents:events.close,getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',canRestart:()=>activeRequests===0&&Date.now()-lastActivity>=1500&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
-    server.listen(port,'0.0.0.0',()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
+    server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
   })};
 }
 module.exports={createServer,addresses};
