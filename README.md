@@ -36,7 +36,7 @@
 
 GitHub Actions 仅构建原生 Mac ARM64 ZIP、Windows x64 ZIP 和 Lite 专用业务热更新包；PR 双端测试及解压后程序自检，main 自动发布。Mac 先签署嵌套 Mach-O 再签整个应用，校验最终 ZIP 解压后的签名与启动；配置 Developer ID 与公证凭据后执行 Apple 公证、stapler 和 Gatekeeper 检查。两端正式签名及 Mac 公证均通过才发布正式版，否则仅发布测试版。保留最新 4 个正式版和 2 个测试版及当前/latest，兼容旧包清理策略。不会删除未知标签或未合并分支。
 
-业务更新启动时和每 15 分钟检查，下载 GitHub 附件并校验 SHA-256、版本及 ABI，空闲重启；启动失败回退。无需独立签名密钥。SHA-256 不验证发布者身份，请保护 GitHub 权限。可选 HTTPS 下载代理，GitHub API 仍直连。内核、依赖或启动器变化需完整安装包更新；系统签名机制保留。
+业务更新启动时和每 15 分钟检查，下载 GitHub 附件并校验 SHA-256、版本及 ABI，下载后等待用户确认；确认后停止接收新的管理请求，等待正在执行的业务完成并重启；启动失败回退。无需独立签名密钥。SHA-256 不验证发布者身份，请保护 GitHub 权限。可选 HTTPS 下载代理，GitHub API 仍直连。内核、依赖或启动器变化需完整安装包更新；系统签名机制保留。
 
 正式签名 Secrets（CSC_LINK 为 Base64 编码的 P12/PFX 文件）：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD。可选 AUTOMSG_RELEASE_TOKEN（本仓库 Contents、Pull requests、Actions 写权限）；不要提交凭据。
 
@@ -66,7 +66,7 @@ macOS Apple Silicon 可在 Node.js 24 arm64（建议官方发行版）及 Xcode 
 
 旧版内置扫码账号迁移：在原客户端的账号备份中导出 `.amsg` 加密文件，在 Lite 设置 → 旧版数据迁移中选择文件、输入备份密码，即可新建归档账号并导入客户、消息、素材、规则。无需手动建空账号；恢复后重新扫码并设置代理，确认无误再开启自动回复。登录凭据、代理密钥、通知配置不迁移。Cloud API 和 WAHA 仍按原备份导入流程操作。
 
-Lite 仅使用 Webhook 消息通知。CI 提供两端 Lite ZIP，Release 仅发布原生客户端。程序启动及每 15 分钟自动检查 Lite 专用更新包，校验 SHA-256、目标、版本、ABI，业务空闲后重启 Node 服务，保留本机端口；启动检查失败回退。内核、原生壳或依赖变化需要完整 Lite ZIP。只有通过正式签名及公证的发布才进入正式版渠道。真实菜单栏、钥匙串交互和跨版本更新需在 Mac 上验收。
+Lite 仅使用 Webhook 消息通知。CI 提供两端 Lite ZIP，Release 仅发布原生客户端。程序启动及每 15 分钟自动检查 Lite 专用更新包，校验 SHA-256、目标、版本、ABI，下载后显示确认安装按钮，手动确认后安全重启 Node 服务，保留本机端口；若 20 秒内仍忙碌则恢复操作并提示重试。网页检测后台重新启动后自动刷新；启动检查失败回退。内核、原生壳或依赖变化需要完整 Lite ZIP。只有通过正式签名及公证的发布才进入正式版渠道。真实菜单栏、钥匙串交互和跨版本更新需在 Mac 上验收。
 
 钉钉通知：在设置 → 消息通知选择钉钉群机器人，填写群机器人 HTTPS Webhook；启用加签时填写 SEC 密钥。关键词安全模式可使用 AutoMsg。先点击发送测试（仅发送虚构客户数据，不保存表单），再启用并保存。地址与加签密钥不通过读取配置接口返回。Lite 采用同一 Webhook 通知模块，不计划新增原生桌面通知。
 
