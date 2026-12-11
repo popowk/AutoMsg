@@ -10,7 +10,7 @@ async function api(path,data,params={},scope=account){
   const query=new URLSearchParams(params);if(scope)query.set('account',scope);
   const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const value=await response.json();
-  if(!response.ok)throw Error(value.error||'请求失败');
+  if(!response.ok){const err=Error(value.error||'请求失败');if(path==='reply'&&value.rejected===true)err.replyRejected=true;throw err;}
   return value;
 }
 const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',update:'update-save-state'};
@@ -248,7 +248,7 @@ function recoverManualResults(scope,phone,outgoing){
  return recovered;
 }
 $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,phone=selectedCustomer,current=account,revision=accountRevision,mediaId=$('manual-media').value;if(!phone||(!text.trim()&&!mediaId))return;const b=$('manual-form').querySelector('button');if(b.disabled)return;b.disabled=true;
- try{const {key,id}=manualRequest(current,phone,text,mediaId);let r;try{r=await api('reply',{phone,text,id,mediaId},{},current);}catch(err){throw Error('发送未确认：'+err.message+'。再次点击将沿用原请求编号。');}
+ try{const {key,id}=manualRequest(current,phone,text,mediaId);let r;try{r=await api('reply',{phone,text,id,mediaId},{},current);}catch(err){if(err.replyRejected){forgetManualRequest(key,id);throw err;}throw Error('发送未确认：'+err.message+'。再次点击将沿用原请求编号。');}
  if(r.state==='sent'||r.state==='failed')forgetManualRequest(key,id);
  if(current!==account||revision!==accountRevision||phone!==selectedCustomer)return;if(r.state==='sent'&&$('manual-text').value===text&&$('manual-media').value===mediaId){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':r.state==='failed'?'发送失败，可重新尝试':'发送状态：'+messageState(r.state)+'。再次点击将核对原请求，请勿修改内容重发。';await loadConversation();}finally{b.disabled=false;}
 });
