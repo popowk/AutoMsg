@@ -30,7 +30,7 @@ jobs:
         id: packaging
         shell: bash
         run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
@@ -42,6 +42,17 @@ jobs:
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
+      - name: Build and smoke test native Apple Silicon Lite app
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        timeout-minutes: 10
+        run: bash scripts/build-lite-mac.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || steps.packaging.outputs.required == 'true'
+        with:
+          name: mac-lite-experimental
+          path: dist-lite/*.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: Benchmark rules, database statements and dashboard statistics
         if: runner.os == 'macOS'
         run: npm run benchmark
@@ -120,7 +131,7 @@ jobs:
         id: packaging
         shell: bash
         run: |
-          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1 || ! git diff --quiet HEAD^1 HEAD -- package.json package-lock.json .github/workflows/build.yml scripts/hot-package.cjs scripts/package-size.cjs scripts/lite-host.cjs scripts/build-lite-mac.sh lite/ src/main.cjs src/engine-loader.cjs src/hot-update.cjs src/proxy.cjs src/proxy-transport.cjs; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
