@@ -38,6 +38,6 @@ function aggregateStats(){
 const normalizeStats=value=>Object.fromEntries(Object.entries(value).map(([key,row])=>[key,{...row}]));
 assert.deepEqual(normalizeStats(stats.stats()),legacyStats());assert.deepEqual(unionStats(),legacyStats());assert.deepEqual(aggregateStats(),legacyStats());
 const timeStats=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let i=0;i<50;i++)fn();return +(performance.now()-t).toFixed(2);};
-const productionMs=timeStats(()=>stats.stats()),aggregateMs=timeStats(aggregateStats),unionMs=timeStats(unionStats);
-console.log(JSON.stringify({statistics:{iterations:50,productionCachedMs:productionMs,fullScanAggregateMs:aggregateMs,indexedUnionMs:unionMs,aggregateVsProduction:+(productionMs/Math.max(aggregateMs,.001)).toFixed(2),unionVsProduction:+(productionMs/Math.max(unionMs,.001)).toFixed(2),productionStatements:2,productionExecutions:12,candidateStatements:2}},null,2));
+const legacyMs=timeStats(legacyStats),productionMs=timeStats(()=>stats.stats()),aggregateMs=timeStats(aggregateStats),unionMs=timeStats(unionStats);
+console.log(JSON.stringify({statistics:{iterations:50,legacyCachedMs:legacyMs,productionIndexedUnionMs:productionMs,fullScanAggregateMs:aggregateMs,indexedUnionReferenceMs:unionMs,productionSpeedupVsLegacy:+(legacyMs/Math.max(productionMs,.001)).toFixed(2),aggregateSpeedVsLegacy:+(legacyMs/Math.max(aggregateMs,.001)).toFixed(2),productionStatements:2,productionExecutions:2,legacyStatements:2,legacyExecutions:12}},null,2));
 statsDb.close();
