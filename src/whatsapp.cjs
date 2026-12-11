@@ -8,7 +8,7 @@ const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
-const {audioAsset,transcribe}=require('./speech.cjs');
+const {audioAsset,transcribe,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
@@ -108,6 +108,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);
     return download(settings,asset,fetchImpl);
   }
+  function recognizeVoice(asset,s,speech){
+    const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived;
+    return withSpeechSlot(async()=>{
+      if(!allowed())throw Error('语音识别配置已变更');
+      const audio=await downloadAsset(asset,s);
+      if(!allowed())throw Error('语音识别配置已变更');
+      return transcribe(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl);
+    });
+  }
   // Manual retries only recover the transcript; never replay an old reception flow.
   async function retryVoice(phone,id){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
@@ -118,9 +127,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const audio=await downloadAsset(asset,s);
-      if(closed||isDraining()||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
-      const text=await transcribe(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl);
+      const text=await recognizeVoice(asset,s,speech);
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const result=statement(db,"UPDATE messages SET body=?,state='recognized',error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,id,phone,m.state);
       if(!result.changes)throw Error('消息状态已变更');
@@ -135,11 +142,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     return (async()=>{
       let text;
       try{
-        const audio=await downloadAsset(asset,s);
-        if(closed||isDraining())return;
-        // Do not send audio to a provider changed or disabled during the download.
-        if(getSpeech()!==speech||getSettings()?.archived){update.run('unsupported','','','','语音识别配置已变更',m.id);onChange();return;}
-        text=await transcribe(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl);
+        text=await recognizeVoice(asset,s,speech);
       }catch{
         if(closed||isDraining())return;
         update.run('failed','','','','语音识别失败，请查看语音或人工回复',m.id);onChange();return;
