@@ -2,6 +2,15 @@
 const MAX=16*1024*1024;
 const kinds=new Set(['image','video','audio','document','sticker']);
 const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','application/pdf','application/octet-stream']);
+async function readAttachment(stream,mime,name){
+ let size=0;const chunks=[];
+ for await(const chunk of stream){
+  const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;
+  if(size>MAX){stream.destroy?.();throw Error('附件过大');}chunks.push(bytes);
+ }
+ const type=String(mime||'').split(';')[0].toLowerCase();
+ return {data:Buffer.concat(chunks,size),mime:allowed.has(type)?type:'application/octet-stream',name:String(name||'attachment').slice(0,120)};
+}
 function metadata(m){
  if(!kinds.has(m.type)||!/^\d{1,40}$/.test(String(m[m.type]?.id||'')))return null;
  const a=m[m.type];return {id:String(a.id),kind:m.type,mime:String(a.mime_type||'').slice(0,100),name:String(a.filename||m.type).slice(0,120),caption:String(a.caption||'').slice(0,4096)};
@@ -17,9 +26,6 @@ async function download(settings,asset,fetchImpl=globalThis.fetch){
  const response=await fetchImpl(url.href,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
  if(!response.ok||!response.body)throw Error('附件下载失败');
  if(Number(response.headers.get('content-length'))>MAX)throw Error('附件过大');
- let size=0;const chunks=[];
- for await(const chunk of response.body){size+=chunk.length;if(size>MAX)throw Error('附件过大');chunks.push(Buffer.from(chunk));}
- const mime=String(meta.mime_type||asset.mime||'').split(';')[0];
- return {data:Buffer.concat(chunks),mime:allowed.has(mime)?mime:'application/octet-stream',name:asset.name||'attachment'};
+ return readAttachment(response.body,meta.mime_type||asset.mime,asset.name);
 }
-module.exports={metadata,download};
+module.exports={MAX,metadata,download,readAttachment};

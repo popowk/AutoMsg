@@ -1,6 +1,7 @@
 'use strict';
 const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
+const {number,lid}=require('./message-address.cjs');
 function periods(clock=Date.now()){
  const d=new Date(clock);d.setHours(0,0,0,0);
  const shift=(date,n)=>{const x=new Date(date);x.setDate(x.getDate()+n);return x.getTime();};
@@ -48,7 +49,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }return result;
  }
  async function reply(phone,text,id,mediaId=''){
-  if(typeof phone!=='string'||!(/^[0-9]{5,20}$/.test(phone)||/^lid:[0-9]{5,25}$/.test(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
+  if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
   const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();

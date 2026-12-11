@@ -8,6 +8,7 @@ const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
+const {number}=require('./message-address.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
 const {createBackups}=require('./backup.cjs');
 const {renderReply}=require('./reply-policy.cjs');
@@ -19,7 +20,7 @@ function extract(payload,phone){
   for(const entry of payload.entry||[])for(const change of entry.changes||[]){
     const v=change.value;if(change.field!=='messages'||v?.metadata?.phone_number_id!==phone)continue;
     for(const m of v.messages||[]){
-      if(typeof m.id!=='string'||typeof m.from!=='string'||!/^\d{5,20}$/.test(m.from))continue;
+      if(typeof m.id!=='string'||!number(m.from))continue;
       const name=(v.contacts||[]).find(c=>c.wa_id===m.from)?.profile?.name||m.from;
       const body=m.type==='text'?m.text?.body:m.type==='interactive'?(m.interactive?.button_reply?.title||m.interactive?.list_reply?.title):'';
       const attachment=metadata(m);
