@@ -1,0 +1,39 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+const extract=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
+test('superseded QR responses cannot restore a hidden or old-account image',async()=>{
+ const code=extract('function clearQR(){','function resetPreview(){');
+ const h=new Function(`
+ let account='A',revision=0,qrController=null,qrURL='',monitorRequest=0,requests=[],revoked=[],panel='accounts',counter=0,monitors=[];
+ const image={hidden:true,src:'',removeAttribute(){this.src='';}},controls={'gateway-qr-image':image,'gateway-controls':{hidden:false},'wa-kind':{value:'native'},'gateway-state':{},'gateway-qr':{}};
+ const $=id=>controls[id],snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel,document={visibilityState:'visible'},action=fn=>fn;
+ class AbortController{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}}
+ const URL={createObjectURL:()=>String(++counter),revokeObjectURL:v=>revoked.push(v)},URLSearchParams=class{constructor(v){this.v=v;}toString(){return this.v.account;}};
+ const fetch=(url,options)=>new Promise(resolve=>requests.push({url,signal:options.signal,resolve}));
+ const api=()=>new Promise(resolve=>monitors.push(resolve)),connectionState=v=>v,beijingTime=v=>v;
+ ${code}
+ return {showQR,clearQR,showGatewayStatus,requests,monitors,image,revoked,switchAccount:()=>{account='B';revision++;clearQR();}};
+ `)();
+ const reply=()=>({ok:true,blob:async()=>({})});
+ const a=h.showQR(),b=h.showQR();assert.equal(h.requests[0].signal.aborted,true);
+ h.requests[1].resolve(reply());await b;assert.equal(h.image.src,'1');
+ h.requests[0].resolve(reply());await a;assert.equal(h.image.src,'1');
+ const c=h.showQR(),status=h.showGatewayStatus();h.monitors[0]({state:'WORKING'});await status;
+ assert.equal(h.requests[2].signal.aborted,true);assert.equal(h.image.hidden,true);h.requests[2].resolve(reply());await c;assert.equal(h.image.src,'');
+ const d=h.showQR();h.switchAccount();h.requests[3].resolve(reply());await d;assert.equal(h.image.hidden,true);assert.deepEqual(h.revoked,['1']);
+});
+test('health watcher returns to login only on confirmed session expiry and ignores stale auth probes',async()=>{
+ const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void watchUpdate();});");
+ const h=new Function(`
+ let updateWatchBusy=false,updateApplying=false,authRevision=0,bootIdentity='boot',updateWatchTimer,reloads=0,requests=[],marker='',renders=0;
+ const document={visibilityState:'visible'},dashboard={hidden:false},$=()=>dashboard,AbortSignal={timeout:()=>null};
+ const fetch=()=>new Promise(resolve=>requests.push(resolve)),location={reload(){reloads++;}},sessionStorage={setItem(k,v){marker=v;}};
+ const hasUnsavedWork=()=>false,confirm=()=>true,renderUpdate=()=>renders++,setTimeout=()=>0,clearTimeout=()=>{};
+ ${code}
+ return {watchUpdate,requests,stats:()=>({reloads,marker,renders}),newAuth:()=>authRevision++,hide:()=>dashboard.hidden=true};
+ `)();
+ const stale=h.watchUpdate();h.newAuth();h.requests[0]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await stale;assert.equal(h.stats().reloads,0);
+ const valid=h.watchUpdate();h.requests[1]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await valid;assert.equal(h.stats().reloads,1);assert.equal(h.stats().marker,'1');
+ h.hide();const loggedOut=h.watchUpdate();h.requests[2]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await loggedOut;assert.equal(h.stats().reloads,1);assert.equal(h.stats().renders,1);
+});
