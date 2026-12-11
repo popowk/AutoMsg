@@ -43,7 +43,8 @@ function attribution(row){
 }
 function ensureAttributionColumns(db){
  for(const [table,column] of [['contacts','phone_number'],['contacts','referral'],['messages','referral']]){
-  if(!db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===column))db.exec("ALTER TABLE "+table+" ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
+  const columns=db.prepare('PRAGMA table_info('+table+')').all();
+  if(columns.length&&!columns.some(c=>c.name===column))db.exec("ALTER TABLE "+table+" ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
  }
 }
 module.exports={digits,phoneFromJid,country,referral,nativeReferral,attribution,ensureAttributionColumns};
