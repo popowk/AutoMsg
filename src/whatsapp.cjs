@@ -36,7 +36,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
@@ -60,10 +60,10 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const queueNotification=statement(db,"INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
   const finish=()=>{if(closed&&!running&&!active.size&&!notifying&&!workbench.active()&&!dbClosed){dbClosed=true;db.close();}};
   async function notify(){
-    if(notifying||closed)return;notifying=true;
+    if(notifying||closed||isDraining())return;notifying=true;
     try{
       for(;;){
-        if(closed)break;
+        if(closed||isDraining())break;
         const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.rowid LIMIT 1").get();
         if(!m)break;
         const settings=getNotification();
@@ -134,9 +134,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         })();
   }
   async function drain(){
-    if(running||closed)return;running=true;
+    if(running||closed||isDraining())return;running=true;
     try{
-      while(!closed&&active.size<limit){
+      while(!closed&&!isDraining()&&active.size<limit){
         const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
         const excluded=[...active];while(excluded.length<3)excluded.push('');
         const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) ORDER BY received,rowid LIMIT 1").get(...excluded);
