@@ -125,6 +125,6 @@ else {
       hot?.healthy();trial=false;
       menu();trayTimer=setInterval(menu,10000);setupUpdates();
       // Remain in the tray; open the browser only on explicit user interaction.
-    }catch(e){if(trial){app.relaunch();app.quit();return;}dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
+    }catch(e){let rollback=false;try{rollback=!!runtimeDir&&hot.rejectBoot(runtimeVersion);}catch{}if(rollback||trial){app.relaunch();app.quit();return;}dialog.showErrorBox('AutoMsg 无法启动','无法启动本地管理服务，请检查 8765 端口或配置文件。');app.quit();}
   });
 }
