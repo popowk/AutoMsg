@@ -22,7 +22,7 @@ try {
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path $csc)) { throw '.NET Framework compiler missing' }
 $exe = Join-Path $app 'AutoMsgLite.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll lite/windows/Program.cs
+& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll (Join-Path $root 'lite\windows\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Native Windows shell compilation failed' }
 $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw 'Windows Lite packaged self-test failed' }
