@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
-const {statement,cachedQuery}=require('./sql.cjs');
+const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
 const {start,advance}=require('./flows.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
@@ -78,14 +78,10 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   function enqueue(items){
     if(!items.length)return;const notificationEnabled=!!getNotification()?.enabled;
-    let added=0;db.exec('BEGIN IMMEDIATE');
-    try{for(const m of items){const r=insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'');if(r.changes){added++;contact.run(m.from,m.name,m.timestamp);if(notificationEnabled)queueNotification.run(m.id);}}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+    const added=transaction(db,()=>{let n=0;for(const m of items){if(insert.run(m.id,m.from,m.name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'').changes){n++;contact.run(m.from,m.name,m.timestamp);if(notificationEnabled)queueNotification.run(m.id);}}return n;});
     if(added){onChange();try{onInbound(added);}catch{}} 
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
-  }
-  function pendingStop(phone){
-    return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body)) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);
   }
   function processMessage(m,s){
         const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(m.phone);
@@ -127,7 +123,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
         return (async()=>{
         set('sending',match.intent,reply);
         try{
-          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(m.phone);}});
+          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
           if(result.cancelled){set('paused',match.intent,reply);return;}
           if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);return;}
           const id=result.id;
@@ -164,6 +160,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,acc
   }
   const inboxCounts=cachedQuery(db,()=>statement(db,'SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all());
   const recentMessages=()=>statement(db,"SELECT m.*,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id ORDER BY m.received DESC LIMIT 200").all();
-  return {inboxCounts,recentMessages,enqueue,drain,health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{void drain().catch(()=>{});void notify().catch(()=>{});},backups,idle:()=>!running&&!active.size&&!notifying&&!workbench.active(),media,utilities,downloadAttachment:async(id)=>{const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');const asset=JSON.parse(row.attachment),settings=getSettings();if(settings?.kind==='native'&&asset.provider==='native')return settings.nativeDownload(asset);if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);return download(settings,asset,fetchImpl);},conversation:workbench.conversation,search:workbench.search,unreadCount:workbench.unreadCount,markRead:(phone,ids)=>{const n=workbench.markRead(phone,ids);if(n)onChange();return n;},stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;finish();}};
+  return {inboxCounts,recentMessages,enqueue,drain,health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{void drain().catch(()=>{});void notify().catch(()=>{});},backups,idle:()=>!running&&!active.size&&!notifying&&!workbench.active(),media,utilities,downloadAttachment:async(id)=>{const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');const asset=JSON.parse(row.attachment),settings=getSettings();if(settings?.kind==='native'&&asset.provider==='native')return settings.nativeDownload(asset);if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);return download(settings,asset,fetchImpl);},conversation:workbench.conversation,search:workbench.search,unreadCount:workbench.unreadCount,markRead:(phone,ids)=>{const n=workbench.markRead(phone,ids);if(n)onChange();return n;},stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};

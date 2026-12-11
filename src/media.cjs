@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {statement}=require('./sql.cjs');
 const MAX=16*1024*1024;
 const formats={
  'image/jpeg':{kind:'image',max:5*1024*1024,ext:'.jpg',check:b=>b.length>=3&&b[0]===255&&b[1]===216&&b[2]===255},
@@ -9,20 +10,21 @@ const formats={
 };
 function createMedia(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT NOT NULL,mime TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,data BLOB NOT NULL)");
- function list(){return db.prepare('SELECT id,name,mime,kind,size,created FROM media ORDER BY created DESC,id LIMIT 500').all();}
- function get(id){return db.prepare('SELECT * FROM media WHERE id=?').get(id);}
+ function list(){return statement(db,'SELECT id,name,mime,kind,size,created FROM media ORDER BY created DESC,id LIMIT 500').all();}
+ function get(id){return statement(db,'SELECT * FROM media WHERE id=?').get(id);}
  function add(name,mime,bytes){
   const fmt=formats[mime],b=Buffer.from(bytes);
   if(!fmt||!b.length||b.length>fmt.max||!fmt.check(b))throw Error('文件类型或大小不符');
-  if(db.prepare('SELECT COUNT(*) AS n,COALESCE(SUM(size),0) AS size FROM media').get().size+b.length>512*1024*1024||list().length>=500)throw Error('素材库容量不足');
+  const usage=statement(db,'SELECT COUNT(*) AS n,COALESCE(SUM(size),0) AS size FROM media').get();
+  if(usage.size+b.length>512*1024*1024||usage.n>=500)throw Error('素材库容量不足');
   name=String(name||'').replace(/[\\/\u0000-\u001f\u007f]/g,'_').trim().slice(0,120);
   if(!name)name='attachment'+fmt.ext;
   if(!name.toLowerCase().endsWith(fmt.ext)&&!(mime==='image/jpeg'&&name.toLowerCase().endsWith('.jpeg')))name+=fmt.ext;
   const id=crypto.randomUUID();
-  db.prepare('INSERT INTO media(id,name,mime,kind,size,created,data) VALUES(?,?,?,?,?,?,?)').run(id,name,mime,fmt.kind,b.length,now(),b);
+  statement(db,'INSERT INTO media(id,name,mime,kind,size,created,data) VALUES(?,?,?,?,?,?,?)').run(id,name,mime,fmt.kind,b.length,now(),b);
   return {id,name,mime,kind:fmt.kind,size:b.length};
  }
- function remove(id){return db.prepare('DELETE FROM media WHERE id=?').run(id).changes>0;}
+ function remove(id){return statement(db,'DELETE FROM media WHERE id=?').run(id).changes>0;}
  return {list,get,add,remove};
 }
 async function messagePayload({settings,phone,text,asset,fetchImpl}){

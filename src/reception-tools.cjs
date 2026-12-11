@@ -1,5 +1,5 @@
 'use strict';
-const {statement}=require('./sql.cjs');
+const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
 const {start,advance}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
@@ -35,7 +35,7 @@ function createUtilities(db,now=Date.now){
  function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
   if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096)||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
-  db.exec('BEGIN IMMEDIATE');try{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+  transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);});
  }
  clean();
  return {retention,setRetention,clean,quick,setQuick,logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};

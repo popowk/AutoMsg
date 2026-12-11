@@ -9,9 +9,21 @@ function statement(db,sql){
 function cachedQuery(db,fn){
  let revision=-1,value;
  return ()=>{
+  if(db.isTransaction)return fn(); // Never retain a value observed inside an uncommitted transaction.
   const current=statement(db,'SELECT total_changes() AS n').get().n;
   if(current!==revision){value=fn();revision=current;}
   return value;
  };
 }
-module.exports={statement,cachedQuery};
+function transaction(db,fn){
+ db.exec('BEGIN IMMEDIATE');
+ try{const result=fn();if(result&&typeof result.then==='function')throw Error('Transaction callback must be synchronous');db.exec('COMMIT');return result;}
+ catch(e){try{db.exec('ROLLBACK');}catch{}throw e;}
+}
+function columns(db,table,schema='main'){
+ if(!/^[a-z_]+$/.test(table)||!['main','recovery'].includes(schema))throw Error('数据库结构异常');
+ const result=db.prepare('PRAGMA '+schema+'.table_info('+table+')').all();
+ if(result.some(c=>!/^[a-z_]+$/.test(c.name)))throw Error('数据库结构异常');return result;
+}
+function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body,char(9,10,11,12,13,32))) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}
+module.exports={statement,cachedQuery,transaction,columns,pendingStop};

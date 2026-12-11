@@ -8,7 +8,7 @@ function createEvents(valid,{max=32}={}){
   res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
   const c={res,sid,account};clients.add(c);res.on('close',()=>clients.delete(c));send(c,'ready');
  }
- function emit(account){for(const c of clients)if(c.account===account)send(c,'change');}
+ function emit(account){for(const c of clients)send(c,c.account===account?'change':'overview');}
  function revoke(){for(const c of clients)if(!valid(c.sid)){c.res.end();clients.delete(c);}}
  function close(){clearInterval(timer);for(const c of clients)c.res.end();clients.clear();}
  return {subscribe,emit,revoke,close};

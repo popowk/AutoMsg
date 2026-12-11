@@ -226,10 +226,11 @@ function disconnectEvents(){events?.close();events=null;live=false;clearTimeout(
 function scheduleRefresh(){if(document.visibilityState==='hidden'||eventTimer)return;eventTimer=setTimeout(()=>{eventTimer=null;if(!$('dashboard').hidden&&!document.querySelector('[data-panel="inbox"]').hidden)loadInbox().catch(()=>{});if(!$('dashboard').hidden&&!document.querySelector('[data-panel="overview"]').hidden)loadStats().catch(()=>{});},200);}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleRefresh();});
 function connectEvents(){
- disconnectEvents();if(!account||$('dashboard').hidden)return;
+ disconnectEvents();if($('dashboard').hidden)return;
  const stream=new EventSource('/api/events?'+new URLSearchParams({account}));events=stream;
  stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;$('live-status').textContent='实时连接';scheduleRefresh();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
+ stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});
  stream.onerror=()=>{if(events!==stream)return;live=false;$('live-status').textContent='重连中 · 定时补偿';};
 }
 async function loadUpdateProgress(){const r=await api('status');$('update-live').textContent='当前 '+r.version+' · '+r.update.state+(r.update.version?' · '+r.update.version:'');}
