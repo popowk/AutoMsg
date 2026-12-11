@@ -62,3 +62,24 @@ test('manual retry reuses request identity across lost responses and account swi
  await h.send();assert.equal(requests[2].id,requests[0].id);assert.equal(controls['manual-text'].value,'');
  assert.notEqual(h.manualRequest('A','12345','Hi','').id,requests[0].id);
 });
+
+test('pending manual IDs survive reload without storing customer addresses or message text',async()=>{
+ const code=extract('const manualRequests=new Map();',"$('check-account').onclick");
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+ const setup=new Function('sessionStorage','random',`
+  const $=()=>({}),action=fn=>fn,crypto={getRandomValues:random};
+  ${code}
+  return {manualRequest,recoverManualResults,forgetManualRequest,clearManualRequests};
+ `);
+ let n=0;const random=arr=>arr.fill(++n),phone='123456789',text='private caption',asset='asset1';
+ const first=setup(sessionStorage,random),pending=first.manualRequest('A',phone,text,asset);
+ assert.deepEqual(JSON.parse([...storage.values()][0]),[pending.id]);
+ const second=setup(sessionStorage,random);
+ assert.equal(second.recoverManualResults('A','different',[{id:pending.id,phone,body:'[附件] a.pdf\n'+text,media_id:asset,state:'sent'}]).length,0);
+ const row={id:pending.id,phone,body:'[附件] a.pdf\n'+text,media_id:asset,state:'interrupted'};
+ assert.equal(second.recoverManualResults('A',phone,[row])[0].state,'interrupted');
+ const retry=second.manualRequest('A',phone,text,asset);assert.equal(retry.id,pending.id);
+ second.forgetManualRequest(retry.key,retry.id);assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
+ const next=second.manualRequest('A',phone,text,asset);assert.notEqual(next.id,pending.id);
+ second.clearManualRequests();assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
+});
