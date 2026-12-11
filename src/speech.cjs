@@ -1,0 +1,32 @@
+'use strict';
+// OpenAI-compatible multipart transcription; explicitly configured by the owner.
+// Audio is sent only to the configured endpoint, never to a fallback provider.
+const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
+function validateSpeech(input,previous={}){
+ if(!input||typeof input!=='object')throw Error('语音识别配置无效');
+ if(input.clear===true)return {enabled:false,url:'',model:'',key:''};
+ const enabled=input.enabled===true,url=String(input.url||previous.url||'').trim(),model=String(input.model||previous.model||'').trim(),key=input.clearKey===true?'':String(input.key||previous.key||'').trim();
+ if(url){const u=new URL(url);if(url.length>2048||u.username||u.password||u.hash||u.search||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))||!u.pathname.endsWith('/audio/transcriptions'))throw Error('请填写完整语音转文字接口（HTTPS 或本机 HTTP）');}
+ if(model.length>128||key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
+ if(enabled&&(!url||!model))throw Error('启用前请填写识别接口及模型');
+ return {enabled,url,model,key};
+}
+function publicSpeech(s){return {enabled:s?.enabled===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
+function audioAsset(raw){
+ try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
+ return null;
+}
+async function transcribe(settings,asset,fetchImpl=globalThis.fetch){
+ const s=validateSpeech(settings);
+ if(!s.enabled||!asset?.data?.length||asset.data.length>MAX_AUDIO)throw Error('语音识别不可用或附件超限');
+ const mime=String(asset.mime||'').split(';')[0].toLowerCase();
+ const extensions={'audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/amr':'amr','audio/wav':'wav','audio/webm':'webm','audio/x-wav':'wav'};
+ const ext=extensions[mime];if(!ext)throw Error('不支持的语音格式');
+ const body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),'voice.'+ext);body.append('response_format','json');
+ const res=await fetchImpl(s.url,{method:'POST',body,headers:s.key?{Authorization:'Bearer '+s.key}:{},redirect:'error',signal:AbortSignal.timeout(45000)});
+ if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error('语音识别服务请求失败');}
+ const chunks=[];let size=0;for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('语音识别响应过大');chunks.push(Buffer.from(chunk));}
+ const result=JSON.parse(Buffer.concat(chunks).toString('utf8')),text=typeof result.text==='string'?result.text.trim().slice(0,8192):'';
+ if(!text)throw Error('未识别到有效语音');return text;
+}
+module.exports={validateSpeech,publicSpeech,audioAsset,transcribe};
