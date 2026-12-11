@@ -38,3 +38,11 @@ test('all-page simplification retains reachable actions and responsive layout',(
  assert.match(css,/\.contact-button\{position:relative/);
  assert.match(css,/max-width:1120px/);
 });
+
+test('account selector lives in header, creation lives only in account management',()=>{
+ const html=read('index.html'),js=read('ui.js');
+ assert.match(html,/<header[^>]*>[\s\S]*?id="account-select"[\s\S]*?<\/header>/);
+ assert.match(html,/<section data-panel="accounts"[^>]*>[\s\S]*?id="new-account"/);
+ assert.doesNotMatch(html,/<div class="accountbar">/);
+ assert.doesNotMatch(js,/新增账号 \/ 默认规则/);
+});
