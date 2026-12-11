@@ -5,7 +5,7 @@ const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
 function validateSpeech(input,previous={}){
  if(!input||typeof input!=='object')throw Error('语音识别配置无效');
  if(input.clear===true)return {enabled:false,url:'',model:'',key:''};
- const enabled=input.enabled===true,url=String(input.url||previous.url||'').trim(),model=String(input.model||previous.model||'').trim(),key=input.clearKey===true?'':String(input.key||previous.key||'').trim();
+ const enabled=input.enabled===true,url=String(input.url||previous.url||'').trim(),model=String(input.model||previous.model||'').trim(),key=input.clearKey===true?'':String(input.key||(url===previous.url?previous.key:'')||'').trim();
  if(url){const u=new URL(url);if(url.length>2048||u.username||u.password||u.hash||u.search||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))||!u.pathname.endsWith('/audio/transcriptions'))throw Error('请填写完整语音转文字接口（HTTPS 或本机 HTTP）');}
  if(model.length>128||key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
  if(enabled&&(!url||!model))throw Error('启用前请填写识别接口及模型');
