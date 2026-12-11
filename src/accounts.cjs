@@ -18,16 +18,16 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
   const transports=new Map();
   function releaseTransport(phone){const t=transports.get(phone);if(t){transports.delete(phone);closeTransport(t.value);}}
-  function closeTransport(value){try{value?.close();}catch{}}
+  function closeTransport(value){if(value?.then){void value.then(closeTransport,()=>{});return;}try{value?.close();}catch{}}
   function transport(phone){
     const url=find(phone)?.networkProxy;if(!url)return null;
     if(!transportFactory)throw Error('当前基础版本不支持网络代理');
     const old=transports.get(phone);if(old?.url===url)return old.value;
-    releaseTransport(phone);const value=transportFactory(url);transports.set(phone,{url,value});return value;
+    releaseTransport(phone);const value=transportFactory(url);const entry={url,value};transports.set(phone,entry);if(value?.then)value.catch(()=>{if(transports.get(phone)===entry)transports.delete(phone);});return value;
   }
-  function accountFetch(phone,url,opts){
+  async function accountFetch(phone,url,opts){
     const host=new URL(url).hostname,a=find(phone);
-    if(a?.kind!=='gateway'&&['graph.facebook.com','lookaside.fbsbx.com'].includes(host)&&a?.networkProxy)return transport(phone).fetch(url,{...opts,redirect:'error'});
+    if(a?.kind!=='gateway'&&['graph.facebook.com','lookaside.fbsbx.com'].includes(host)&&a?.networkProxy)return (await transport(phone)).fetch(url,{...opts,redirect:'error'});
     return (fetchImpl||globalThis.fetch)(url,opts);
   }
   const profiles=()=>getConfig().proxyProfiles||[];
@@ -36,7 +36,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function proxyDelete(id){if(list().some(a=>a.proxyProfile===id))throw Error('代理正在被账号使用');save({...getConfig(),proxyProfiles:profiles().filter(p=>p.id!==id)});}
   async function probe(url){
     if(!url)return detectExit(fetchImpl||globalThis.fetch);
-    let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=transportFactory(url);return await detectExit(t.fetch);}catch{return {ok:false};}finally{closeTransport(t);}
+    let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=await transportFactory(url);return await detectExit(t.fetch);}catch{return {ok:false};}finally{closeTransport(t);}
   }
   async function proxyCheck(id){const p=profiles().find(p=>p.id===id);if(!p||!transportFactory)throw Error('代理不可用');return probe(p.url);}
   function networkValue(input,previous){
