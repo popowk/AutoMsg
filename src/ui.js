@@ -40,7 +40,7 @@ function putFields(schema,values){for(const [key,def] of Object.entries(schema))
 function downloadBlob(name,blob){const url=URL.createObjectURL(blob),a=element('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const levelNames={normal:'普通',medium:'中意向',high:'高意向'},stageNames={new:'待跟进',following:'跟进中',won:'已成交',closed:'已关闭'};
 const accountFields={kind:'wa-kind',networkMode:'network-mode',proxyProfile:'network-profile',networkProxy:'network-url',port:['gateway-port','number'],session:'gateway-session',key:'gateway-key',gatewaySecret:'gateway-secret',autoReconnect:['gateway-auto','checked'],label:'wa-label',phone:'wa-phone',version:'wa-version',token:'wa-token',secret:'wa-secret',verifyToken:'wa-verify',enabled:['wa-enabled','checked']};
-const noticeFields={url:'notify-url',format:'notify-format',enabled:['notify-enabled','checked'],desktop:['notify-desktop','checked'],silent:['notify-silent','checked']};
+const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked'],desktop:['notify-desktop','checked'],silent:['notify-silent','checked']};
 function render(){
   $('rules').replaceChildren();
   const query=$('rule-search').value.trim().toLowerCase();
@@ -165,7 +165,10 @@ $('check-account').onclick=action(async()=>{const r=await api('account-check',{}
 $('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
 $('wa-form').onsubmit=action(async()=>{const result=await api('whatsapp',getFields(accountFields));account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';});
 $('refresh-inbox').onclick=action(loadInbox);
-async function loadNotification(){const n=await api('notification');putFields(noticeFields,{...n,url:''});$('notify-status').textContent=n.configured?'已配置地址。启用后会将客户姓名、号码和消息发送到该地址。':'尚未配置。';}
+function notificationFormat(){$('notify-signing').hidden=$('notify-format').value!=='dingtalk';}
+$('notify-format').onchange=notificationFormat;
+async function loadNotification(){const n=await api('notification');putFields(noticeFields,{...n,url:'',secret:'',clearSecret:false});notificationFormat();$('notify-status').textContent=n.configured?'已配置地址'+(n.signed?' · 已启用加签':'')+'。启用后将发送客户姓名、号码及消息。':'尚未配置。';}
+$('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await api('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
 $('notification-form').onsubmit=action(async()=>{await api('notification',getFields(noticeFields));await loadNotification();$('error').textContent='已保存';});
 $('notify-clear').onclick=action(async()=>{await api('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
 function tab(name){
