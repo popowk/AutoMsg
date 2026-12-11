@@ -79,3 +79,7 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 @media(min-width:1001px){.rules-sidebar{position:sticky;top:calc(var(--header) + 75px)}}
 @media(max-width:1000px){#inbox-workspace:not(.has-conversation) .chat-pane{display:none}#inbox-workspace.has-conversation .customer-pane{display:none}#contacts{max-height:calc(100dvh - 265px);min-height:100px}#chat-history{max-height:calc(100dvh - 345px);min-height:140px}.inbox-layout{gap:0}.customer-pane,.chat-pane{min-height:0}#conversation-title{font-size:14px}}
 @media(max-width:760px){.rules-header{position:static}.managed-account{min-width:130px}.recent-time{white-space:normal}.conversation-heading{gap:6px}.conversation-heading .conversation-identity{min-width:100px}.account-heading .account-actions button{min-height:32px;font-size:12px}.topbar .top-actions{gap:5px}#chat-history{max-height:calc(100dvh - 365px)}}
+
+/* Fold long workflows without losing access to ordering and removal. */
+.flow-node[data-collapsed=true]>:not(.step-heading){display:none}.flow-node[data-collapsed=true]{padding:6px 10px}.step-heading strong{min-width:0;overflow-wrap:anywhere}.step-heading .step-toggle{color:var(--accent);border-color:var(--border);background:var(--surface)}.flow-steps>h3{font-variant-numeric:tabular-nums}.rule-editor-body .flow-node{margin:6px 0}.rule-editor-body .flow-node[data-collapsed=false]{border-left-color:var(--accent)}
+@media(max-width:550px){.step-heading strong{flex-basis:100%}.step-heading{justify-content:flex-start}.step-heading button{font-size:12px}}

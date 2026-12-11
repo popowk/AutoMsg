@@ -58,3 +58,14 @@ test('compact workspace keeps mobile conversation navigation and account control
  assert.match(css,/#inbox-workspace:not\(\.has-conversation\) \.chat-pane\{display:none\}/);
  assert.match(css,/#inbox-workspace\.has-conversation \.customer-pane\{display:none\}/);
 });
+
+test('workflow steps can collapse and draft protection covers account changes and hot updates',()=>{
+ const js=read('ui.js'),css=read('ui.css');
+ assert.match(js,/block\.dataset\.collapsed=String\(expandedStep!==step\)/);
+ assert.match(js,/expandedStep=step/);
+ assert.match(css,/\.flow-node\[data-collapsed=true\]>:not\(\.step-heading\)\{display:none\}/);
+ assert.match(js,/function hasUnsavedWork\(\)/);
+ assert.match(js,/r\.state==='sent'&&\$\('manual-text'\)\.value===text&&\$\('manual-media'\)\.value===mediaId/);
+ assert.match(js,/if\(ruleWritePending\)return/);
+ assert.match(js,/if\(hasUnsavedWork\(\)&&!updateApplying/);
+});
