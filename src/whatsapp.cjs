@@ -65,7 +65,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     try{
       for(;;){
         if(closed||isDraining())break;
-        const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' ORDER BY m.received,m.rowid LIMIT 1").get();
+        const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(getSpeech()?.enabled?1:0);
         if(!m)break;
         const settings=getNotification();
         const mark=(state,error='')=>{statement(db,'UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
@@ -198,8 +198,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           active.add(m.phone);
           void task.catch(()=>{
             const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
-            if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);update.run('uncertain','','','','发送状态处理异常',m.id);onChange();}
-          }).finally(()=>{active.delete(m.phone);if(!closed)void drain().catch(()=>console.error('AutoMsg reception worker failed'));finish();}).catch(()=>console.error('AutoMsg reception completion failed'));
+            if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);update.run('uncertain','','','','发送状态处理异常',m.id);onChange();}else if(prior==='pending'){update.run('failed','','','','接待处理异常',m.id);onChange();}
+          }).finally(()=>{active.delete(m.phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}).catch(()=>console.error('AutoMsg reception completion failed'));
         }
       }
     }finally{running=false;finish();}
