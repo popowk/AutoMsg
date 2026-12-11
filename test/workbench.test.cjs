@@ -15,3 +15,29 @@ test('manual reply requires pause and deduplicates; stats and customer search',a
  assert.equal((await s.manualReply(phone,'Hello',id)).state,'sent');assert.equal((await s.manualReply(phone,'Hello',id)).state,'sent');assert.equal(calls.length,1);
  assert.equal(s.conversation(phone).outgoing.length,1);assert.equal(s.search('Customer').length,1);assert.equal(s.stats().all.manual,1);assert.equal(s.stats().all.messages,1);assert.equal(periods(clock).lastWeek[1],periods(clock).week[0]);s.close();
 });
+
+test('statistics aggregate all periods in two prepared queries without changing results',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
+ const raw=new DatabaseSync(':memory:'),prepared=[];
+ raw.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0)');
+ const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{if(/FROM messages WHERE received>=\?/.test(sql)||/FROM outgoing WHERE created>=\?/.test(sql))prepared.push(sql);return target.prepare(sql);};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+ const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+ try{
+  const ranges=periods(clock),insert=raw.prepare('INSERT INTO messages(id,phone,received,state) VALUES(?,?,?,?)');
+  const samples=[
+   ['a','111',ranges.lastMonth[0]+100,'sent'],['b','111',ranges.lastWeek[0]+100,'failed'],
+   ['c','222',ranges.week[0]+100,'interrupted'],['d','222',ranges.today[0]+100,'sent'],
+   ['e','333',clock,'uncertain'],['f','333',clock+1,'sent']
+  ];
+  for(const row of samples)insert.run(...row);
+  const put=raw.prepare("INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?,'sent')");
+  put.run('o1','111','reply',ranges.lastWeek[0]+100);put.run('o2','222','reply',clock);
+  const expected={};
+  for(const [key,[from,to]] of Object.entries(ranges)){
+   const m=raw.prepare("SELECT COUNT(*) messages,COUNT(DISTINCT phone) customers,COALESCE(SUM(state='sent'),0) automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) errors FROM messages WHERE received>=? AND received<?").get(from,to);
+   const o=raw.prepare("SELECT COUNT(*) total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to);
+   expected[key]={...m,manual:o.total};
+  }
+  prepared.length=0;assert.deepEqual(wb.stats(),expected);assert.equal(prepared.length,2);
+ }finally{raw.close();}
+});

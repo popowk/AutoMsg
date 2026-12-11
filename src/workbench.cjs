@@ -41,12 +41,25 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all();
  }
  function stats(){
-  const result={};
-  for(const [key,[from,to]] of Object.entries(periods(now()))){
-   const data=statement(db,"SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").get(from,to);
-   data.manual=statement(db,"SELECT COUNT(*) AS total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to).total;
-   result[key]=data;
-  }return result;
+  const ranges=periods(now()),entries=Object.entries(ranges),messageFields=[],messageArgs=[],outgoingFields=[],outgoingArgs=[];
+  for(const [key,[from,to]] of entries){
+   const range='received>=? AND received<?';
+   messageFields.push(
+    `COUNT(CASE WHEN ${range} THEN 1 END) AS ${key}_messages`,
+    `COUNT(DISTINCT CASE WHEN ${range} THEN phone END) AS ${key}_customers`,
+    `COALESCE(SUM(CASE WHEN ${range} AND state='sent' THEN 1 ELSE 0 END),0) AS ${key}_automatic`,
+    `COALESCE(SUM(CASE WHEN ${range} AND state IN ('failed','uncertain','interrupted') THEN 1 ELSE 0 END),0) AS ${key}_errors`
+   );
+   for(let i=0;i<4;i++)messageArgs.push(from,to);
+   outgoingFields.push(`COALESCE(SUM(CASE WHEN created>=? AND created<? AND state='sent' THEN 1 ELSE 0 END),0) AS ${key}_manual`);
+   outgoingArgs.push(from,to);
+  }
+  const [from,to]=ranges.all;
+  const messages=statement(db,'SELECT '+messageFields.join(',')+' FROM messages WHERE received>=? AND received<?').get(...messageArgs,from,to);
+  const outgoing=statement(db,'SELECT '+outgoingFields.join(',')+' FROM outgoing WHERE created>=? AND created<?').get(...outgoingArgs,from,to);
+  return Object.fromEntries(entries.map(([key])=>[key,{
+   messages:messages[key+'_messages'],customers:messages[key+'_customers'],automatic:messages[key+'_automatic'],errors:messages[key+'_errors'],manual:outgoing[key+'_manual']
+  }]));
  }
  async function reply(phone,text,id,mediaId=''){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
