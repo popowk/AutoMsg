@@ -203,14 +203,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
          res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="automsg-backup.amsg"','Content-Length':bytes.length});return res.end(bytes);
         }catch{return json(res,400,{error:'导出失败，请检查密码、数据量和账号状态'});}finally{portableBusy=false;}
       }
-      if(method==='POST'&&route==='/api/portable-import'){
-        if(!account?.archived||portableBusy)return json(res,400,{error:'请选择空白归档账号或等待备份完成'});
+      if(method==='POST'&&['/api/portable-import','/api/portable-import-new'].includes(route)){
+        const createNew=route==='/api/portable-import-new';
+        if((createNew?!!accountId:!account?.archived)||portableBusy)return json(res,400,{error:'请选择空白归档账号或等待备份完成'});
         portableBusy=true;try{
          const bytes=await rawBody(req,portable.MAX+2048,/^application\/octet-stream$/i);
          const n=bytes.readUInt16BE(0);if(n<8||n>1024||bytes.length<=2+n)throw Error('无效数据');
          const password=bytes.subarray(2,2+n).toString('utf8'),value=await portable.open(bytes.subarray(2+n),password);
-         return ok(accounts.portableImport(accountId,value));
-        }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、空白归档账号及规则状态'});}finally{portableBusy=false;}
+         return ok(createNew?accounts.portableNewNative(value):accounts.portableImport(accountId,value));
+        }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
       }
       if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification-test'){
