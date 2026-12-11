@@ -121,3 +121,20 @@ test('authenticated direct deletion requires password and explicit confirmation'
   assert.equal(rows.accounts.length,0);
  }finally{host.stopEvents();await new Promise(r=>host.server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('concurrent checks of the same proxy share one isolated probe and allow a fresh retry',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-probe-singleflight-'));
+ let config={rules:[],accounts:[],proxyProfiles:[]},created=0,closed=0,direct=0,release;
+ const proxy='http://127.0.0.1:7890/';
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,fetchImpl:async()=>{direct++;throw Error('unexpected direct');},transportFactory:()=>{created++;return {fetch:async()=>new Promise(r=>{release=r;}),close:()=>closed++};}});
+ try{
+  accounts.put({phone:'12345',version:'v25.0',token:'a',secret:'secret-a',verifyToken:'verify-a',enabled:false,networkMode:'proxy',networkProxy:proxy});
+  const {id}=accounts.proxyAdd({label:'US',url:proxy});
+  const one=accounts.networkCheck('12345'),two=accounts.proxyCheck(id),three=accounts.networkCheck('12345');
+  await new Promise(r=>setImmediate(r));assert.equal(created,1);
+  release({ok:true,json:async()=>({success:true,ip:'203.0.113.1',country_code:'US'})});
+  const results=await Promise.all([one,two,three]);assert.ok(results.every(x=>x.ok&&x.country==='US'));assert.equal(closed,1);
+  const again=accounts.proxyCheck(id);await new Promise(r=>setImmediate(r));assert.equal(created,2);
+  release({ok:false});assert.equal((await again).ok,false);assert.equal(closed,2);assert.equal(direct,0);
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
