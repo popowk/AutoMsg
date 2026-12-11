@@ -48,7 +48,9 @@ jobs:
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
       - name: Verify hot package generation
-        run: node scripts/hot-package.cjs bundle preview
+        run: |
+          node scripts/hot-package.cjs bundle preview
+          node scripts/hot-package.cjs bundle preview lite
       - name: Build Apple Silicon DMG (ZIP only for signed updates)
         if: github.event_name != 'pull_request'
         shell: bash
@@ -135,7 +137,9 @@ jobs:
       - name: Embed hot-update compatibility
         run: node scripts/hot-package.cjs prepare
       - name: Verify hot package generation
-        run: node scripts/hot-package.cjs bundle preview
+        run: |
+          node scripts/hot-package.cjs bundle preview
+          node scripts/hot-package.cjs bundle preview lite
       - name: Build Windows x64
         if: github.event_name != 'pull_request'
         run: npm run build -- --win --x64
