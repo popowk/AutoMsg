@@ -34,12 +34,13 @@ test('older conversation request cannot render after a later request starts for 
  const requests=[],code=extract('async function loadConversation(){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0;
-  const api=()=>{const d=deferred();requests.push(d);return d.promise;};
+  const manualPendingIds=new Set(['0123456789abcdef0123456789abcdef']);
+  const api=(name,data,query,scope)=>{const d=deferred();requests.push({...d,query,scope});return d.promise;};
   const $=()=>{throw Error('Outdated conversation tried to render');};
   ${code}
   return {loadConversation,invalidate:()=>conversationRequest++};
  `);
- const h=setup(requests,deferred),first=h.loadConversation(),second=h.loadConversation();requests[0].resolve({});await first;h.invalidate();requests[1].resolve({});await second;
+ const h=setup(requests,deferred),first=h.loadConversation(),second=h.loadConversation();assert.equal(requests[0].scope,'A');assert.equal(requests[0].query.pending,'0123456789abcdef0123456789abcdef');requests[0].resolve({});await first;h.invalidate();requests[1].resolve({});await second;
 });
 
 test('manual retry reuses request identity across lost responses and account switches',async()=>{
