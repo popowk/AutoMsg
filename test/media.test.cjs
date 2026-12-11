@@ -38,3 +38,18 @@ test('rejected attachment and QR response streams are cancelled',async()=>{
  await assert.rejects(gateway.qr(g,async()=>response(200,{'content-type':'text/html'})),/二维码暂不可用/);
  assert.equal(cancelled,5);
 });
+
+test('manual attachment retry checks the original caption even if the asset was removed',async()=>{
+ const calls=[],clock=1800000000000,phone='123456789',id='1234567890abcdef';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async(url)=>{calls.push(url);return {ok:true,json:async()=>url.endsWith('/media')?{id:'file'}:{messages:[{id:'out'}]}};}});
+ try{
+  s.enqueue([{id:'m1',from:phone,name:'Customer',text:'hello',timestamp:clock}]);s.pause(phone,true);
+  const a=s.media.add('catalog.pdf','application/pdf',Buffer.from('%PDF-1.4\n'));
+  const caption='Catalog\nDetails';
+  assert.equal((await s.manualReply(phone,caption,id,a.id)).state,'sent');
+  s.media.remove(a.id);
+  assert.equal((await s.manualReply(phone,caption,id,a.id)).state,'sent');
+  await assert.rejects(s.manualReply(phone,'different',id,a.id),/请求 ID 重复/);
+  assert.equal(calls.length,2);
+ }finally{s.close();}
+});
