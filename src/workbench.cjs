@@ -2,6 +2,7 @@
 const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
 const {number,lid}=require('./message-address.cjs');
+const {attribution}=require('./customer-attribution.cjs');
 function periods(clock=Date.now()){
  const offset=8*3600000,d=new Date(clock+offset);
  const day=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())-offset,week=day-((d.getUTCDay()+6)%7)*86400000;
@@ -19,7 +20,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  function conversation(phone){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
-  return {customer,inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone),outgoing:statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
+  return {customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>attribution({...row,phone_number:customer.phone_number})),outgoing:statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC LIMIT 200').all(phone)};
  }
  const stages=['new','following','won','closed'];
  function profile(phone,input){
@@ -42,11 +43,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
  function search(q,stage='',level='',page=1,unread=false){
   const t=String(q||'').slice(0,100),offset=(Math.max(1,Math.min(10000,Number(page)||1))-1)*50;
-  return statement(db,base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset));
+  return statement(db,base+" WHERE (instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR instr(c.phone_number,?)>0 OR instr(lower(c.intent),lower(?))>0 OR instr(lower(COALESCE(p.tags,'')),lower(?))>0 OR instr(lower(COALESCE(p.owner,'')),lower(?))>0 OR ?='') AND (?='' OR COALESCE(p.stage,'new')=?) AND (?='' OR COALESCE(l.level,'normal')=?) AND (?=0 OR EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)) ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?").all(t,t,t.replace(/^\+/,''),t,t,t,t,stage,stage,level,level,unread?1:0,Math.floor(offset)).map(attribution);
  }
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.
-  return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all();
+  return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all().map(attribution);
  }
  function stats(){
   const entries=Object.entries(periods(now()));
