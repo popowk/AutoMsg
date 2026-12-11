@@ -35,7 +35,8 @@ function aggregateStats(){
  const [from,to]=ranges.all,m=statement(statsDb,'SELECT '+messageFields.join(',')+' FROM messages WHERE received>=? AND received<?').get(...messageArgs,from,to),o=statement(statsDb,'SELECT '+outgoingFields.join(',')+' FROM outgoing WHERE created>=? AND created<?').get(...outgoingArgs,from,to);
  return Object.fromEntries(entries.map(([key])=>[key,{messages:m[key+'_messages'],customers:m[key+'_customers'],automatic:m[key+'_automatic'],errors:m[key+'_errors'],manual:o[key+'_manual']}]));
 }
-assert.deepEqual(stats.stats(),legacyStats());assert.deepEqual(unionStats(),legacyStats());assert.deepEqual(aggregateStats(),legacyStats());
+const normalizeStats=value=>Object.fromEntries(Object.entries(value).map(([key,row])=>[key,{...row}]));
+assert.deepEqual(normalizeStats(stats.stats()),legacyStats());assert.deepEqual(unionStats(),legacyStats());assert.deepEqual(aggregateStats(),legacyStats());
 const timeStats=fn=>{for(let i=0;i<5;i++)fn();const t=performance.now();for(let i=0;i<50;i++)fn();return +(performance.now()-t).toFixed(2);};
 const productionMs=timeStats(()=>stats.stats()),aggregateMs=timeStats(aggregateStats),unionMs=timeStats(unionStats);
 console.log(JSON.stringify({statistics:{iterations:50,productionCachedMs:productionMs,fullScanAggregateMs:aggregateMs,indexedUnionMs:unionMs,aggregateVsProduction:+(productionMs/Math.max(aggregateMs,.001)).toFixed(2),unionVsProduction:+(productionMs/Math.max(unionMs,.001)).toFixed(2),productionStatements:2,productionExecutions:12,candidateStatements:2}},null,2));
