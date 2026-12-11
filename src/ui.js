@@ -120,7 +120,7 @@ async function init(){
   $('password').autocomplete=setup?'new-password':'current-password';
   $('auth-form').hidden=setup&&!auth.canSetup;
   $('auth-hint').textContent=setup&&!auth.canSetup?'请先在运行 AutoMsg 的电脑上设置密码。':'';
-  if(!auth.authenticated){disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
+  if(!auth.authenticated){manualRequests.clear();disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
   if(auth.authenticated){await loadAccounts();const status=await api('status');$('status').textContent='WhatsApp '+(status.whatsapp==='configured'?'已配置':'未接入');
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();await loadNotification();await loadUpdateSettings();await loadLan();}
@@ -225,9 +225,17 @@ $('import-rules').onclick=()=>$('rule-file').click();
 $('rule-file').onchange=action(async()=>{const current=snapshot(),file=$('rule-file').files[0];if(!file)return;try{if(file.size>1024*1024)throw Error('规则文件过大');const value=JSON.parse(await file.text());if(!isCurrent(current))return;const validated=await api('validate-rules',{rules:value.rules});if(!isCurrent(current))return;if(!confirm('替换当前编辑中的规则？保存后才生效。'))return;rules=validated.rules;dirty=true;render();}finally{$('rule-file').value='';}});
 async function loadDiagnostics(){const current=snapshot(),r=await api('diagnostics');if(!isCurrent(current))return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
 $('refresh-logs').onclick=action(loadDiagnostics);
+// Keep an outstanding request ID across transient browser/network failures and account switches.
+const manualRequests=new Map();
+function manualRequest(scope,phone,text,mediaId){
+ const key=JSON.stringify([scope,phone,text,mediaId]);let id=manualRequests.get(key);
+ if(!id){if(manualRequests.size>=64)throw Error('存在过多未确认的发送请求，请刷新会话确认发送状态后重新登录');id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');manualRequests.set(key,id);}
+ return {key,id};
+}
 $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,phone=selectedCustomer,current=account,revision=accountRevision,mediaId=$('manual-media').value;if(!phone||(!text.trim()&&!mediaId))return;const b=$('manual-form').querySelector('button');if(b.disabled)return;b.disabled=true;
- try{const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const r=await api('reply',{phone,text,id,mediaId});
- if(current!==account||revision!==accountRevision||phone!==selectedCustomer)return;if(r.state==='sent'&&$('manual-text').value===text&&$('manual-media').value===mediaId){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':'发送状态：'+messageState(r.state)+'，请勿重复发送。';await loadConversation();}finally{b.disabled=false;}
+ try{const {key,id}=manualRequest(current,phone,text,mediaId);let r;try{r=await api('reply',{phone,text,id,mediaId},{},current);}catch(err){throw Error('发送未确认：'+err.message+'。再次点击将沿用原请求编号。');}
+ if(r.state==='sent'||r.state==='failed')manualRequests.delete(key);
+ if(current!==account||revision!==accountRevision||phone!==selectedCustomer)return;if(r.state==='sent'&&$('manual-text').value===text&&$('manual-media').value===mediaId){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':r.state==='failed'?'发送失败，可重新尝试':'发送状态：'+messageState(r.state)+'。再次点击将核对原请求，请勿修改内容重发。';await loadConversation();}finally{b.disabled=false;}
 });
 $('check-account').onclick=action(async()=>{const current=snapshot(),control=$('check-account');if(control.disabled)return;control.disabled=true;try{const r=await api('account-check',{});if(!isCurrent(current))return;$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+connectionState(r.state||r.status||'网络异常');}finally{control.disabled=false;}});
 $('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
