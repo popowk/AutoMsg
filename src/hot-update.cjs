@@ -72,16 +72,24 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
  }
  async function check(current,channel,proxy=''){
   if(!trust?.abi)return {state:'unconfigured'};
-  const staged=load(state.pending);
-  if(staged&&(channel==='preview'||staged.channel==='stable'))return {state:'staged',version:staged.version,channel:staged.channel};
-  if(state.pending){clear(state.pending);state.pending=null;state.approved=null;save();}
-  const res=await fetchImpl('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000)});
-  const rows=JSON.parse((await bounded(res,2*1024*1024,'Release')).toString('utf8'));if(!Array.isArray(rows))throw Error('Invalid release list');
+  const pending=load(state.pending),staged=pending&&compare(pending.version,current)>0&&(channel==='preview'||pending.channel==='stable')&&(!state.rejected||compare(pending.version,state.rejected)>0)?pending:null;
+  const stagedResult=()=>({state:'staged',version:staged.version,channel:staged.channel});
+  if(state.pending&&!staged){clear(state.pending);state.pending=null;state.approved=null;save();}
+  // An approved or trial runtime is immutable until the next boot resolves it.
+  if(staged&&(state.approved===staged.version||state.trial===staged.version))return stagedResult();
+  let rows;
+  try{
+   const res=await fetchImpl('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000)});
+   rows=JSON.parse((await bounded(res,2*1024*1024,'Release')).toString('utf8'));if(!Array.isArray(rows))throw Error('Invalid release list');
+  }catch(e){if(staged)return stagedResult();throw e;}
   const options=rows.filter(r=>!r.draft&&(channel==='preview'||!r.prerelease)).map(r=>{const match=/^v(\d+\.\d+\.\d+)(-preview)?$/.exec(r.tag_name);return match&&Boolean(match[2])===Boolean(r.prerelease)?{v:match[1],tag:r.tag_name,channel:r.prerelease?'preview':'stable',assets:r.assets}:null;}).filter(Boolean).filter(r=>compare(r.v,current)>0&&(!state.rejected||compare(r.v,state.rejected)>0)).sort((a,b)=>compare(b.v,a.v));
-  const latest=options[0];if(!latest)return {state:'current'};
+  const latest=options[0];if(staged&&(!latest||compare(latest.v,staged.version)<=0))return stagedResult();if(!latest)return {state:'current'};
+  // Keep a verified compatible pending package if the newer download fails.
+  const fullRequired=()=>staged?stagedResult():{state:'full_required',version:latest.v};
+  try{
   const asset=product+'-'+latest.v+'-hot.json';
   const record=latest.assets?.find(a=>a.name===asset&&a.state==='uploaded'&&a.size>0&&a.size<=MAX);
-  if(!record)return {state:'full_required',version:latest.v};
+  if(!record)return fullRequired();
   if(!/^sha256:[0-9a-f]{64}$/.test(record.digest||''))throw Error('GitHub release checksum unavailable');
   const direct='https://github.com/'+REPO+'/releases/download/'+latest.tag+'/'+asset,mirror=proxyURL(proxy);
   const choices=mirror?[direct,mirror+direct]:[direct];let bytes,lastError;
@@ -91,9 +99,12 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
    bytes=candidate;break;
   }catch(e){lastError=e;}}
   if(!bytes)throw lastError||Error('Download failed');
-  let p;try{p=verify(bytes,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return {state:'full_required',version:latest.v};throw e;}
+  let p;try{p=verify(bytes,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return fullRequired();throw e;}
   if(p.version!==latest.v||p.channel!==latest.channel||compare(p.version,current)<=0)throw Error('Update version/channel mismatch');
-  atomic(bundle(p.version),bytes);state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;save();return {state:'staged',version:p.version,channel:p.channel};
+  atomic(bundle(p.version),bytes);const previous=state.pending;state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;save();
+  if(previous&&previous!==p.version){clear(previous);save();}
+  return {state:'staged',version:p.version,channel:p.channel};
+  }catch(e){if(staged&&state.pending===staged.version)return stagedResult();throw e;}
  }
  function approvePending(v,channel){const p=load(state.pending);if(!p||p.version!==v||!(channel==='preview'||p.channel==='stable'))return false;state.approved=v;save();return true;}
  function cancelPending(){if(state.pending&&!state.trial){clear(state.pending);state.pending=null;state.approved=null;save();}}
