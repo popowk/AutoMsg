@@ -21,16 +21,19 @@ function parse(msg,lib){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{}}){
+function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},schedule=setTimeout,cancel=clearTimeout}){
  const sessions=new Map();let closed=false;
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
+ function reconnect(id,s,epoch,delay){
+  cancel(s.timer);s.timer=schedule(()=>{s.timer=null;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id).catch(()=>{});},delay);s.timer?.unref?.();
+ }
  function release(s){const t=s.transport;s.transport=null;try{t?.close();}catch{}}
- function stop(id){const s=get(id);s.epoch++;clearTimeout(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
+ function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  async function start(id,reset=false){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
-  if(reset)s.attempts=0;clearTimeout(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
+  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
@@ -45,10 +48,10 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
     if(u.qr){s.qr=u.qr;s.state='SCAN_QR_CODE';}
     if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;}
     if(u.connection==='close'){
-      s.socket=null;s.qr='';release(s);const code=u.lastDisconnect?.error?.output?.statusCode;
-      if(code===lib.DisconnectReason?.loggedOut||code===401){s.state='LOGGED_OUT';}
+      s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
+      if(code===401||(code!==undefined&&code===lib.DisconnectReason?.loggedOut)){s.state='LOGGED_OUT';}
       else if(s.attempts>=5){s.state='FAILED';}
-      else{s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;s.timer=setTimeout(()=>{if(!closed&&s.epoch===epoch){s.state='STOPPED';void start(id).catch(()=>{});}},delay);s.timer.unref?.();}
+      else{s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;reconnect(id,s,retryEpoch,delay);}
     }
     onChange(id);
    });
@@ -66,7 +69,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
   else if(command==='stop'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);}
   else if(command==='logout'){
    if(s.busy)throw Error('扫码引擎正在处理请求');if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
-   const socket=s.socket;s.epoch++;clearTimeout(s.timer);s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
+   const socket=s.socket;s.epoch++;cancel(s.timer);s.timer=null;s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
    try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
   }else throw Error('操作无效');
   return {ok:true,status:200};
