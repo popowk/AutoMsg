@@ -71,7 +71,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   let activeRequests=0,lastActivity=0,portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
   const handle=async (req,res) => {
-    const isStream=req.url?.startsWith('/api/events?');const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}if(!isStream&&!(draining&&isHealth)){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
+    const isStream=req.url?.startsWith('/api/events?');const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');if(draining)res.setHeader('Connection','close');if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}if(!isStream&&!(draining&&isHealth)){activeRequests++;lastActivity=Date.now();let finished=false;const done=()=>{if(!finished){finished=true;activeRequests--;lastActivity=Date.now();}};res.once('finish',done);res.once('close',done);}
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -195,7 +195,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
-      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget);void Promise.resolve().then(requestUpdate).catch(()=>{});return ok(result);}
+      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget);return ok(result);}
       if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
@@ -340,13 +340,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const server=http.createServer(handle);
   if(bindHost==='127.0.0.1')lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
   server.requestTimeout=30000;
-  const cleanup=()=>{if(activeRequests===0)accounts.cleanup();};
+  const cleanup=()=>{if(!draining&&activeRequests===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;},canRestart:(manual=false)=>activeRequests===0&&(manual||Date.now()-lastActivity>=1500)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>activeRequests===0&&(manual||Date.now()-lastActivity>=1500)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};

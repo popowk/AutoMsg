@@ -329,7 +329,7 @@ function scheduleRefresh(){
 function pollTask(){
  if(loadingAccount||accountLoadFailed||$('dashboard').hidden||document.visibilityState==='hidden')return null;
  const panel=activePanel();
- if(panel==='settings')return [7000,loadUpdateProgress];
+ if(panel==='settings'&&!updateApplying)return [7000,loadUpdateProgress];
  if(panel==='accounts'&&account&&['native','gateway'].includes($('wa-kind').value)&&!$('gateway-controls').hidden)return [10000,showGatewayStatus];
  if(!live&&['inbox','overview'].includes(panel))return [10000,scheduleRefresh];
  return null;
@@ -359,24 +359,25 @@ function renderUpdate(version,update){
 }
 async function watchUpdate(){
  if(updateWatchBusy)return;
- updateWatchBusy=true;
+ updateWatchBusy=true;const applyingAtStart=updateApplying;
  try{
   if(document.visibilityState==='hidden'&&!updateApplying)return;
-  const r=await fetch('/api/auth',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+  const r=await fetch('/api/auth',{cache:'no-store',signal:AbortSignal.timeout(updateApplying?1500:3500)});
   if(!r.ok)return;const a=await r.json();
   if(bootIdentity&&a.bootId&&a.bootId!==bootIdentity){
    if(hasUnsavedWork()&&!updateApplying&&!confirm('后台已经重启。刷新网页会丢失未保存的修改，是否刷新？')){bootIdentity=a.bootId;return;}
    location.reload();return;
   }
   if(a.bootId)bootIdentity=a.bootId;
+  if(!applyingAtStart&&updateApplying)return;
   renderUpdate(a.version,a.update);
- }catch{}finally{updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=setTimeout(watchUpdate,updateApplying?1000:8000);}
+ }catch{}finally{updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=setTimeout(watchUpdate,updateApplying?350:8000);}
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void watchUpdate();});
 function startUpdateWatch(){clearTimeout(updateWatchTimer);void watchUpdate();}
-async function loadUpdateProgress(){const r=await api('status',undefined,{},'');renderUpdate(r.version,r.update);}
+async function loadUpdateProgress(){if(updateApplying)return;const r=await api('status',undefined,{},'');if(!updateApplying)renderUpdate(r.version,r.update);}
 const confirmInstall=action(async()=>{
- if(!pendingUpdate)return;
+ if(!pendingUpdate||updateApplying||$('apply-update').disabled)return;
  if(!confirm((hasUnsavedWork()?'未保存的修改或回复草稿将丢失。':'')+'确认安装 '+pendingUpdate+'？正在发送的消息将先处理完，网页会自动刷新。'))return;
  const requested=pendingUpdate;
  $('apply-update').disabled=true;$('apply-update-top').disabled=true;

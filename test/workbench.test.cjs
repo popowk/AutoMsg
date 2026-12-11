@@ -55,3 +55,20 @@ test('bulk mark-read changes only selected messages and is idempotent',()=>{
   assert.equal(s.markRead(phone,[]),0);assert.equal(s.unreadCount().messages,49);
  }finally{s.close();}
 });
+
+test('inbox cache invalidates after writes, isolates callers and supports literal plus searches',()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),clock=1800000000000;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ const m=(id,from,name)=>({id,from,name,text:'hello',timestamp:clock});
+ try{
+  s.enqueue([m('m1','60123456789','Dealer'),m('m2','919876543210','Retail +')]);
+  assert.deepEqual(s.search('+').map(x=>x.name),['Retail +']);assert.equal(s.search(' +60123456789 ').length,1);
+  const first=s.search('Dealer');assert.equal(first.length,1);first[0].name='mutated';
+  assert.equal(s.search('Dealer')[0].name,'Dealer');
+  s.enqueue([m('m3','60123456789','Dealer')]);assert.equal(s.search('Dealer')[0].unread,2);
+  s.markRead('60123456789',['m1','m3']);assert.equal(s.search('Dealer')[0].unread,0);
+  assert.equal(s.search('Dealer','','',1,true).length,0);
+  s.profile('60123456789',{tags:['VIP'],owner:'Sales',note:'',stage:'following'});
+  assert.equal(s.search('VIP','following').length,1);assert.equal(s.search('VIP','won').length,0);
+ }finally{s.close();}
+});
