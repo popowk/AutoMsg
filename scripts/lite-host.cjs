@@ -50,7 +50,8 @@ async function start({root,keyFile,port=8765}){
   const actual=await service.listen();
   let closing;
   return {url:'http://127.0.0.1:'+actual,service,close:()=>closing||=(async()=>{
-   try{service.stopEvents();await new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));}finally{release();}
+   service.stopEvents();while(!service.canRestart())await new Promise(r=>setTimeout(r,100));
+   await new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));key.fill(0);release();
   })()};
  }catch(e){if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));}key?.fill(0);release();throw e;}
 }
