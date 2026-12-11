@@ -226,7 +226,8 @@ $('export-customers').onclick=action(async()=>downloadJson('automsg-customers.js
 $('export-rules').onclick=()=>downloadJson('automsg-rules.json',{rules});
 $('import-rules').onclick=()=>$('rule-file').click();
 $('rule-file').onchange=action(async()=>{const current=snapshot(),file=$('rule-file').files[0];if(!file)return;try{if(file.size>1024*1024)throw Error('规则文件过大');const value=JSON.parse(await file.text());if(!isCurrent(current))return;const validated=await api('validate-rules',{rules:value.rules});if(!isCurrent(current))return;if(!confirm('替换当前编辑中的规则？保存后才生效。'))return;rules=validated.rules;dirty=true;render();}finally{$('rule-file').value='';}});
-async function loadDiagnostics(){const current=snapshot(),r=await api('diagnostics');if(!isCurrent(current))return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
+let diagnosticsRequest=0;
+async function loadDiagnostics(){const current=snapshot(),request=++diagnosticsRequest,r=await api('diagnostics',undefined,{},current.account);if(!isCurrent(current)||request!==diagnosticsRequest)return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
 $('refresh-logs').onclick=action(loadDiagnostics);
 // Keep an outstanding request ID across transient browser/network failures and account switches.
 const manualRequests=new Map(),manualPendingIds=new Set(),manualStorageKey='automsg.pendingManualIds.v1';
@@ -295,13 +296,13 @@ async function loadAccount(){
  const revision=++accountRevision,current=snapshot();resetPreview();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
  try{
   inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;
-  resetConversation();$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('stage-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
+  resetConversation();resetLogSettings();$('media-file').value='';$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('stage-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
   const view=await api('account-view');if(!isCurrent(current))return;
   rules=view.rules;selectedRuleId='';expandedStep=null;$('rule-search').value='';dirty=false;$('result').textContent='';$('simulation-result').replaceChildren();await loadMedia({items:view.media});if(!isCurrent(current))return;
   render();await loadWA(view);if(!isCurrent(current))return;
   await loadQuick({items:view.quick});if(!isCurrent(current))return;
   const panel=activePanel();
-  if(panel==='inbox')await loadInbox();else if(panel==='overview')await loadStats();
+  if(panel==='inbox')await loadInbox();else if(panel==='overview')await loadStats();else if(panel==='settings')await Promise.allSettled([loadLogSettings(),loadDiagnostics()]);
   if(isCurrent(current))connectEvents();
  }catch(err){if(isCurrent(current)){accountLoadFailed=true;disconnectEvents();$('account-load-message').textContent=err.message||'无法读取账号资料';$('account-load-error').hidden=false;}throw err;}finally{if(revision===accountRevision){loadingAccount=false;$('dashboard').inert=accountLoadFailed;$('account-select').disabled=false;armPoll();}}
 }
@@ -314,23 +315,35 @@ function fillMedia(select,value=''){
  if(value&&!mediaItems.some(m=>m.id===value))select.add(new Option('素材不存在',value));
  select.value=value;
 }
+let mediaRequest=0;
 async function loadMedia(preloaded){
- const current=snapshot(),data=preloaded??await api('media');if(!isCurrent(current))return;
- mediaItems=data.items;fillMedia($('manual-media'),$('manual-media').value);renderMediaList();
+ const current=snapshot(),request=++mediaRequest,data=preloaded??await api('media',undefined,{},current.account);if(!isCurrent(current)||request!==mediaRequest)return false;
+ mediaItems=data.items;fillMedia($('manual-media'),$('manual-media').value);renderMediaList();return true;
 }
 function renderMediaList(){
- const list=$('media-list'),query=$('media-search').value.trim().toLowerCase();list.replaceChildren();
+ const current=snapshot(),list=$('media-list'),query=$('media-search').value.trim().toLowerCase();list.replaceChildren();
  const kind=$('media-kind-filter').value,visible=mediaItems.filter(m=>(!kind||m.kind===kind)&&m.name.toLowerCase().includes(query));$('media-count').textContent=visible.length===mediaItems.length?mediaItems.length+' 个素材':visible.length+' / '+mediaItems.length+' 个素材';
  for(const m of visible){
   const info=element('div','','media-info');info.append(element('strong',m.name),element('small',({image:'图片',video:'视频',document:'文档'}[m.kind]||'文件')+' · '+(m.size/1048576).toFixed(2)+' MB'));
-  const row=entry(list,[info,button('预览',action(()=>previewFile('/api/media-file?'+new URLSearchParams({account,id:m.id}),m.name))),button('删除',action(async()=>{if(!confirm('删除素材 '+m.name+'？'))return;await api('media-delete',{id:m.id});await loadMedia();render();}),{cls:'text-danger'})]);row.classList.add('media-row');
+  const row=entry(list,[info,button('预览',action(()=>{if(isCurrent(current))return previewFile('/api/media-file?'+new URLSearchParams({account:current.account,id:m.id}),m.name);})),button('删除',action(async()=>{if(!isCurrent(current)||!confirm('删除素材 '+m.name+'？'))return;await deleteMedia(current,m.id);}),{cls:'text-danger'})]);row.classList.add('media-row');
  }
  if(!visible.length)list.append(element('p',mediaItems.length?'没有匹配的素材':'暂无素材，上传后可用于自动回复','empty-state'));
 }
 $('media-search').oninput=renderMediaList;$('media-kind-filter').onchange=renderMediaList;
-$('media-form').onsubmit=action(async()=>{if(!account)throw Error('请先选择账号');const file=$('media-file').files[0];if(!file)return;if(file.size>(file.type.startsWith('image/')?5:16)*1048576)throw Error(file.type.startsWith('image/')?'图片不能超过 5 MB':'文件不能超过 16 MB');
- const button=$('media-form').querySelector('button');button.disabled=true;const current=account;
- try{const query=new URLSearchParams({account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!r.ok)throw Error(data.error||'上传失败');if(current===account){$('media-file').value='';await loadMedia();render();$('error').textContent='已上传';}}finally{button.disabled=false;}
+const mediaDeletes=new Set();
+async function deleteMedia(current,id){
+ const key=JSON.stringify([current.account,id]);if(mediaDeletes.has(key)||!isCurrent(current))return;
+ mediaDeletes.add(key);
+ try{await api('media-delete',{id},{},current.account);if(isCurrent(current)&&await loadMedia()&&isCurrent(current)){render();$('error').textContent='已删除';}}
+ catch(err){if(isCurrent(current))throw err;}finally{mediaDeletes.delete(key);}
+}
+let mediaUploading=false;
+$('media-form').onsubmit=action(async()=>{
+ if(!account)throw Error('请先选择账号');if(mediaUploading)return;
+ const input=$('media-file'),file=input.files[0];if(!file)return;if(file.size>(file.type.startsWith('image/')?5:16)*1048576)throw Error(file.type.startsWith('image/')?'图片不能超过 5 MB':'文件不能超过 16 MB');
+ const current=snapshot(),control=$('media-form').querySelector('button');mediaUploading=true;control.disabled=true;
+ try{const query=new URLSearchParams({account:current.account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!isCurrent(current))return;if(!r.ok)throw Error(data.error||'上传失败');if(input.files[0]===file)input.value='';if(await loadMedia()&&isCurrent(current)){render();$('error').textContent='已上传';}}
+ catch(err){if(isCurrent(current))throw err;}finally{mediaUploading=false;control.disabled=false;}
 });
 async function loadQuick(preloaded){
  const current=snapshot(),r=preloaded??await api('quick');if(!isCurrent(current))return;quickItems=r.items;const sel=$('quick-select');sel.replaceChildren(new Option('快捷话术',''));for(const x of quickItems)sel.add(new Option(x.title,x.id));
@@ -341,9 +354,25 @@ $('edit-quick').onclick=action(async()=>{if(!account)throw Error('请先选择�
 $('quick-add').onclick=()=>{quickItems.push({id:Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join(''),title:'',body:''});renderQuick();};
 $('quick-save').onclick=action(async()=>{await api('quick',{items:quickItems});$('quick-dialog').close();await loadQuick();});
 $('quick-close').onclick=action(async()=>{$('quick-dialog').close();await loadQuick();});
-async function loadLogSettings(){const current=account,r=await api('log-settings');if(current===account)$('log-days').value=String(r.days);}
-$('save-log-days').onclick=action(async()=>{await api('log-settings',{days:Number($('log-days').value)});await loadDiagnostics();});
-$('clear-logs').onclick=action(async()=>{if(!confirm('清空当前账号异常日志？聊天记录不会删除。'))return;await api('log-clear',{});await loadDiagnostics();});
+let logSettingsRequest=0,logDraftRevision=0,logDirty=false;
+function resetLogSettings(){
+ logSettingsRequest++;logDraftRevision++;logDirty=false;$('log-days').value='7';$('log-days').disabled=true;$('save-log-days').disabled=true;$('clear-logs').disabled=true;$('diagnostics').replaceChildren();$('diagnostics').textContent=account?'正在读取当前账号…':'请选择账号';
+}
+async function loadLogSettings(){
+ const current=snapshot(),request=++logSettingsRequest,draft=logDraftRevision,r=await api('log-settings',undefined,{},current.account);
+ if(!isCurrent(current)||request!==logSettingsRequest)return;
+ if(!logDirty&&draft===logDraftRevision)$('log-days').value=String(r.days);
+ $('log-days').disabled=!current.account;$('save-log-days').disabled=!current.account;$('clear-logs').disabled=!current.account;
+}
+$('log-days').onchange=()=>{logDirty=true;logDraftRevision++;};
+$('save-log-days').onclick=action(async()=>{
+ const current=snapshot(),control=$('save-log-days'),draft=logDraftRevision,days=Number($('log-days').value);if(control.disabled||!current.account)return;control.disabled=true;
+ try{await api('log-settings',{days},{},current.account);if(isCurrent(current)){if(draft===logDraftRevision)logDirty=false;await loadDiagnostics();if(isCurrent(current))$('error').textContent='已保存';}}finally{if(isCurrent(current))control.disabled=false;}
+});
+$('clear-logs').onclick=action(async()=>{
+ const current=snapshot(),control=$('clear-logs');if(control.disabled||!current.account||!confirm('清空当前账号异常日志？聊天记录不会删除。'))return;control.disabled=true;
+ try{await api('log-clear',{},{},current.account);if(isCurrent(current))await loadDiagnostics();}finally{if(isCurrent(current))control.disabled=false;}
+});
 $('simulate-form').onsubmit=action(async()=>{const current=snapshot(),messages=$('simulation-input').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const result=await api('simulate',{rules,messages});if(!isCurrent(current))return;const root=$('simulation-result');root.replaceChildren();for(const t of result.turns){const row=document.createElement('div');row.className='entry';row.textContent='客户：'+t.message+'\n回复：'+(t.reply||'无回复')+(t.mediaId?' [附件]':'')+'\n状态：'+t.state+(t.intent?' · '+t.intent:'')+(t.fields?.length?' · '+t.fields.map(f=>f.field+'：'+f.value).join('，'):'');root.append(row);}});
 let heartbeatTimer=null;
 function disconnectEvents(){clearTimeout(heartbeatTimer);heartbeatTimer=null;events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;$('live-status').textContent='未连接';}
