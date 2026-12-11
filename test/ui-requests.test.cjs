@@ -34,12 +34,13 @@ test('older conversation request cannot render after a later request starts for 
  const requests=[],code=extract('async function loadConversation(){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0;
-  const api=()=>{const d=deferred();requests.push(d);return d.promise;};
+  const manualPendingIds=new Set(['0123456789abcdef0123456789abcdef']);
+  const api=(name,data,query,scope)=>{const d=deferred();requests.push({...d,query,scope});return d.promise;};
   const $=()=>{throw Error('Outdated conversation tried to render');};
   ${code}
   return {loadConversation,invalidate:()=>conversationRequest++};
  `);
- const h=setup(requests,deferred),first=h.loadConversation(),second=h.loadConversation();requests[0].resolve({});await first;h.invalidate();requests[1].resolve({});await second;
+ const h=setup(requests,deferred),first=h.loadConversation(),second=h.loadConversation();assert.equal(requests[0].scope,'A');assert.equal(requests[0].query.pending,'0123456789abcdef0123456789abcdef');requests[0].resolve({});await first;h.invalidate();requests[1].resolve({});await second;
 });
 
 test('manual retry reuses request identity across lost responses and account switches',async()=>{
@@ -82,4 +83,27 @@ test('pending manual IDs survive reload without storing customer addresses or me
  second.forgetManualRequest(retry.key,retry.id);assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
  const next=second.manualRequest('A',phone,text,asset);assert.notEqual(next.id,pending.id);
  second.clearManualRequests();assert.deepEqual(JSON.parse([...storage.values()][0]),[]);
+});
+
+test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
+ const code=extract('async function loadConversation(){','let searchTimer;');
+ const setup=new Function(`
+  let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false,profileDirty=true,profilePhone='12345';
+  const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};
+  let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
+  const controls=new Map(),reads=[],recovered=[];
+  const $=id=>{if(!controls.has(id))controls.set(id,{hidden:true,textContent:'',querySelectorAll:()=>[],classList:{add(){}},replaceChildren(){}});return controls.get(id);};
+  const document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
+  const recoverManualResults=(scope,phone,rows)=>{recovered.push({scope,phone,rows});return rows;};
+  const api=async(name,body,query,scope)=>{if(name==='conversation')return data;if(name==='read'){reads.push({body,scope,formHidden:$('manual-form').hidden,recovery:$('reply-hint').textContent});throw Error('network');}throw Error(name);};
+  ${code}
+  return {loadConversation,controls,reads,recovered};
+ `);
+ const h=setup();await h.loadConversation();
+ assert.equal(h.controls.get('conversation').hidden,false);
+ assert.equal(h.controls.get('manual-form').hidden,false);
+ assert.equal(h.reads[0].scope,'A');assert.equal(h.reads[0].formHidden,false);
+ assert.match(h.reads[0].recovery,/上次发送：sent/);
+ assert.equal(h.recovered[0].rows[0].id,'old');
+ await h.loadConversation();assert.equal(h.reads.length,2);
 });
