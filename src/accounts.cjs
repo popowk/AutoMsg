@@ -22,8 +22,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function transport(phone){
     const url=find(phone)?.networkProxy;if(!url)return null;
     if(!transportFactory)throw Error('当前基础版本不支持网络代理');
-    const old=transports.get(phone);if(old?.url===url)return old.value;
-    releaseTransport(phone);const value=transportFactory(url);const entry={url,value};transports.set(phone,entry);if(value?.then)value.catch(()=>{if(transports.get(phone)===entry)transports.delete(phone);});return value;
+    const old=transports.get(phone);if(old?.url===url&&!old.value?.closed)return old.value;
+    releaseTransport(phone);const value=transportFactory(url);const entry={url,value};transports.set(phone,entry);if(value?.then)value.then(t=>{if(transports.get(phone)===entry)entry.value=t;},()=>{if(transports.get(phone)===entry)transports.delete(phone);});return value;
   }
   async function accountFetch(phone,url,opts){
     const host=new URL(url).hostname,a=find(phone);
