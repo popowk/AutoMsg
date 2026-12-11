@@ -513,7 +513,7 @@ async function previewFile(url,name){
   const r=await fetch(url,{signal:controller.signal});if(!stillCurrent())return;if(!r.ok)throw Error('附件不可用');
   const b=await r.blob();if(!stillCurrent())return;
   if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(b);const root=$('preview-content');root.replaceChildren();$('preview-title').textContent=name;
-  const kind=/^(image\/(?:png|jpeg|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr))$/.exec(b.type);
+  const kind=/^(image\/(?:png|jpeg|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr|wav|x-wav|webm))$/.exec(b.type);
   if(kind){const el=document.createElement(b.type.startsWith('image/')?'img':b.type.startsWith('video/')?'video':'audio');el.src=previewURL;if(el.tagName!=='IMG')el.controls=true;root.append(el);}else{const link=document.createElement('a');link.href=previewURL;link.download=name;link.textContent='下载文件（不支持内联预览）';root.append(link);}
   const dialog=$('preview-dialog');if(!dialog.open)dialog.showModal();
  }catch(err){if(stillCurrent())throw err;}finally{if(previewController===controller)previewController=null;}
