@@ -24,3 +24,31 @@ test('legacy migration and separate account databases and signature routing',asy
   assert.equal(fs.existsSync(path.join(dir,'messages-67890.sqlite')),true);
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('exit probes release isolated transports and never fall back to direct networking',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-probe-')),created=[],direct=[];
+ let config={rules:[],accounts:[],proxyProfiles:[]},fail=false,broken=false;
+ const proxy='http://127.0.0.1:7890/';
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,
+  fetchImpl:async url=>{direct.push(url);throw Error('unexpected direct request');},
+  transportFactory:url=>{
+   if(broken)throw Error('proxy init failure');
+   const t={url,closed:0,requests:[],fetch:async url=>{t.requests.push(url);if(fail)throw Error('proxy offline');return {ok:true,json:async()=>url.includes('ipwho.is')?{success:true,ip:'203.0.113.1',country_code:'US'}:{id:'12345'}};},close:()=>{t.closed++;}};
+   created.push(t);return t;
+  }});
+ try{
+  accounts.put({phone:'12345',version:'v25.0',token:'a',secret:'secret-a',verifyToken:'verify-a',enabled:false,networkMode:'proxy',networkProxy:proxy});
+  assert.equal((await accounts.check('12345')).ok,true);
+  assert.equal((await accounts.networkCheck('12345')).country,'US');
+  assert.equal(created.length,2);assert.equal(created[0].closed,0);assert.equal(created[1].closed,1);
+  fail=true;assert.deepEqual(await accounts.networkCheck('12345'),{ok:false,mode:'proxy'});
+  assert.equal(created[2].closed,1);
+  broken=true;assert.deepEqual(await accounts.networkCheck('12345'),{ok:false,mode:'proxy'});
+  assert.equal(direct.length,0);
+  broken=false;fail=false;
+  const {id}=accounts.proxyAdd({label:'US',url:proxy});
+  assert.equal((await accounts.proxyCheck(id)).ok,true);assert.equal(created[3].closed,1);
+  accounts.archive('12345',true);assert.equal(created[0].closed,1);
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+ assert.ok(created.every(t=>t.closed===1));
+});
