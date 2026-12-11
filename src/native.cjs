@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {createAuthStore}=require('./auth-store.cjs');
 const {MAX,readAttachment}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
+const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const jid=id=>toJid(id,'s.whatsapp.net');
 function parse(msg,lib){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
@@ -19,7 +20,7 @@ function parse(msg,lib){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
   if(raw.length<=256*1024)attachment={provider:'native',raw,mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
- return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,...(attachment?{attachment}:{})};
+ return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
 function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},schedule=setTimeout,cancel=clearTimeout}){
  const sessions=new Map();let closed=false;
