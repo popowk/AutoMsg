@@ -2,6 +2,29 @@
 // OpenAI-compatible multipart transcription; explicitly configured by the owner.
 // Audio is sent only to the configured endpoint, never to a fallback provider.
 const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
+// One shared budget for all accounts and connection tests. Reserve before
+// downloading media so waiting jobs do not retain large audio buffers.
+function createSpeechLimiter({limit=3,maxQueue=150,waitMs=60000}={}){
+ let active=0;const queue=[];
+ function pump(){
+  while(active<limit&&queue.length){
+   const next=queue.shift();clearTimeout(next.timer);active++;
+   // Keep the slot until the underlying task actually settles.
+   Promise.resolve().then(next.task).then(next.resolve,next.reject).finally(()=>{active--;pump();});
+  }
+ }
+ function run(task){
+  if(active>=limit&&queue.length>=maxQueue)return Promise.reject(Error('语音识别任务过多'));
+  return new Promise((resolve,reject)=>{
+   const next={task,resolve,reject,timer:null};
+   next.timer=setTimeout(()=>{const i=queue.indexOf(next);if(i>=0){queue.splice(i,1);reject(Error('语音识别排队超时'));}},waitMs);
+   queue.push(next);pump();
+  });
+ }
+ return {run,stats:()=>({active,queued:queue.length})};
+}
+const speechLimiter=createSpeechLimiter();
+const withSpeechSlot=task=>speechLimiter.run(task);
 function validateSpeech(input,previous={}){
  if(!input||typeof input!=='object')throw Error('语音识别配置无效');
  if(input.clear===true)return {enabled:false,url:'',model:'',key:''};
@@ -36,7 +59,7 @@ function testAudio(){
  return {data,mime:'audio/wav',name:'test.wav'};
 }
 async function testSpeech(settings,fetchImpl=globalThis.fetch){
- const start=Date.now();await transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true});
+ const start=Date.now();await withSpeechSlot(()=>transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true}));
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech};
+module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech,createSpeechLimiter,withSpeechSlot};
