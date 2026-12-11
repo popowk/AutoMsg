@@ -86,7 +86,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  async function reply(phone,text,id,mediaId=''){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
-  if(prior){if(prior.phone!==phone||prior.media_id!==mediaId||(!mediaId&&prior.body!==text))throw Error('请求 ID 重复');return prior;}
+  if(prior){const storedText=prior.media_id?(prior.body.includes('\n')?prior.body.slice(prior.body.indexOf('\n')+1):''):prior.body;if(prior.phone!==phone||prior.media_id!==mediaId||storedText!==text)throw Error('请求 ID 重复');return prior;}
   const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
   if(!c||(!s?.token&&!['gateway','native'].includes(s?.kind)))throw Error('客户或账号不存在');
   if(c.opted_out)throw Error('客户已退订');
