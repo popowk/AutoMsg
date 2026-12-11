@@ -131,3 +131,35 @@ test('silent SSE connection is replaced after missed heartbeats and old streams 
  const second=h.streams[1];second.emit('ready');assert.equal(h.live(),true);second.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,0);second.emit('ready');assert.equal(h.timers.size,1);
  h.disconnectEvents();assert.equal(second.closed,true);assert.equal(h.timers.size,0);second.emit('heartbeat');assert.equal(h.timers.size,0);
 });
+
+test('manual acknowledgement releases only reviewed terminal requests for the current customer',()=>{
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
+ let n=0;const storage=new Map(),sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+ const setup=new Function('sessionStorage','random',`
+  const $=()=>({}),action=fn=>fn,crypto={getRandomValues:random};
+  ${code}
+  return {manualRequest,recoverManualResults,acknowledgeManualResults,manualPendingIds};
+ `);
+ const h=setup(sessionStorage,a=>a.fill(++n)),a=h.manualRequest('A','12345','sent',''),b=h.manualRequest('A','12345','pending',''),c=h.manualRequest('B','12345','other','');
+ const rows=[{id:a.id,phone:'12345',body:'sent',state:'sent'},{id:b.id,phone:'12345',body:'pending',state:'sending'},{id:c.id,phone:'12345',body:'other',state:'uncertain'}];
+ assert.equal(h.acknowledgeManualResults('A','other',rows),0);
+ assert.equal(h.acknowledgeManualResults('A','12345',rows),1);
+ assert.equal(h.manualPendingIds.has(a.id),false);assert.equal(h.manualPendingIds.has(b.id),true);assert.equal(h.manualPendingIds.has(c.id),true);
+ assert.notEqual(h.manualRequest('A','12345','sent','').id,a.id);
+ assert.equal(h.manualRequest('A','12345','pending','').id,b.id);
+});
+test('overview requests coalesce within one account revision and obsolete completions cannot schedule refresh',async()=>{
+ const code=extract('let statsFlight=null;','async function readStats(');
+ const h=new Function(`
+  let account='A',revision=0,refreshes=0,calls=[];
+  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=> 'overview',scheduleRefresh=()=>refreshes++;
+  const readStats=scope=>new Promise(resolve=>calls.push({scope,resolve}));
+  ${code}
+  return {loadStats,calls,refreshes:()=>refreshes,switchAccount:()=>{account='B';revision++;}};
+ `)();
+ const a=h.loadStats(),b=h.loadStats();assert.equal(a,b);await Promise.resolve();assert.equal(h.calls.length,1);
+ h.calls[0].resolve();await a;assert.equal(h.refreshes(),1);
+ const old=h.loadStats();h.loadStats();await Promise.resolve();h.switchAccount();const current=h.loadStats();await Promise.resolve();
+ assert.equal(h.calls.length,3);assert.equal(h.calls[2].scope.account,'B');
+ h.calls[1].resolve();await old;assert.equal(h.refreshes(),1);h.calls[2].resolve();await current;assert.equal(h.refreshes(),1);
+});
