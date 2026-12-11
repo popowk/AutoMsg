@@ -50,7 +50,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);restartTimer=null;};
  const close=()=>closing||=(async()=>{
   stopped=true;cancelTimers();
-  while(!service.canRestart())await new Promise(r=>setTimeout(r,100));
+  while(busy||!service.canRestart())await new Promise(r=>setTimeout(r,100));
   const closed=new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));
   service.stopEvents();await closed;key.fill(0);release();
  })();
@@ -83,7 +83,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    boot=hot?.boot()||{version:installed,dir:null,trial:false};
    try{
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',getUpdate:()=>update,requestUpdate:check});
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',getUpdate:()=>update,requestUpdate:check});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;
