@@ -41,3 +41,17 @@ test('statistics preserve all six period results using two indexed UNION queries
   prepared.length=0;const actual=Object.fromEntries(Object.entries(wb.stats()).map(([key,row])=>[key,{...row}]));assert.deepEqual(actual,expected);assert.equal(prepared.length,2); // One indexed UNION query per table.
  }finally{raw.close();}
 });
+
+test('bulk mark-read changes only selected messages and is idempotent',()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),clock=1800000000000,phone='123456789',other='987654321';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  const messages=[...Array.from({length:250},(_,i)=>({id:'m'+i,from:phone,name:'A',text:'hello',timestamp:clock+i})),{id:'other',from:other,name:'B',text:'hello',timestamp:clock}];
+  s.enqueue(messages);assert.equal(s.unreadCount().messages,251);
+  const ids=Array.from({length:200},(_,i)=>'m'+i);
+  assert.equal(s.markRead(phone,ids),200);assert.equal(s.unreadCount().messages,51);
+  assert.equal(s.markRead(phone,ids),0);assert.equal(s.markRead(phone,['m200','m200']),1);
+  assert.equal(s.markRead(other,['m0']),0);assert.equal(s.markRead(other,['other']),1);
+  assert.equal(s.markRead(phone,[]),0);assert.equal(s.unreadCount().messages,49);
+ }finally{s.close();}
+});
