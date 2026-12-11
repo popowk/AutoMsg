@@ -4,6 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cryp
 const {createServer}=require('../src/server.cjs');
 const {nativeLoader}=require('../src/engine-loader.cjs');
 const {createTransport}=require('../src/proxy-transport.cjs');
+const {createHot}=require('../src/hot-update.cjs');
+const installed=require('../package.json').version;
 function keyVault(key){
  if(!Buffer.isBuffer(key)||key.length!==32)throw Error('需要 32 字节加密密钥');
  return {available:()=>true,encrypt(value){
@@ -39,23 +41,63 @@ function claim(root){
  let released=false;
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
 }
-async function start({root,keyFile,key:providedKey,port=8765}){
+async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{}}){
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
- const release=claim(root);let service,key;
+ if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
+ const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,busy=false,stopped=false;
+ let update={state:trust?'初始化':'开发模式'};
+ const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);restartTimer=null;};
+ const close=()=>closing||=(async()=>{
+  stopped=true;cancelTimers();
+  while(!service.canRestart())await new Promise(r=>setTimeout(r,100));
+  const closed=new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));
+  service.stopEvents();await closed;key.fill(0);release();
+ })();
+ async function check(){
+  if(!hot||stopped||busy||restartTimer)return update;
+  busy=true;update={state:'检查中'};
+  try{
+   const result=await hot.check(boot.version,service.getChannel(),service.getProxy());
+   if(stopped)return update;
+   if(result.state==='staged'){
+    update={state:'热更新已下载，等待空闲',version:result.version};
+    restartTimer=setInterval(()=>{
+     if(stopped)return;
+     if(result.channel==='preview'&&service.getChannel()==='stable'){clearInterval(restartTimer);restartTimer=null;hot.cancelPending();update={state:'已切换正式版渠道'};return;}
+     if(!service.canRestart())return;
+     update={state:'正在应用热更新',version:result.version};
+     void close().then(()=>onRestart()).catch(()=>{update={state:'重启失败'};});
+    },2000);
+   }else update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};
+  }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
+  finally{busy=false;}
+  return update;
+ }
  try{
   key=providedKey?Buffer.from(providedKey):readKey(keyFile,root);
   if(key.length!==32)throw Error('需要 32 字节加密密钥');
   await nativeLoader();
-  service=createServer({dataDir:root,port,bindHost:'127.0.0.1',version:require('../package.json').version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview'});
-  service.health();
-  const actual=await service.listen();
-  let closing;
-  return {url:'http://127.0.0.1:'+actual,service,close:()=>closing||=(async()=>{
-   service.stopEvents();while(!service.canRestart())await new Promise(r=>setTimeout(r,100));
-   await new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));key.fill(0);release();
-  })()};
- }catch(e){if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));}key?.fill(0);release();throw e;}
+  if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl});
+  for(;;){
+   boot=hot?.boot()||{version:installed,dir:null,trial:false};
+   try{
+    const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',getUpdate:()=>update,requestUpdate:check});
+    service.health();
+    const actual=await service.listen();
+    const url='http://127.0.0.1:'+actual;
+    const health=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});
+    if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Lite health check failed');
+    hot?.healthy();
+    return {url,service,version:boot.version,close,check,startUpdates:()=>{if(hot&&!timer&&!stopped){void check();timer=setInterval(check,15*60*1000);}}};
+   }catch(e){
+    if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));service=null;}
+    if(!boot.dir||!hot.rejectBoot(boot.version))throw e;
+    update={state:'已回退失败的热更新'};
+   }
+  }
+ }catch(e){cancelTimers();key?.fill(0);release();throw e;}
 }
 async function selfTest(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-test-')),root=path.join(temp,'data'),keyFile=path.join(temp,'key');let host;
@@ -70,12 +112,14 @@ async function selfTest(){
 async function main(){
  const args=process.argv.slice(2);
  if(args.length===1&&args[0]==='--self-test')return selfTest();
- const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
+ const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--managed'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'||name==='--managed'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
  if(!opts['--data-dir']||Boolean(opts['--key-file'])===Boolean(opts['--key-stdin']))throw Error('必须指定独立数据目录及一种密钥来源');
- let key,host;
- try{if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port'])});}finally{key?.fill(0);}
+ let key,host,quitting=false;
+ const trust=opts['--managed']?JSON.parse(fs.readFileSync(path.join(__dirname,'../src/lite-hot-abi.json'),'utf8')):undefined;
+ try{if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port']),trust,onRestart:()=>process.exit(quitting?0:75)});}finally{key?.fill(0);}
  console.log('AutoMsg Lite: '+host.url);
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{void host.close().catch(e=>{console.error(e.message);process.exitCode=1;});});
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{quitting=true;void host.close().then(()=>process.exit(0)).catch(e=>{console.error(e.message);process.exitCode=1;});});
+ host.startUpdates();
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={keyVault,claim,start};
