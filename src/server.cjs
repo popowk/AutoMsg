@@ -303,7 +303,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,text,id,mediaId}=await body(req);
         try{return ok(await service().manualReply(phone,text,id,mediaId));}
-        catch(e){return json(res,400,{error:['无效消息','请求 ID 重复','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','扫码网关当前仅支持文本','客户已退订','账号已归档','扫码账号未连接'].includes(e.message)?e.message:'发送失败'});}
+        catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
       }
       if(method==='POST'&&route==='/api/pause'){
         const {phone,paused}=await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
