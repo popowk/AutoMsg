@@ -126,6 +126,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -135,13 +136,42 @@ jobs:
         with:
           name: dependency-lock
           path: .
+      - name: Pin the tested dependency lock on first main build
+        id: pin_lock
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
+            echo "Main advanced; skip outdated publication."
+            exit 0
+          fi
+          if git cat-file -e HEAD:package-lock.json 2>/dev/null; then
+            git diff --exit-code -- package-lock.json
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- package-lock.json
+          test "$(git diff --cached --name-only)" = package-lock.json
+          git commit -m 'Pin CI-tested npm dependency lock'
+          # Fast-forward only: never overwrite new commits or bypass branch protection.
+          git push origin HEAD:refs/heads/main
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
       - run: node scripts/build-version.cjs
+        if: steps.pin_lock.outputs.publish == 'true'
       - uses: actions/download-artifact@v4
+        if: steps.pin_lock.outputs.publish == 'true'
         with:
           path: release
           pattern: '*-lite-build'
           merge-multiple: true
       - name: Publish native Lite release only
+        if: steps.pin_lock.outputs.publish == 'true'
         id: publish
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
