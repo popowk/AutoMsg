@@ -13,6 +13,12 @@ async function api(path,data,params={},scope=account){
   if(!response.ok)throw Error(value.error||'请求失败');
   return value;
 }
+const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',update:'update-save-state'};
+function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');}
+function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');}
+for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify']])$(id).addEventListener('input',()=>configChanged(key));
+for(const id of ['update-channel','update-proxy'])$(id).addEventListener('input',()=>configChanged('update'));
+function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
 function element(tag,text='',cls=''){
  const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;return el;
@@ -114,7 +120,7 @@ async function init(){
   $('password').autocomplete=setup?'new-password':'current-password';
   $('auth-form').hidden=setup&&!auth.canSetup;
   $('auth-hint').textContent=setup&&!auth.canSetup?'请先在运行 AutoMsg 的电脑上设置密码。':'';
-  if(!auth.authenticated)disconnectEvents();
+  if(!auth.authenticated){disconnectEvents();for(const key of Object.keys(configStates))configSaved(key);}
   if(auth.authenticated){await loadAccounts();const status=await api('status');$('status').textContent='WhatsApp '+(status.whatsapp==='configured'?'已配置':'未接入');
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();await loadNotification();await loadUpdateSettings();await loadLan();}
@@ -127,7 +133,7 @@ $('add-templates').onclick=()=>{if(!confirm('追加采购、代理、售后、�
 $('add').onclick=()=>{dirty=true;selectedRuleId=newId();$('rule-search').value='';rules.push({id:selectedRuleId,intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
 $('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){dirty=false;renderRuleList();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
 $('preview-form').onsubmit=action(async()=>{const saved=snapshot(),{turns}=await api('simulate',{rules,messages:[$('message').value]});if(!isCurrent(saved))return;const r=turns[0];$('result').textContent=(r.intent?'意向：'+r.intent+'\n':'')+(r.reply||'无匹配回复');});
-async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';}
+async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
 async function loadStats(){
  const currentAccount=snapshot(),{summary,stats:data}=await api('overview-view');if(!isCurrent(currentAccount))return;
  const fingerprint=JSON.stringify([account,summary,data]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
@@ -142,7 +148,7 @@ async function loadStats(){
  overview.append(grid);
  const list=element('div','','account-list');list.append(element('h3','账号运行状态'));
  if(!summary.accounts.length)list.append(element('p','暂无接入账号','muted'));
- for(const a of summary.accounts){const row=element('div','','account-row');row.append(element('strong',a.label),element('span',a.state,'muted'),element('small','未读 '+a.unread));list.append(row);}
+ for(const a of summary.accounts){const row=element('div','','account-row');row.append(element('strong',a.label),element('span',connectionState(a.state),'muted'),element('small','未读 '+a.unread));list.append(row);}
  overview.append(list);
  const box=$('stats');box.replaceChildren();
  const table=element('table');table.setAttribute('aria-label','周期汇总');
@@ -159,7 +165,8 @@ const messageState=s=>({sent:'已发送',pending:'待处理',sending:'发送中'
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}
 function hasReplyDraft(){return !!($('manual-text').value.trim()||$('manual-media').value);}
-function hasUnsavedWork(){return dirty||profileDirty||hasReplyDraft();}
+function hasAccountUnsavedWork(){return dirty||profileDirty||hasReplyDraft()||configDrafts.has('account');}
+function hasUnsavedWork(){return hasAccountUnsavedWork()||configDrafts.size>0;}
 function canLeaveConversation(){return (!profileDirty&&!hasReplyDraft())||confirm('放弃未保存的客户资料或回复草稿？');}
 function resetConversation(){selectedCustomer='';profileDirty=false;profilePhone='';chatFingerprint='';$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden)return;if(!canLeaveConversation())return;resetConversation();selectedCustomer=phone;const current=snapshot();try{await loadConversation();}catch(err){if(isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();}throw err;}}
@@ -216,15 +223,15 @@ $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,pho
  try{const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');const r=await api('reply',{phone,text,id,mediaId});
  if(current!==account||revision!==accountRevision||phone!==selectedCustomer)return;if(r.state==='sent'&&$('manual-text').value===text&&$('manual-media').value===mediaId){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':'发送状态：'+r.state+'，请勿重复发送。';await loadConversation();}finally{b.disabled=false;}
 });
-$('check-account').onclick=action(async()=>{const r=await api('account-check',{});$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+(r.state||r.status||'网络异常');});
+$('check-account').onclick=action(async()=>{const r=await api('account-check',{});$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+connectionState(r.state||r.status||'网络异常');});
 $('password-form').onsubmit=action(async()=>{await api('password',{current:$('current-password').value,password:$('new-password').value});$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
-$('wa-form').onsubmit=action(async()=>{const result=await api('whatsapp',getFields(accountFields));account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';});
+$('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;if((dirty||profileDirty||hasReplyDraft())&&!confirm('保存账号配置需要重新加载账号，未保存的规则或客户资料、回复草稿将丢失，继续？'))return;const current=snapshot();const payload=getFields(accountFields);form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
 $('refresh-inbox').onclick=action(loadInbox);
 function notificationFormat(){$('notify-signing').hidden=$('notify-format').value!=='dingtalk';}
 $('notify-format').onchange=notificationFormat;
-async function loadNotification(){const n=await api('notification');putFields(noticeFields,{...n,url:'',secret:'',clearSecret:false});notificationFormat();$('notify-status').textContent=n.configured?(n.enabled?'已启用':'已配置 · 未启用')+(n.signed?' · 已加签':''):'未配置';}
+async function loadNotification(){const n=await api('notification');putFields(noticeFields,{...n,url:'',secret:'',clearSecret:false});notificationFormat();$('notify-status').textContent=n.configured?(n.enabled?'已启用':'已配置 · 未启用')+(n.signed?' · 已加签':''):'未配置';configSaved('notify');}
 $('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await api('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
-$('notification-form').onsubmit=action(async()=>{await api('notification',getFields(noticeFields));await loadNotification();$('error').textContent='已保存';});
+$('notification-form').onsubmit=action(async()=>{const form=$('notification-form');if(form.inert)return;const payload=getFields(noticeFields);form.inert=true;try{await api('notification',payload);await loadNotification();$('error').textContent='已保存';}finally{form.inert=false;}});
 $('notify-clear').onclick=action(async()=>{if(!confirm('清除通知配置？'))return;await api('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification();});
 function tab(name){
  for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;
@@ -266,7 +273,7 @@ async function loadAccount(){
   if(isCurrent(current))connectEvents();
  }finally{if(revision===accountRevision){loadingAccount=false;$('dashboard').inert=false;$('account-select').disabled=false;armPoll();}}
 }
-async function choose(id){if(id&&id===account)return;if(ruleWritePending){$('account-select').value=account;throw Error('规则正在保存，请稍后切换账号');}if(loadingAccount){$('account-select').value=account;return;}if((dirty||profileDirty||$('manual-text').value.trim()||$('manual-media').value)&&!confirm('未保存的修改或回复草稿将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;renderAccountChoices();await loadAccount();if(!id)tab('accounts');}
+async function choose(id){if($('wa-form').inert){$('account-select').value=account;return;}if(id&&id===account)return;if(ruleWritePending){$('account-select').value=account;throw Error('规则正在保存，请稍后切换账号');}if(loadingAccount){$('account-select').value=account;return;}if((dirty||profileDirty||$('manual-text').value.trim()||$('manual-media').value)&&!confirm('未保存的修改或回复草稿将丢失，继续？')){$('account-select').value=account;return;}account=id;$('account-select').value=id;renderAccountChoices();await loadAccount();if(!id)tab('accounts');}
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
 function fillMedia(select,value=''){
@@ -289,7 +296,7 @@ function renderMediaList(){
  if(!visible.length)list.append(element('p',mediaItems.length?'没有匹配的素材':'暂无素材，上传后可用于自动回复','empty-state'));
 }
 $('media-search').oninput=renderMediaList;
-$('media-form').onsubmit=action(async()=>{if(!account)throw Error('请先选择账号');const file=$('media-file').files[0];if(!file)return;if(file.size>16*1048576)throw Error('文件过大');
+$('media-form').onsubmit=action(async()=>{if(!account)throw Error('请先选择账号');const file=$('media-file').files[0];if(!file)return;if(file.size>(file.type.startsWith('image/')?5:16)*1048576)throw Error(file.type.startsWith('image/')?'图片不能超过 5 MB':'文件不能超过 16 MB');
  const button=$('media-form').querySelector('button');button.disabled=true;const current=account;
  try{const query=new URLSearchParams({account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!r.ok)throw Error(data.error||'上传失败');if(current===account){$('media-file').value='';await loadMedia();render();$('error').textContent='已上传';}}finally{button.disabled=false;}
 });
@@ -393,20 +400,21 @@ function renderLan(value){
  if(value.url){const link=element('a',value.url);link.href=value.url;link.target='_blank';link.rel='noopener noreferrer';state.append(link);}
  if(!value.editable)state.append(document.createTextNode(' · 请从本机管理页修改设置'));
 }
-async function loadLan(){renderLan(await api('lan-settings',undefined,{},''));}
+async function loadLan(force=false){if(configDrafts.has('lan')&&!force)return;const value=await api('lan-settings',undefined,{},'');if(configDrafts.has('lan')&&!force)return;renderLan(value);configSaved('lan');}
 $('lan-enabled').onchange=()=>{$('lan-interface').disabled=!$('lan-enabled').checked;};
-$('lan-refresh').onclick=action(loadLan);
+$('lan-refresh').onclick=action(async()=>{if(configDrafts.has('lan')&&!confirm('刷新网卡将重新读取已保存的设置，继续？'))return;const form=$('lan-form');if(form.inert)return;form.inert=true;try{await loadLan(true);}finally{form.inert=false;}});
 $('lan-form').onsubmit=action(async()=>{
  const enabled=$('lan-enabled').checked;
  if(enabled&&!$('lan-interface').value)throw Error('请选择监听网卡');
  const [name,address]=enabled?JSON.parse($('lan-interface').value):['',''];
  if(enabled&&!confirm('确认允许可信局域网设备通过 HTTP 访问登录页？'))return;
- renderLan(await api('lan-settings',{enabled,name,address},{},''));
+ const form=$('lan-form');if(form.inert)return;form.inert=true;try{renderLan(await api('lan-settings',{enabled,name,address},{},''));configSaved('lan');$('error').textContent='已保存';}finally{form.inert=false;}
 });
-async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('update-proxy').value=r.proxy||'';$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';await loadUpdateProgress();}
+async function loadUpdateSettings(){const r=await api('update-settings');$('update-channel').value=r.channel;$('update-proxy').value=r.proxy||'';configSaved('update');$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';await loadUpdateProgress();}
 $('system-diagnostics').onclick=action(async()=>downloadJson('automsg-diagnostics.json',await api('system-diagnostics')));
-$('save-update-channel').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value,proxy:$('update-proxy').value.trim()});$('error').textContent='已保存';});
-$('check-update').onclick=action(async()=>{await api('update-settings',{channel:$('update-channel').value,proxy:$('update-proxy').value.trim()});const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}});
+async function saveUpdateSettings(){const channel=$('update-channel'),proxy=$('update-proxy'),control=$('save-update-channel');if(control.disabled)throw Error('正在保存更新设置');channel.disabled=true;proxy.disabled=true;control.disabled=true;try{await api('update-settings',{channel:channel.value,proxy:proxy.value.trim()});configSaved('update');}finally{channel.disabled=false;proxy.disabled=false;control.disabled=false;}}
+$('save-update-channel').onclick=action(async()=>{await saveUpdateSettings();$('error').textContent='已保存';});
+$('check-update').onclick=action(async()=>{const control=$('check-update');if(control.disabled)return;if(configDrafts.has('update')&&!confirm('保存更新渠道与下载代理后检查更新？'))return;control.disabled=true;try{if(configDrafts.has('update'))await saveUpdateSettings();const r=await api('update-check',{});const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'当前渠道已是最新版',no_release:'当前渠道没有可用安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}}finally{control.disabled=false;}});
 let previewURL='',qrURL='';
 function showGatewayFields(){
  const gateway=$('wa-kind').value==='gateway',native=$('wa-kind').value==='native';$('cloud-fields').hidden=gateway||native;$('gateway-fields').hidden=!gateway;$('native-hint').hidden=!native;$('gateway-controls').hidden=!(gateway||native)||!account;$('gateway-compose').hidden=!gateway;$('cloud-webhook-help').hidden=gateway||native;$('network-fields').hidden=gateway;$('network-check').disabled=!account||gateway;showNetworkFields();
@@ -428,7 +436,7 @@ $('network-check').onclick=action(async()=>{const current=account;$('network-res
 $('wa-kind').onchange=showGatewayFields;
 for(const btn of document.querySelectorAll('[data-gateway]'))btn.onclick=action(async()=>{const command=btn.dataset.gateway;if(command==='logout'&&!confirm('退出 WhatsApp 扫码会话？'))return;const current=account,r=await api('gateway-action',{command});if(current===account)$('gateway-state').textContent=r.ok?'操作已提交':'操作失败 HTTP '+r.status;});
 $('gateway-compose').onclick=action(async()=>{if(!confirm('部署文件包含当前网关 API 密钥，请妥善保管。下载后在该目录运行 docker compose -f compose.json up -d。'))return;downloadJson('compose.json',await api('gateway-compose'));});
-async function showGatewayStatus(){if(document.visibilityState==='hidden'||!account||!['native','gateway'].includes($('wa-kind').value)||$('gateway-controls').hidden||document.querySelector('[data-panel="accounts"]').hidden)return;const current=snapshot(),r=await api('gateway-monitor');if(isCurrent(current)&&activePanel()==='accounts'&&document.visibilityState==='visible'){$('gateway-state').textContent='状态：'+r.state+(r.lastRestart?' · 重连 '+r.lastRestart:'');if(r.state!=='SCAN_QR_CODE'){ $('gateway-qr-image').hidden=true;if(qrURL){URL.revokeObjectURL(qrURL);qrURL='';$('gateway-qr-image').removeAttribute('src');}}else if(r.state==='SCAN_QR_CODE')await showQR().catch(()=>{});}}
+async function showGatewayStatus(){if(document.visibilityState==='hidden'||!account||!['native','gateway'].includes($('wa-kind').value)||$('gateway-controls').hidden||document.querySelector('[data-panel="accounts"]').hidden)return;const current=snapshot(),r=await api('gateway-monitor');if(isCurrent(current)&&activePanel()==='accounts'&&document.visibilityState==='visible'){$('gateway-state').textContent=connectionState(r.state)+(r.lastRestart?' · 重连 '+r.lastRestart:'');if(r.state!=='SCAN_QR_CODE'){ $('gateway-qr-image').hidden=true;if(qrURL){URL.revokeObjectURL(qrURL);qrURL='';$('gateway-qr-image').removeAttribute('src');}}else if(r.state==='SCAN_QR_CODE')await showQR().catch(()=>{});}}
 async function showQR(){const current=snapshot(),r=await fetch('/api/gateway-qr?'+new URLSearchParams({account:current.account}));if(!r.ok)throw Error('二维码暂不可用，请先创建或启动会话');const b=await r.blob();if(!isCurrent(current)||activePanel()!=='accounts')return;if(qrURL)URL.revokeObjectURL(qrURL);qrURL=URL.createObjectURL(b);$('gateway-qr-image').src=qrURL;$('gateway-qr-image').hidden=false;}
 $('gateway-qr').onclick=action(showQR);
 async function previewFile(url,name){

@@ -69,3 +69,14 @@ test('workflow steps can collapse and draft protection covers account changes an
  assert.match(js,/if\(ruleWritePending\)return/);
  assert.match(js,/if\(hasUnsavedWork\(\)&&!updateApplying/);
 });
+
+test('configuration workspaces mark unsaved settings and guard refresh and duplicate saves',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['account-save-state','lan-save-state','notify-save-state','update-save-state'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.match(js,/const configDrafts=new Set\(\)/);
+ assert.match(js,/function hasAccountUnsavedWork\(\)/);
+ assert.match(js,/if\(configDrafts.has\('lan'\)&&!force\)return/);
+ assert.match(js,/if\(form.inert\)return/);
+ assert.match(js,/function connectionState\(s\)/);
+ assert.match(css,/\.form-state\.is-dirty/);
+});
