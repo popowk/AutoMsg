@@ -18,11 +18,18 @@ async function install(dest){
   if(crypto.createHash('sha256').update(bytes).digest('hex')!==t.sha)throw Error('Xray archive checksum mismatch');
   fs.writeFileSync(zip,bytes);
   if(process.platform==='darwin')execFileSync('/usr/bin/ditto',['-x','-k',zip,unpack]);
-  else execFileSync('tar.exe',['-xf',zip,'-C',fs.mkdirSync(unpack,{recursive:true})||unpack]);
+  else{fs.mkdirSync(unpack,{recursive:true});execFileSync('tar.exe',['-xf',zip,'-C',unpack]);}
   fs.mkdirSync(dest,{recursive:true});
   const target=path.join(dest,t.binary);fs.copyFileSync(path.join(unpack,t.binary),target);if(process.platform!=='win32')fs.chmodSync(target,0o755);
   for(const name of ['LICENSE','LICENSE.txt','README.md'])if(fs.existsSync(path.join(unpack,name)))fs.copyFileSync(path.join(unpack,name),path.join(dest,'xray-'+name));
   execFileSync(target,['version'],{stdio:'inherit',windowsHide:true});
+  const {configuration,startXray}=require('../src/xray-client.cjs');
+  const base='vless://00000000-0000-4000-8000-000000000001@127.0.0.1:443';
+  for(const link of [base+'?type=ws&security=tls&sni=example.com&path=%2Fws',base+'?type=tcp&security=reality&flow=xtls-rprx-vision&sni=example.com&pbk='+Buffer.alloc(32,7).toString('base64url')+'&sid=0123',base+'?type=grpc&security=tls&serviceName=test',base+'?type=xhttp&security=tls&path=%2Ftest']){
+   execFileSync(target,['run','-test','-config','stdin:'],{input:JSON.stringify(configuration(link,8765,'test','test-password')),stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:10000});
+  }
+  const bridge=await startXray(base+'?type=ws&security=tls&sni=example.com',{binary:target});
+  bridge.close();console.log('Xray config and local startup self-test passed');
  }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
 if(require.main===module)install(path.resolve(process.argv[2]||'.tools')).catch(e=>{console.error(e.message);process.exitCode=1;});
