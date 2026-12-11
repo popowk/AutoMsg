@@ -68,3 +68,5 @@ macOS Apple Silicon 可在 Node.js 24 arm64（建议官方发行版）及 Xcode 
 Lite 不开发原生桌面通知，使用共享 Webhook 通知模块。原生包为实验构建（CI 附件 mac-lite-experimental，未签名的测试版 Release 同时提供 Lite ZIP 和专用热更新包），尚未签名/公证或完成数据迁移，不替代当前发行版。程序启动及每 15 分钟自动检查 Lite 专用更新包，校验 SHA-256、目标、版本、ABI，业务空闲后重启 Node 服务，保留本机端口；启动检查失败回退。内核、原生壳或依赖变化需要完整 Lite ZIP。正式版渠道暂不发布 Lite 包。真实菜单栏、钥匙串交互和跨版本更新需在 Mac 上验收。
 
 钉钉通知：在设置 → 消息通知选择钉钉群机器人，填写群机器人 HTTPS Webhook；启用加签时填写 SEC 密钥。关键词安全模式可使用 AutoMsg。先点击发送测试（仅发送虚构客户数据，不保存表单），再启用并保存。地址与加签密钥不通过读取配置接口返回。Lite 采用同一 Webhook 通知模块，不计划新增原生桌面通知。
+
+Windows x64 Lite：在 Windows 10/11（.NET Framework 4.8、Node.js 24 x64 开发环境）执行 `pwsh -File scripts/build-lite-win.ps1`，构建独立 ZIP。解压后运行 AutoMsgLite.exe，任务栏托盘打开管理后台；内置 Node.js，无 Electron。配置主密钥由当前 Windows 用户 DPAPI 保护，数据位于 LocalAppData 下独立的 AutoMsg Lite 目录。退出时通过私有管道通知后台安全退出，热更新沿用 Lite 校验和回滚逻辑。实验版 ZIP 未签名，真实托盘和跨版本行为仍需 Windows 实机验收。Mac 与 Windows 共享 Lite 业务更新包，原生壳或依赖改变需完整更新。

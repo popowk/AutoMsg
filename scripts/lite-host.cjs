@@ -109,17 +109,28 @@ async function selfTest(){
   console.log('AutoMsg standalone Node self-test passed');
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
 }
+function pipeKey(input){
+ return new Promise((resolve,reject)=>{
+  function cleanup(){input.off('readable',read);input.off('end',ended);input.off('error',failed);}
+  function read(){const bytes=input.read(32);if(bytes){cleanup();resolve(bytes);}}
+  function ended(){cleanup();reject(Error('主进程密钥管道提前关闭'));}
+  function failed(e){cleanup();reject(e);}
+  input.on('readable',read);input.once('end',ended);input.once('error',failed);read();
+ });
+}
 async function main(){
  const args=process.argv.slice(2);
  if(args.length===1&&args[0]==='--self-test')return selfTest();
- const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--managed'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'||name==='--managed'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
+ const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--managed','--control-stdin'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'||name==='--managed'||name==='--control-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
  if(!opts['--data-dir']||Boolean(opts['--key-file'])===Boolean(opts['--key-stdin']))throw Error('必须指定独立数据目录及一种密钥来源');
+ if(opts['--control-stdin']&&!opts['--key-stdin'])throw Error('控制管道需要 stdin 密钥');
  let key,host,quitting=false;
+ const quit=()=>{quitting=true;if(host)void host.close().then(()=>process.exit(0)).catch(()=>{process.exitCode=1;});};
  const trust=opts['--managed']?JSON.parse(fs.readFileSync(path.join(__dirname,'../src/lite-hot-abi.json'),'utf8')):undefined;
- try{if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port']),trust,onRestart:()=>process.exit(quitting?0:75)});}finally{key?.fill(0);}
+ try{if(opts['--control-stdin']){key=await pipeKey(process.stdin);process.stdin.once('end',quit);process.stdin.once('error',quit);process.stdin.resume();}else if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port']),trust,onRestart:()=>process.exit(quitting?0:75)});}finally{key?.fill(0);}
  console.log('AutoMsg Lite: '+host.url);
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{quitting=true;void host.close().then(()=>process.exit(0)).catch(e=>{console.error(e.message);process.exitCode=1;});});
- host.startUpdates();
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,quit);
+ if(quitting)quit();else host.startUpdates();
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={keyVault,claim,start};
