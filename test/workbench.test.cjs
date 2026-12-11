@@ -38,6 +38,6 @@ test('statistics preserve all six period results using two cached prepared state
    const o=raw.prepare("SELECT COUNT(*) total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to);
    expected[key]={...m,manual:o.total};
   }
-  prepared.length=0;assert.deepEqual(wb.stats(),expected);assert.equal(prepared.length,2); // One cached statement per table; each is reused across six periods.
+  prepared.length=0;const actual=Object.fromEntries(Object.entries(wb.stats()).map(([key,row])=>[key,{...row}]));assert.deepEqual(actual,expected);assert.equal(prepared.length,2); // One cached statement per table; each is reused across six periods.
  }finally{raw.close();}
 });
