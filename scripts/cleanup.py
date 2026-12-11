@@ -57,15 +57,36 @@ def main():
             gh("release","delete",r["tag_name"],"--repo",REPO,"--yes","--cleanup-tag")
     branches = pages("branches?per_page=100")
     merged = pages("pulls?state=closed&base=main&per_page=100")
+    opened = pages("pulls?state=open&per_page=100")
     for b in branches:
         name = b["name"]
-        if not name.startswith("automsg/") or b["protected"]:
+        if not removable_branch(b, merged, opened):
             continue
-        if any(p.get("merged_at") and p["head"].get("repo") and p["head"]["repo"]["full_name"] == REPO and p["head"]["ref"] == name and p["head"]["sha"] == b["commit"]["sha"] for p in merged):
-            ref = "git/ref/heads/" + urllib.parse.quote(name, safe="/")
-            if api(ref)["object"]["sha"] != b["commit"]["sha"]:
-                continue
-            print("Remove merged development branch:", name, flush=True)
-            gh("api","-X","DELETE",f"repos/{REPO}/git/refs/heads/{urllib.parse.quote(name,safe='/')}")
+        ref = "git/ref/heads/" + urllib.parse.quote(name, safe="/")
+        if api(ref)["object"]["sha"] != b["commit"]["sha"]:
+            print("Preserve advanced branch:", name, flush=True)
+            continue
+        # Recheck open PRs before deleting; a branch may have been reused.
+        live = pages("pulls?state=open&head=" + urllib.parse.quote(REPO.split("/")[0] + ":" + name, safe="") + "&per_page=100")
+        if any(same_head(p, name) for p in live):
+            continue
+        print("Remove merged development branch:", name, flush=True)
+        gh("api","-X","DELETE",f"repos/{REPO}/git/refs/heads/{urllib.parse.quote(name,safe='/')}")
+
+def same_head(pr, name):
+    head = pr.get("head") or {}
+    return (head.get("repo") or {}).get("full_name") == REPO and head.get("ref") == name
+
+def removable_branch(branch, merged, opened):
+    name = branch["name"]
+    if name == "main" or branch["protected"] or not name.startswith(("automsg/", "feat/")):
+        return False
+    if any(same_head(p, name) for p in opened):
+        return False
+    # Exact tested/merged commit only, including squash merges. Never delete
+    # a branch that acquired additional commits after its PR was merged.
+    return any(p.get("merged_at") and same_head(p, name)
+               and p["head"]["sha"] == branch["commit"]["sha"]
+               for p in merged)
 if __name__ == "__main__":
     main()
