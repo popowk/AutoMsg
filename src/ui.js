@@ -208,9 +208,9 @@ async function loadConversation(){
  for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+messageState(m.state),kind:'outgoing'});
  for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent='预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);}catch{}}el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
  if(atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;}
- if(document.visibilityState==='visible'&&!document.querySelector('[data-panel="inbox"]').hidden&&stillCurrent()){const ids=data.inbound.filter(m=>m.unread).map(m=>m.id);if(ids.length)await api('read',{phone,ids});}
- if(!stillCurrent())return;
  $('manual-form').hidden=!data.customer.paused||!!data.customer.opted_out||archivedAccount;$('quick-select').disabled=$('manual-form').hidden;$('reply-hint').textContent=archivedAccount?'账号已停用':data.customer.opted_out?'客户已退订，需客户主动发送 START 或重新订阅。':data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';const recovered=recoverManualResults(current,phone,[...data.outgoing,...(data.pendingOutgoing||[])]);if(recovered.length){const last=recovered[0];$('reply-hint').textContent+=' 上次发送：'+messageState(last.state)+'。相同内容再次发送将先核对原请求。';}
+ // Read receipts are secondary: a failed acknowledgement must not hide a loaded conversation or block recovery.
+ if(document.visibilityState==='visible'&&!document.querySelector('[data-panel="inbox"]').hidden&&stillCurrent()){const ids=data.inbound.filter(m=>m.unread).map(m=>m.id);if(ids.length)try{await api('read',{phone,ids},{},current);}catch{/* Leave unread rows for the next normal refresh. */}}
 }
 let searchTimer;
 $('customer-search').oninput=()=>{page=1;clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInbox().catch(()=>{}),250);};
