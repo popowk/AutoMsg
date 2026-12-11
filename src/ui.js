@@ -163,7 +163,7 @@ async function loadStats(){
   body.append(row);
  }table.append(body);box.append(table);
 }
-const messageState=s=>({sent:'已发送',pending:'待处理',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息'}[s]||s||'未知');
+const messageState=s=>({sent:'已发送',pending:'待处理',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}
 function hasReplyDraft(){return !!($('manual-text').value.trim()||$('manual-media').value);}
@@ -206,9 +206,9 @@ async function loadConversation(){
  const fingerprint=JSON.stringify([current,phone,data.inbound.map(({unread,...m})=>m),data.outgoing]);
  if(chatFingerprint!==fingerprint){chatFingerprint=fingerprint;
  const history=$('chat-history'),atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;history.replaceChildren();const items=[];
- for(const m of data.inbound){items.push({time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id,source:adLabel(m)});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+messageState(m.state),kind:'outgoing'});}
+ for(const m of data.inbound){items.push({time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id,source:adLabel(m),body:m.body,state:m.state,error:m.error});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+messageState(m.state),kind:'outgoing'});}
  for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+messageState(m.state),kind:'outgoing'});
- for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent='预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);}catch{}}el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
+ for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent=a.kind==='audio'?'播放':'预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);if(a.kind==='audio'){el.prepend(element('small',m.body?'语音转文字':'语音消息','ad-source'));if(!m.body&&((m.state==='failed'&&String(m.error||'').startsWith('语音识别'))||['unsupported','expired'].includes(m.state))){const retry=button('重新识别',action(async()=>{if(retry.disabled||current!==account||revision!==accountRevision||phone!==selectedCustomer)return;retry.disabled=true;try{await api('speech-retry',{phone,id:m.id},{},current);if(current===account&&revision===accountRevision&&phone===selectedCustomer){await loadConversation();$('error').textContent='已识别，请人工处理';}}finally{retry.disabled=false;}}));el.append(retry);if(m.error)el.append(element('small',m.error,'message-time'));}}}catch{}}el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
  if(atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;}
  $('manual-form').hidden=!data.customer.paused||!!data.customer.opted_out||archivedAccount;$('quick-select').disabled=$('manual-form').hidden;$('reply-hint').textContent=archivedAccount?'账号已停用':data.customer.opted_out?'客户已退订，需客户主动发送 START 或重新订阅。':data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';const recovered=recoverManualResults(current,phone,[...data.outgoing,...(data.pendingOutgoing||[])]);if(recovered.length){const last=recovered[0];$('reply-hint').textContent+=' 上次发送：'+messageState(last.state)+'。相同内容再次发送将先核对原请求。';}
  // Read receipts are secondary: a failed acknowledgement must not hide a loaded conversation or block recovery.
@@ -279,6 +279,12 @@ $('speech-form').onsubmit=action(async()=>{
  const form=$('speech-form');if(form.inert)return;
  const payload=getFields(speechFields);form.inert=true;
  try{renderSpeech(await globalApi('speech',payload));$('error').textContent='已保存';}finally{form.inert=false;}
+});
+$('speech-test').onclick=action(async()=>{
+ const form=$('speech-form');if(form.inert)return;
+ const payload=getFields(speechFields);form.inert=true;$('speech-status').textContent='正在测试识别接口…';
+ try{const result=await globalApi('speech-test',payload);$('speech-status').textContent='连接成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
+ catch(e){$('speech-status').textContent='连接失败';throw e;}finally{form.inert=false;}
 });
 $('speech-clear').onclick=action(async()=>{
  const form=$('speech-form');if(form.inert||!confirm('清除语音识别配置并停用？'))return;form.inert=true;
