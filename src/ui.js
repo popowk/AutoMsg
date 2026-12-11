@@ -319,6 +319,20 @@ $('portable-import').onclick=action(async()=>{
  const r=await fetch('/api/portable-import?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob([header,password,file])});
  const result=await r.json();if(!r.ok)throw Error(result.error||'导入失败');$('portable-password').value='';$('portable-file').value='';if(account===current)await loadAccount();$('error').textContent='导入 '+result.inserted+' 条记录，新增 '+result.addedRules+' 条停用规则';
 });
+$('migration-import').onclick=action(async()=>{
+ const file=$('migration-file').files[0],password=new TextEncoder().encode($('migration-password').value);
+ if(!file||file.size>64*1024*1024||password.length<8||password.length>1024)throw Error('请选择有效备份文件及密码');
+ if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？'))return;
+ if(!confirm('新建归档账号并导入历史资料？不会迁移登录凭据或自动回复历史消息。'))return;
+ const button=$('migration-import');button.disabled=true;
+ try{
+  const header=new Uint8Array(2);new DataView(header.buffer).setUint16(0,password.length);
+  const response=await fetch('/api/portable-import-new',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob([header,password,file])});
+  const result=await response.json();if(!response.ok)throw Error(result.error||'迁移失败');
+  $('migration-password').value='';$('migration-file').value='';account=result.phone;await loadAccounts();await loadAccount();
+  $('error').textContent='迁移完成：'+result.inserted+' 条记录，'+result.addedRules+' 条停用规则。请恢复账号后重新扫码。';
+ }finally{password.fill(0);button.disabled=false;}
+});
 $('create-backup').onclick=action(async()=>{await api('backup',{});await loadBackups();});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
