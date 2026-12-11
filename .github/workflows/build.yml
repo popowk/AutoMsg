@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: automsg-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   mac:
     runs-on: macos-15
@@ -26,8 +26,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          restore-keys: |
+            automsg-npm-${{ runner.os }}-node24-
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund
+      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
@@ -57,8 +64,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/npm-cache
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          restore-keys: |
+            automsg-npm-${{ runner.os }}-node24-
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund
+      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
