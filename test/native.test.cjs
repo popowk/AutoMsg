@@ -60,3 +60,30 @@ test('native resolves cached LID numbers on reconnect and incoming messages with
   assert.deepEqual(mapped.at(-1),['12345','lid:987654321','919876543210']);const before=mapped.length;engine.stop('12345');ev.emit('lid-mapping.update',{lid:'987654321@lid',pn:'919876543210@s.whatsapp.net'});assert.equal(mapped.length,before);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('persisted native session recovers after initial network failure, manual start still reports errors',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-startup-recovery-')),timers=new Map(),sockets=[];
+ let seq=0,fail=true,clock=1800000000000;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>{if(fail)throw Error('network unavailable');return lib;},onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await assert.rejects(engine.start('12345'),/network unavailable/);
+  assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(engine.status('12345').nextRetryAt,clock+2000);
+  const [id,t]=timers.entries().next().value;timers.delete(id);clock+=t.delay;fail=false;t.fn();await new Promise(r=>setImmediate(r));
+  assert.equal(sockets.length,1);sockets[0].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);assert.equal(engine.status('12345').nextRetryAt,0);
+  fail=true;await assert.rejects(engine.action('67890','start'),/network unavailable/);assert.equal(engine.status('67890').state,'FAILED');assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('terminal disconnect reasons do not create reconnect loops',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-terminal-')),timers=new Map(),sockets=[];
+ let seq=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  for(const [code,state] of [[401,'LOGGED_OUT'],[440,'CONNECTION_REPLACED'],[403,'ACCESS_DENIED'],[411,'AUTH_REQUIRED'],[500,'AUTH_REQUIRED']]){
+   await engine.action('12345','start');sockets.at(-1).emit('connection.update',{connection:'open'});sockets.at(-1).emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:code}}}});
+   assert.equal(engine.status('12345').state,state);assert.equal(engine.status('12345').nextRetryAt,0);assert.equal(timers.size,0);assert.equal(engine.canConfigure('12345'),true);
+  }
+  await engine.action('12345','start');sockets.at(-1).emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:408}}}});assert.equal(timers.size,1);engine.stop('12345');assert.equal(timers.size,0);assert.equal(engine.status('12345').nextRetryAt,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
