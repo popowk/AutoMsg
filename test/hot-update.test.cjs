@@ -71,3 +71,30 @@ test('Lite accepts only its own release artifact and target even with matching A
   assert.equal(createHot({root,trust:liteTrust,installed:'0.1.1',fetchImpl}).boot().version,'0.1.2');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('hot update cancels rejected response bodies and bounds release metadata',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-bounds-'));
+ const bytes=pack();let mode='metadata-http',cancelled=0;
+ function rejected(status,headers={}){
+  return new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array(1));},cancel(){cancelled++;}}),{status,headers});
+ }
+ const fetchImpl=async url=>{
+  if(url.includes('api.github.com')){
+   if(mode==='metadata-http')return rejected(503);
+   if(mode==='metadata-size')return rejected(200,{'content-length':String(3*1024*1024)});
+   if(mode==='metadata-stream')return new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array(2*1024*1024+1));},cancel(){cancelled++;}}));
+   return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));
+  }
+  if(mode==='download-http')return rejected(502);
+  if(mode==='download-size')return rejected(200,{'content-length':String(5*1024*1024)});
+  return new Response(bytes);
+ };
+ try{
+  const hot=createHot({root,trust,installed:'0.1.1',fetchImpl});
+  for(const [value,error] of [['metadata-http',/Release HTTP 503/],['metadata-size',/Release too large/],['metadata-stream',/Release too large/],['download-http',/Download HTTP 502/],['download-size',/Download too large/]]){
+   mode=value;await assert.rejects(hot.check('0.1.1','preview'),error);
+  }
+  assert.equal(cancelled,5);assert.equal(hot.boot().version,'0.1.1');
+  mode='valid';assert.equal((await hot.check('0.1.1','preview')).state,'staged');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
