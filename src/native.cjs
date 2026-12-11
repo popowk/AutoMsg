@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {createAuthStore}=require('./auth-store.cjs');
-const {MAX,readAttachment}=require('./inbound-media.cjs');
+const {MAX,readNativeAttachment}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const jid=id=>toJid(id,'s.whatsapp.net');
@@ -117,8 +117,12 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
   const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
-   const stream=await s.lib.downloadMediaMessage(msg,'stream',s.transport?{options:{dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,redirect:'error'},dispatcher:s.transport.dispatcher,agent:s.transport.dispatcher,fetchOpts:{dispatcher:s.transport.dispatcher,redirect:'error'}}:{}, {logger:s.lib.logger,reuploadRequest:s.socket.updateMediaMessage});
-   return await readAttachment(stream,asset.mime,asset.name);
+   const socket=s.socket,lib=s.lib,transport=s.transport;
+   return await readNativeAttachment(signal=>{
+    const options=transport?{dispatcher:transport.dispatcher,agent:transport.dispatcher,redirect:'error',signal}:{signal};
+    const reuploadRequest=(...args)=>{if(signal.aborted||s.socket!==socket)throw Error('附件下载已取消');return socket.updateMediaMessage(...args);};
+    return lib.downloadMediaMessage(msg,'stream',{options,signal,...(transport?{dispatcher:transport.dispatcher,agent:transport.dispatcher}:{}),fetchOpts:options},{logger:lib.logger,reuploadRequest});
+   },asset.mime,asset.name);
   }finally{s.busy--;}
  }
  return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
