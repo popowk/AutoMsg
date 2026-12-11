@@ -85,7 +85,7 @@ function render(){
   });
 }
 async function init(){
-  const auth=await api('auth');setup=!auth.configured;
+  const auth=await api('auth');setup=!auth.configured;bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
   $('login').hidden=auth.authenticated;$('dashboard').hidden=!auth.authenticated;$('logout').hidden=!auth.authenticated;
   $('auth-title').textContent=setup?'设置访问密码':'登录';$('auth-button').textContent=setup?'设置密码':'登录';
   $('password').autocomplete=setup?'new-password':'current-password';
@@ -291,9 +291,50 @@ function connectEvents(){
  stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;$('live-status').textContent='实时连接';scheduleRefresh();armPoll();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
  stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});
- stream.onerror=()=>{if(events!==stream)return;live=false;$('live-status').textContent='重连中 · 定时补偿';armPoll();};
+ stream.onerror=()=>{if(events!==stream)return;live=false;void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
 }
-async function loadUpdateProgress(){const r=await api('status');$('update-live').textContent='当前 '+r.version+' · '+r.update.state+(r.update.version?' · '+r.update.version:'');}
+let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,updateWatchTimer;
+function renderUpdate(version,update){
+ const info=update||{};pendingUpdate=info.canApply?info.version||'':'';
+ updateApplying=!!info.applying;
+ $('update-live').textContent=(info.state||'')+(info.version?' · '+info.version:'');
+ if(version)$('installed-version').textContent=version;
+ $('apply-update').hidden=!pendingUpdate;$('apply-update-top').hidden=!pendingUpdate;
+ $('update-banner').hidden=!pendingUpdate&&!updateApplying;
+ $('update-banner').textContent=updateApplying?'正在安装，网页将自动刷新':pendingUpdate?'新版本 '+pendingUpdate:'';
+}
+async function watchUpdate(){
+ if(updateWatchBusy)return;
+ updateWatchBusy=true;
+ try{
+  if(document.visibilityState==='hidden'&&!updateApplying)return;
+  const r=await fetch('/api/auth',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+  if(!r.ok)return;const a=await r.json();
+  if(bootIdentity&&a.bootId&&a.bootId!==bootIdentity){
+   if((dirty||profileDirty)&&!updateApplying&&!confirm('后台已经重启。刷新网页会丢失未保存的修改，是否刷新？')){bootIdentity=a.bootId;return;}
+   location.reload();return;
+  }
+  if(a.bootId)bootIdentity=a.bootId;
+  renderUpdate(a.version,a.update);
+ }catch{}finally{updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=setTimeout(watchUpdate,updateApplying?1000:8000);}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void watchUpdate();});
+function startUpdateWatch(){clearTimeout(updateWatchTimer);void watchUpdate();}
+async function loadUpdateProgress(){const r=await api('status',undefined,{},'');renderUpdate(r.version,r.update);}
+const confirmInstall=action(async()=>{
+ if(!pendingUpdate)return;
+ if(!confirm((dirty||profileDirty?'未保存的修改将丢失。':'')+'确认安装 '+pendingUpdate+'？正在发送的消息将先处理完，网页会自动刷新。'))return;
+ const requested=pendingUpdate;dirty=false;profileDirty=false;
+ $('apply-update').disabled=true;$('apply-update-top').disabled=true;
+ try{
+  const r=await api('update-apply',{version:requested},{},'');
+  if(!r.ok)throw Error(r.error||'无法安装更新');
+  renderUpdate('',{applying:true,version:requested,state:'正在安装更新'});
+  startUpdateWatch();
+ }finally{$('apply-update').disabled=false;$('apply-update-top').disabled=false;}
+});
+$('apply-update').onclick=confirmInstall;$('apply-update-top').onclick=confirmInstall;
+
 function renderLan(value){
  const select=$('lan-interface'),enabled=$('lan-enabled');
  enabled.checked=value.enabled;enabled.disabled=!value.editable;
@@ -396,6 +437,6 @@ $('migration-import').onclick=action(async()=>{
 $('create-backup').onclick=action(async()=>{await api('backup',{});await loadBackups();});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
-action(init)();
+action(async()=>{await init();startUpdateWatch();})();
 
 
