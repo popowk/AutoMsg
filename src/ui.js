@@ -227,7 +227,7 @@ function scheduleRefresh(){if(document.visibilityState==='hidden'||eventTimer)re
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleRefresh();});
 function connectEvents(){
  disconnectEvents();if($('dashboard').hidden)return;
- const stream=new EventSource('/api/events?'+new URLSearchParams({account}));events=stream;
+ const stream=new EventSource('/api/events?'+new URLSearchParams({account,overview:'1'}));events=stream;
  stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;$('live-status').textContent='实时连接';scheduleRefresh();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
  stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});

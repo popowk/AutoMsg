@@ -173,7 +173,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           }
         }
       }
-      if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId);
+      if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,url.searchParams.get('overview')==='1');
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;const result=await checkRelease(version,channel);void Promise.resolve().then(requestUpdate).catch(()=>{});return ok(result);}
