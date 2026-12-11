@@ -22,23 +22,22 @@ function parse(msg,lib){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],schedule=setTimeout,cancel=clearTimeout}){
+function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,qr:'',busy:0,lib:null,transport:null});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
-  cancel(s.timer);s.timer=schedule(()=>{s.timer=null;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
+  cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{s.timer=null;s.nextRetryAt=0;if(closed||s.epoch!==epoch)return;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
  }
  function release(s){const t=s.transport;s.transport=null;try{t?.close();}catch{}}
- function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
+ function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  function retry(id,s,epoch,code){
-  if(s.attempts>=5){s.state='FAILED';return;}
-  s.state='RECONNECTING';const delay=code===515?1000:Math.min(60000,2000*2**s.attempts);s.attempts++;reconnect(id,s,epoch,delay);
+  s.state='RECONNECTING';const delay=code===515&&s.attempts===0?1000:Math.min(120000,2000*2**Math.min(s.attempts,6));s.attempts=Math.min(s.attempts+1,7);reconnect(id,s,epoch,delay);
  }
- async function start(id,reset=false,retrying=false){
+ async function start(id,reset=false,retrying=!reset){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
-  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
+  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
@@ -71,7 +70,11 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
     if(u.connection==='open'){s.qr='';s.state='WORKING';s.attempts=0;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
-      if(code===401||(code!==undefined&&code===lib.DisconnectReason?.loggedOut)){s.state='LOGGED_OUT';}
+      const isReason=(name,fallback)=>code===fallback||(code!==undefined&&code===lib.DisconnectReason?.[name]);
+      if(isReason('loggedOut',401)){s.state='LOGGED_OUT';}
+      else if(isReason('connectionReplaced',440)){s.state='CONNECTION_REPLACED';}
+      else if(isReason('forbidden',403)){s.state='ACCESS_DENIED';}
+      else if(isReason('badSession',500)||isReason('multideviceMismatch',411)){s.state='AUTH_REQUIRED';}
       else retry(id,s,retryEpoch,code);
     }
     onChange(id);
@@ -90,13 +93,13 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
   else if(command==='stop'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);}
   else if(command==='logout'){
    if(s.busy)throw Error('扫码引擎正在处理请求');if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
-   const socket=s.socket;s.epoch++;cancel(s.timer);s.timer=null;s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
+   const socket=s.socket;s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
    try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
   }else throw Error('操作无效');
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=get(id);return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||''};}
+ function status(id){const s=get(id);return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
@@ -110,6 +113,6 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    return await readAttachment(stream,asset.mime,asset.name);
   }finally{s.busy--;}
  }
- return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
+ return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
 }
 module.exports={createNative,parse,jid};
