@@ -1,10 +1,10 @@
 'use strict';
-// Shared by the Electron shell and the standalone Node host.
+// Standalone native host engine loader.
 const {pathToFileURL}=require('node:url');
 let modules;
 async function nativeLoader(){
  if(!modules)modules=(async()=>{
-  const entry=require.resolve('baileys').replace(/app\.asar([\\/])/,'app.asar.unpacked$1');
+  const entry=require.resolve('baileys');
   const lib=await import(pathToFileURL(entry).href),qr=require('qrcode'),logger=require('pino')({level:'silent'});
   return {...lib,logger,qr:value=>qr.toBuffer(value,{type:'png',width:360,margin:2})};
  })();

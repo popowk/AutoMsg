@@ -40,7 +40,7 @@ function putFields(schema,values){for(const [key,def] of Object.entries(schema))
 function downloadBlob(name,blob){const url=URL.createObjectURL(blob),a=element('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const levelNames={normal:'普通',medium:'中意向',high:'高意向'},stageNames={new:'待跟进',following:'跟进中',won:'已成交',closed:'已关闭'};
 const accountFields={kind:'wa-kind',networkMode:'network-mode',proxyProfile:'network-profile',networkProxy:'network-url',port:['gateway-port','number'],session:'gateway-session',key:'gateway-key',gatewaySecret:'gateway-secret',autoReconnect:['gateway-auto','checked'],label:'wa-label',phone:'wa-phone',version:'wa-version',token:'wa-token',secret:'wa-secret',verifyToken:'wa-verify',enabled:['wa-enabled','checked']};
-const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked'],desktop:['notify-desktop','checked'],silent:['notify-silent','checked']};
+const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked']};
 function render(){
   $('rules').replaceChildren();
   const query=$('rule-search').value.trim().toLowerCase();

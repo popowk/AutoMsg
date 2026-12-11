@@ -24,7 +24,16 @@ test('Apple Silicon release selection prefers arm64 and never offers it to Intel
  assert.equal(selectRelease(rows,'0.1.24','preview','darwin','x64').state,'unsupported');
  assert.equal(selectRelease([rows[0]],'0.1.24','preview','darwin','arm64').asset,'AutoMsg-0.1.31-mac-universal.dmg');
 });
-test('packaging configuration only targets Apple Silicon and Windows x64',()=>{
- const pkg=require('../package.json');assert.ok(pkg.build.mac.target.every(t=>JSON.stringify(t.arch)==='["arm64"]'));
- assert.ok(pkg.build.win.target.every(t=>JSON.stringify(t.arch)==='["x64"]'));
+test('native-only packaging targets Apple Silicon and Windows x64',()=>{
+ const pkg=require('../package.json'),fs=require('node:fs'),path=require('node:path');
+ assert.equal(pkg.build,undefined);
+ for(const name of ['electron','electron-builder','electron-updater'])assert.ok(!pkg.dependencies?.[name]&&!pkg.devDependencies?.[name]);
+ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
+ const mac=read('scripts/build-lite-mac.sh'),win=read('scripts/build-lite-win.ps1'),workflow=read('.github/workflows/build.yml');
+ assert.match(mac,/arm64-apple-macos/);assert.match(mac,/codesign --verify --deep --strict/);
+ assert.match(win,/\/platform:x64/);
+ assert.match(workflow,/AutoMsg-Lite-\$version-mac-arm64\.zip/);
+ assert.match(workflow,/AutoMsg-Lite-\$version-win-x64\.zip/);
+ assert.doesNotMatch(workflow,/npm run build --|electron-builder/);
+ assert.equal(fs.existsSync(path.join(__dirname,'../src/main.cjs')),false);
 });

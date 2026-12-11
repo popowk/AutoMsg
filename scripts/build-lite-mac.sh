@@ -44,9 +44,68 @@ swiftc -O -target arm64-apple-macos13.0 -framework AppKit -framework Security li
 plutil -lint "$app/Contents/Info.plist"
 test "$(lipo -archs "$app/Contents/MacOS/AutoMsgLite")" = arm64
 test "$(lipo -archs "$resources/node")" = arm64
-"$app/Contents/MacOS/AutoMsgLite" --self-test
-node scripts/package-size.cjs "$app"
+# Sign nested Mach-O code before sealing the outer bundle.
+identity="-"
+sign_args=(--force --sign - --timestamp=none)
+work="$(mktemp -d)"
+cleanup() {
+  if [[ -n "${keychain:-}" ]]; then security delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+if [[ -n "${MAC_CSC_LINK:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+  keychain="$work/signing.keychain-db"
+  keypass="$(openssl rand -hex 24)"
+  printf '%s' "$MAC_CSC_LINK" | base64 -D > "$work/cert.p12"
+  security create-keychain -p "$keypass" "$keychain"
+  security unlock-keychain -p "$keypass" "$keychain"
+  security set-keychain-settings -lut 3600 "$keychain"
+  security import "$work/cert.p12" -k "$keychain" -P "${MAC_CSC_KEY_PASSWORD:-}" -T /usr/bin/codesign
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keypass" "$keychain" >/dev/null
+  identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/{print $2; exit}')"
+  [[ -n "$identity" ]] || { echo 'Developer ID Application certificate missing' >&2; exit 1; }
+  sign_args=(--force --sign "$identity" --keychain "$keychain" --timestamp --options runtime)
+fi
+# npm can contain native addons and executables in non-standard subdirectories.
+while IFS= read -r -d '' binary; do
+  if file -b "$binary" | grep -q 'Mach-O'; then
+    if [[ "$binary" == "$resources/node" && "$identity" != "-" ]]; then
+      cat > "$work/node-entitlements.plist" <<'ENTITLEMENTS'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>
+ENTITLEMENTS
+      codesign "${sign_args[@]}" --entitlements "$work/node-entitlements.plist" "$binary"
+    else
+      codesign "${sign_args[@]}" "$binary"
+    fi
+  fi
+done < <(find "$resources" -type f \( -perm -111 -o -name '*.node' -o -name '*.dylib' -o -name '*.so' \) -print0)
+codesign "${sign_args[@]}" "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
 archive="$out/AutoMsg-Lite-$version-mac-arm64.zip"
 rm -f "$archive"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+if [[ "$identity" != "-" ]]; then
+  xcrun notarytool submit "$archive" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=2 "$app"
+  rm -f "$archive"
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+fi
+# Test the actual distributed ZIP, not the build tree alone.
+mkdir "$work/unpacked"
+ditto -x -k "$archive" "$work/unpacked"
+unpacked="$work/unpacked/AutoMsg Lite.app"
+codesign --verify --deep --strict --verbose=2 "$unpacked"
+"$unpacked/Contents/MacOS/AutoMsgLite" --self-test
+if [[ "$identity" != "-" ]]; then
+  xcrun stapler validate "$unpacked"
+  spctl --assess --type execute --verbose=2 "$unpacked"
+fi
+node scripts/package-size.cjs "$unpacked"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  if [[ "$identity" == "-" ]]; then echo 'notarized=false' >> "$GITHUB_OUTPUT"; else echo 'notarized=true' >> "$GITHUB_OUTPUT"; fi
+fi
 ls -lh "$archive"
