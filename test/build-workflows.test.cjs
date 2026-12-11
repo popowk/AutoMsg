@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const read=file=>fs.readFileSync(path.join(__dirname,'../.github/workflows',file),'utf8');
+const read=file=>fs.readFileSync(path.join(__dirname,'../.github/workflows',file),'utf8').replace(/\r\n/g,'\n');
 test('both native jobs consume the same CI dependency artifact and publish pins a tested graph before release',()=>{
  const y=read('build.yml');
  assert.match(y,/mac:\n    needs: dependencies/);assert.match(y,/windows:\n    needs: dependencies/);
