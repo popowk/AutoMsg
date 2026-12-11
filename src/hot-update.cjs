@@ -59,15 +59,24 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch}){
   if(state.trial){const previous=state.active;state.active=state.trial;state.pending=null;state.trial=null;clear(previous);save();}
   for(const name of fs.readdirSync(root))if(/^runtime-\d+\.\d+\.\d+$/.test(name)&&name!=='runtime-'+state.active)try{fs.rmSync(path.join(root,name),{recursive:true,force:true});}catch{}
  }
- async function bounded(response){if(!response.ok)throw Error('Download HTTP '+response.status);if(Number(response.headers?.get('content-length'))>MAX)throw Error('Package too large');const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>MAX)throw Error('Package too large');chunks.push(Buffer.from(chunk));}return Buffer.concat(chunks);}
+ async function bounded(response,limit=MAX,label='Download'){
+  if(!response.ok||!response.body||Number(response.headers?.get('content-length'))>limit){
+   try{await response.body?.cancel?.();}catch{}
+   if(!response.ok)throw Error(label+' HTTP '+response.status);
+   if(!response.body)throw Error(label+' response missing');
+   throw Error(label+' too large');
+  }
+  const chunks=[];let size=0;
+  for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error(label+' too large');chunks.push(Buffer.from(chunk));}
+  return Buffer.concat(chunks,size);
+ }
  async function check(current,channel,proxy=''){
   if(!trust?.abi)return {state:'unconfigured'};
   const staged=load(state.pending);
   if(staged&&(channel==='preview'||staged.channel==='stable'))return {state:'staged',version:staged.version,channel:staged.channel};
   if(state.pending){clear(state.pending);state.pending=null;save();}
   const res=await fetchImpl('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000)});
-  if(!res.ok)throw Error('Release HTTP '+res.status);
-  const rows=await res.json();if(!Array.isArray(rows))throw Error('Invalid release list');
+  const rows=JSON.parse((await bounded(res,2*1024*1024,'Release')).toString('utf8'));if(!Array.isArray(rows))throw Error('Invalid release list');
   const options=rows.filter(r=>!r.draft&&(channel==='preview'||!r.prerelease)).map(r=>{const match=/^v(\d+\.\d+\.\d+)(-preview)?$/.exec(r.tag_name);return match&&Boolean(match[2])===Boolean(r.prerelease)?{v:match[1],tag:r.tag_name,channel:r.prerelease?'preview':'stable',assets:r.assets}:null;}).filter(Boolean).filter(r=>compare(r.v,current)>0&&(!state.rejected||compare(r.v,state.rejected)>0)).sort((a,b)=>compare(b.v,a.v));
   const latest=options[0];if(!latest)return {state:'current'};
   const asset=product+'-'+latest.v+'-hot.json';
