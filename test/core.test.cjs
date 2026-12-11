@@ -18,6 +18,12 @@ test('setup, password-only access, origin protection and persisted rules',async 
  assert.equal((await post('rules',{rules},cookie)).status,200);
  const preview=await post('preview',{message:'price camera'},cookie);assert.equal((await preview.json()).match.id,'two');
  const stored=JSON.parse(fs.readFileSync(path.join(dir,'settings.json'),'utf8'));assert.equal(stored.rules.length,2);assert.equal(typeof stored.password.hash,'string');assert.equal(stored.password.hash.length,128);
+ assert.equal((await post('rule-delete',{id:'one'})).status,401);
+ assert.equal((await post('rule-delete',{id:'one'},cookie,'http://evil.test')).status,403);
+ assert.equal((await post('rule-delete',{id:'one'},cookie)).status,200);
+ assert.deepEqual((await (await fetch(base+'/api/rules',{headers:{Cookie:cookie}})).json()).rules.map(r=>r.id),['two']);
+ assert.equal((await (await post('rule-delete',{id:'one'},cookie)).json()).deleted,false);
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'settings.json'),'utf8')).rules.map(r=>r.id),['two']);
  assert.equal((await post('logout',{},cookie)).status,200);
  assert.equal((await fetch(base+'/api/status',{headers:{Cookie:cookie}})).status,401);
 });
