@@ -134,12 +134,36 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const rules=[...a.rules];for(const r of result.rules){if(ids.has(r.id)||(['welcome','fallback'].includes(r.mode)&&special.has(r.mode)))continue;rules.push({...r,enabled:false});if(['welcome','fallback'].includes(r.mode))special.add(r.mode);}
     setRules(phone,rules);onChange(phone);return {restored:result.restored,addedRules:rules.length-a.rules.length,skippedRules:result.rules.length-(rules.length-a.rules.length)+result.skippedRules};
   }
-  function portableExport(phone){const a=find(phone),s=service(phone);if(!s.idle())throw Error('账号忙碌');return {...s.backups.portableData(a.rules),source:{kind:a.kind||'cloud',cloudId:(!a.kind||a.kind==='cloud')?a.phone:''}};}
+  function portableExport(phone){const a=find(phone),s=service(phone);if(!s.idle())throw Error('账号忙碌');return {...s.backups.portableData(a.rules),source:{kind:a.kind||'cloud',cloudId:(!a.kind||a.kind==='cloud')?a.phone:'',label:a.label||'WhatsApp'}};}
   function portableImport(phone,value){
     const a=find(phone),s=service(phone);if(!a.archived||!s.idle())throw Error('请先归档空白账号');
+    if(value?.source?.kind&&value.source.kind!==(a.kind||'cloud'))throw Error('备份账号接入类型不一致');
     if(value?.source?.kind==='cloud'&&((a.kind||'cloud')!=='cloud'||value.source.cloudId!==a.phone))throw Error('官方账号 ID 不一致');
     if(a.rules.length)throw Error('请先清空目标账号规则');
     const result=s.backups.importData(value);setRules(phone,result.rules);onChange(phone);return {inserted:result.inserted,addedRules:result.rules.length,skipped:result.skipped};
+  }
+  function portableNewNative(value){
+    if(!nativeLoader)throw Error('当前版本不支持内置扫码');
+    if(value?.source?.kind!=='native')throw Error('仅内置扫码账号备份支持新建导入');
+    if(list().length>=50)throw Error('账号数量过多');
+    if(!value.tables||!Array.isArray(value.rules))throw Error('备份格式不兼容');
+    let phone,file;
+    do{phone='98'+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');file=path.join(dataDir,'messages-'+phone+'.sqlite');}while(find(phone)||fs.existsSync(file)||fs.existsSync(file+'-wal')||fs.existsSync(file+'-shm')||fs.existsSync(path.join(dataDir,'backups',phone)));
+    const backupRoot=path.join(dataDir,'backups',phone);
+    const account={phone,kind:'native',label:String(value.source.label||'迁移账号').trim().slice(0,100)||'迁移账号',legacy:false,archived:true,enabled:false,nativeRunning:false,networkProxy:'',proxyProfile:'',rules:[]};
+    let instance,result;
+    try{
+      instance=createReception({file,backupRoot,account:phone,getSettings:()=>({enabled:false}),getRules:()=>[]});
+      result=instance.backups.importData(value);
+      instance.health();instance.close();instance=null;
+      save({...getConfig(),accounts:[...list(),{...account,rules:result.rules}]});
+    }catch(e){
+      instance?.close();
+      for(const p of [file,file+'-wal',file+'-shm',backupRoot])try{fs.rmSync(p,{recursive:true,force:true});}catch{}
+      throw e;
+    }
+    onChange(phone);
+    return {phone,inserted:result.inserted,addedRules:result.rules.length,skipped:result.skipped};
   }
   function cleanup(){
     for(const a of list()){
@@ -205,6 +229,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,monitorTick:monitor.tick,check,idle:()=>native.idle()&&monitor.idle()&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
 }
 module.exports={migrate,createAccounts};
