@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {proxyURL}=require('./proxy.cjs');
+const {createReleaseReader}=require('./releases.cjs');
 const MAX=4*1024*1024,REPO='popowk/AutoMsg';
 const productNames={electron:'AutoMsg',lite:'AutoMsg-Lite'};
 const version=s=>/^\d+\.\d+\.\d+$/.test(String(s))?s.split('.').map(Number):null;
@@ -22,7 +23,7 @@ function verify(bytes,trust,expected){
  return p;
 }
 function atomic(file,bytes){const tmp=file+'.tmp';fs.writeFileSync(tmp,bytes,{mode:0o600});fs.renameSync(tmp,file);}
-function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false}){
+function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false,readRows=createReleaseReader(fetchImpl)}){
  const product=productNames[trust?.target||'electron'];if(!product)throw Error('Invalid update target');
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const stateFile=path.join(root,'state.json'),bundle=v=>path.join(root,v+'.bundle');
@@ -79,8 +80,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   if(staged&&(state.approved===staged.version||state.trial===staged.version))return stagedResult();
   let rows;
   try{
-   const res=await fetchImpl('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000)});
-   rows=JSON.parse((await bounded(res,2*1024*1024,'Release')).toString('utf8'));if(!Array.isArray(rows))throw Error('Invalid release list');
+   rows=await readRows();
   }catch(e){if(staged)return stagedResult();throw e;}
   const options=rows.filter(r=>!r.draft&&(channel==='preview'||!r.prerelease)).map(r=>{const match=/^v(\d+\.\d+\.\d+)(-preview)?$/.exec(r.tag_name);return match&&Boolean(match[2])===Boolean(r.prerelease)?{v:match[1],tag:r.tag_name,channel:r.prerelease?'preview':'stable',assets:r.assets}:null;}).filter(Boolean).filter(r=>compare(r.v,current)>0&&(!state.rejected||compare(r.v,state.rejected)>0)).sort((a,b)=>compare(b.v,a.v));
   const latest=options[0];if(staged&&(!latest||compare(latest.v,staged.version)<=0))return stagedResult();if(!latest)return {state:'current'};
