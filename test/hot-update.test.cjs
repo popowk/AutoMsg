@@ -124,3 +124,27 @@ test('unapproved pending update advances to newer release and keeps verified off
   assert.equal(h.boot().version,'0.1.3');h.healthy();
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('manual installer lookup and hot download share one metadata request and retry after settlement',async()=>{
+ const {createReleaseReader,checkRelease}=require('../src/releases.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-release-share-'));
+ const bytes=pack();let metadata=0,downloads=0,release,offline=false;
+ const fetchImpl=async url=>{
+  if(!url.includes('api.github.com')){downloads++;return new Response(bytes);}
+  metadata++;if(offline)throw Error('offline');
+  return new Promise(resolve=>{release=()=>resolve(Response.json([{tag_name:'v0.1.2-preview',prerelease:true,assets:[
+   {name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)},
+   {name:'AutoMsg-Lite-0.1.2-mac-arm64.zip',state:'uploaded',size:123}
+  ]}]))});
+ };
+ const readRows=createReleaseReader(fetchImpl);
+ const h=createHot({root,trust,installed:'0.1.1',fetchImpl,readRows,manual:true});
+ try{
+  const manual=checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows);
+  const update=h.check('0.1.1','preview');await Promise.resolve();
+  assert.equal(metadata,1);release();
+  assert.equal((await manual).state,'available');assert.equal((await update).state,'staged');assert.equal(downloads,1);
+  offline=true;assert.equal((await checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows)).state,'error');assert.equal(metadata,2);
+  offline=false;const retry=checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows);await Promise.resolve();assert.equal(metadata,3);release();assert.equal((await retry).state,'available');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
