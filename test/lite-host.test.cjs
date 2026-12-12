@@ -130,3 +130,42 @@ test('Windows Lite full update selects only x64 ZIP',()=>{
  assert.equal(selectRelease(rows,'0.1.1','preview','win32','x64','lite').asset,'AutoMsg-Lite-0.1.2-win-x64.zip');
  assert.equal(selectRelease(rows,'0.1.1','preview','win32','arm64','lite').state,'unsupported');
 });
+
+test('automatic update policy defaults on, preserves authenticated browser work and honors opt-out',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-auto-idle-')),key=crypto.randomBytes(32);let host;
+ try{
+  host=await start({root,key,port:0});
+  const req=(route,data,cookie)=>fetch(host.url+route,{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)});
+  assert.equal(host.service.autoUpdate(),true);
+  assert.equal((await req('/api/setup',{password:'test-pass'})).status,200);
+  let login=await req('/api/login',{password:'test-pass'}),cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal(host.service.canAutoRestart(),false);
+  const settings=await fetch(host.url+'/api/update-settings',{headers:{Cookie:cookie}}).then(r=>r.json());assert.equal(settings.automatic,true);
+  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:false},cookie)).status,200);
+  assert.equal(host.service.autoUpdate(),false);
+  await req('/api/logout',{},cookie);assert.equal(host.service.canAutoRestart(),false);
+  login=await req('/api/login',{password:'test-pass'});cookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:true},cookie)).status,200);
+  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:'true'},cookie)).status,400);
+  assert.equal(host.service.canAutoRestart(),false);
+  await req('/api/logout',{},cookie);
+  await new Promise(r=>setTimeout(r,1600));assert.equal(host.service.canAutoRestart(),true);
+ }finally{try{await host?.close();}finally{fs.rmSync(root,{recursive:true,force:true});}}
+});
+test('automatic installation waits without draining while browser or message work is active',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8').replace(/\r\n/g,'\n');
+ const a=source.indexOf(' function queueAutomatic(){'),b=source.indexOf(' async function check(){',a);assert.ok(a>=0&&b>a);
+ const code=source.slice(a,b);
+ const h=new Function(`
+  let autoTimer=null,updatesStarted=true,stopped=false,staged={version:'0.1.99'},restartTimer=null,busy=false,allowed=false,called=0,id=0;
+  const timers=new Map(),service={canAutoRestart:()=>allowed},apply=v=>{called++;return {ok:true};};
+  const setTimeout=(fn,ms)=>{const token={id:++id,unref(){}};timers.set(token,{fn,ms});return token;},clearTimeout=token=>timers.delete(token);
+  ${code}
+  return {queueAutomatic,allow:()=>allowed=true,setBusy:v=>busy=v,count:()=>called,timers,fire:()=>{const [token,t]=timers.entries().next().value;timers.delete(token);t.fn();},stop:()=>stopped=true};
+ `)();
+ h.queueAutomatic();h.queueAutomatic();assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,30000);
+ h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
+ h.allow();h.setBusy(true);h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
+ h.setBusy(false);h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
+ h.queueAutomatic();h.stop();h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
+});
