@@ -27,7 +27,7 @@ function extract(payload,phone){
       const name=(v.contacts||[]).find(c=>c.wa_id===m.from)?.profile?.name||m.from;
       const body=m.type==='text'?m.text?.body:m.type==='interactive'?(m.interactive?.button_reply?.title||m.interactive?.list_reply?.title):'';
       const attachment=metadata(m);
-      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:(typeof body==='string'?body:attachment?.kind==='image'?attachment.caption:'').slice(0,8192),timestamp:Number(m.timestamp)*1000||0,phoneNumber:digits(m.from),referral:referral(m.referral),...(attachment?{attachment}: {})});
+      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:(attachment?.kind==='image'?attachment.caption:typeof body==='string'?body:'').slice(0,8192),timestamp:Number(m.timestamp)*1000||0,phoneNumber:digits(m.from),referral:referral(m.referral),...(attachment?{attachment}: {})});
     }
   }return result;
 }
@@ -140,8 +140,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const image=imageAsset(m.attachment);
     if(image){
       // Recover captions from adapters that store them separately.
-      const caption=(m.body||image.caption||'').trim();
-      if(caption!==m.body&&caption)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
+      const caption=String(m.body||image.caption||'').trim();
+      if(caption!==m.body)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
       m={...m,body:caption.slice(0,8192)};
       const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
       const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
