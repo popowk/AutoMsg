@@ -49,3 +49,14 @@ test('unknown intent retains existing directory fallback, and intent aliases can
  const start=routeIntent(m,'buy',{first:true,clock,account});
  const follow=routeIntent(m,'price',{state:start.plan.state,clock:clock+1,account});assert.equal(follow.rule.id,'purchase');assert.equal(follow.plan.fields[0].value,'price');
 });
+
+test('match explanation reports actual configured keywords and aliases, not fabricated confidence',()=>{
+ const a=routeIntent(matcher,'how much?',{first:true,clock,account});
+ assert.deepEqual(a.reason,{kind:'match',evidence:[{keyword:'price',matched:'how much',kind:'alias'}]});
+ const b=routeIntent(matcher,'price',{first:true,clock,account});
+ assert.deepEqual(b.reason,{kind:'match',evidence:[{keyword:'price',matched:'price',kind:'literal'}]});
+ const c=routeIntent(matcher,'price catalog',{first:true,clock,account});
+ assert.deepEqual(c.reason,{kind:'conflict',candidates:['询价','目录']});
+ assert.equal(routeIntent(matcher,'2',{state:c.plan.state,clock,account}).reason.kind,'selection');
+ assert.equal(routeIntent(matcher,'good morning',{first:true,clock,account}).reason.kind,'directory');
+});
