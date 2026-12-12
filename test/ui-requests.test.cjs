@@ -33,7 +33,7 @@ test('empty last page automatically moves back without rendering the empty resul
  const h=setup(controls,requests,deferred),p=h.loadInbox();requests[0].resolve({contacts:[]});await p;assert.deepEqual(h.get(),{page:1,scheduled:1,refreshing:false});
 });
 test('older conversation request cannot render after a later request starts for the same customer',async()=>{
- const requests=[],code=extract('async function loadConversation(){','let searchTimer;');
+ const requests=[],code=extract('function renderCollectedFields(customer){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0;
   const manualPendingIds=new Set(['0123456789abcdef0123456789abcdef']);
@@ -88,7 +88,7 @@ test('pending manual IDs survive reload without storing customer addresses or me
 });
 
 test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
- const code=extract('async function loadConversation(){','let searchTimer;');
+ const code=extract('function renderCollectedFields(customer){','let searchTimer;');
  const setup=new Function(`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false,profileDirty=true,profilePhone='12345';
   const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};

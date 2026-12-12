@@ -6,25 +6,25 @@ function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().t
 // Intent aliases expand only keywords the administrator has actually configured.
 // Keep the vocabulary narrow: no generic product-to-intent assumptions.
 const groups=[
- ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce'],
- ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton'],
- ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购'],
- ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog'],
- ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商'],
- ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发'],
- ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修'],
- ['repair','repairs','repairing','reparación','reparacion','réparation','维修'],
- ['support','technical support','customer support','technical assistance','售后','技术支持'],
- ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用'],
- ['camera','cameras','caméra','cámara','camara','摄像机','摄像头'],
- ['shipping','freight','delivery cost','shipping cost','运费','运输费用'],
+ ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce','harga','berapa harga','berapa harganya','berapa harga satu unit','giá bao nhiêu','giá bán','preço','quanto custa','combien ça coûte','بكم','السعر'],
+ ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton','sebut harga','penawaran harga','báo giá','طلب عرض سعر','عرض سعر','cotação','orçamento'],
+ ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora'],
+ ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog','katalog','katalog produk','daftar produk','danh mục sản phẩm','catalogue produits','catálogo de produtos','قائمة المنتجات'],
+ ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商','pengedar','đại lý','nhà phân phối','distribuidor autorizado','موزع','وكيل'],
+ ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发','borong','grosir','bán sỉ','bán buôn','atacado','جملة'],
+ ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修','jaminan','garansi','bảo hành','ضمان'],
+ ['repair','repairs','repairing','reparación','reparacion','réparation','维修','pembaikan','perbaikan','sửa chữa','reparo','إصلاح'],
+ ['support','technical support','customer support','technical assistance','售后','技术支持','sokongan teknikal','dukungan teknis','hỗ trợ kỹ thuật','suporte técnico','assistance technique','دعم فني'],
+ ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用','tidak berfungsi','tak berfungsi','không hoạt động','não funciona','لا يعمل'],
+ ['camera','cameras','caméra','cámara','camara','摄像机','摄像头','kamera','máy ảnh','camera giám sát','كاميرا'],
+ ['shipping','freight','delivery cost','shipping cost','运费','运输费用','kos penghantaran','ongkos kirim','biaya pengiriman','phí vận chuyển','frete','frais de livraison','تكلفة الشحن'],
  ['oem','original equipment manufacturer','贴牌','代工'],
  ['odm','original design manufacturer','定制设计']
 ];
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{N}'’]+(?:\s+[\p{L}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
 const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑)\s*$/;
 function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
 function phrasePresent(input,{words,needle},negation=true){

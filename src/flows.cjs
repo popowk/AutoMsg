@@ -50,7 +50,7 @@ function splitProductQuantity(body){
 }
 const productField=s=>s?.type==='text'&&/^(?:product|product name|product model|model|specification|specifications|产品|产品名称|产品型号|型号|规格)$/u.test(normalize(s.field));
 const quantityField=s=>s?.type==='number'&&/^(?:qty|quantity|purchase quantity|order quantity|数量|采购数量|订购数量)$/u.test(normalize(s.field));
-const invalidCopy={en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
+const invalidCopy={ms:'Sila berikan jawapan yang sah.',id:'Silakan berikan jawaban yang valid.',vi:'Vui lòng cung cấp câu trả lời hợp lệ.',en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
 function answer(step,body){
   const v=String(body).trim();
   if(!v||v.length>2000)return null;

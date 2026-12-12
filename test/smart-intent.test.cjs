@@ -81,3 +81,24 @@ test('built-in guide localizes clear language cues, keeps configured labels, and
  const custom=compileRules(validateRules([rule('price',['price']),rule('welcome',[],{mode:'welcome',reply:'Custom welcome'})]));
  assert.match(routeIntent(custom,'Hola',{first:true,clock,account}).plan.reply,/Custom welcome/);
 });
+
+test('Southeast Asian and additional Portuguese, Arabic and French aliases stay within configured intents',()=>{
+ const m=compileRules(validateRules([rule('price',['price']),rule('quote',['quotation']),rule('catalog',['catalog']),rule('support',['technical support']),rule('shipping',['shipping']),rule('broken',['broken'])]));
+ for(const [input,id] of [['berapa harga','price'],['cotação','quote'],['katalog produk','catalog'],['dukungan teknis','support'],['kos penghantaran','shipping'],['giá bao nhiêu','price'],['báo giá','quote'],['hỗ trợ kỹ thuật','support'],['không hoạt động','broken'],['quanto custa','price'],['cotação','quote'],['كم السعر','price'],['عرض سعر','quote'],['combien ça coûte','price']]){
+  assert.equal(m.direct(input)?.id,id,input);
+ }
+ assert.deepEqual(m.decide('sebut harga',clock).candidates.map(x=>x.id),['price','quote']);
+ assert.deepEqual(m.decide('penawaran harga',clock).candidates.map(x=>x.id),['price','quote']);
+ for(const input of ['tidak mahu katalog','tidak mau katalog','không cần catalog','não quero catalog','لا أريد كتالوج'])assert.equal(m.direct(input),null,input);
+ assert.equal(compileRules([rule('custom',['custom'])]).direct('berapa harga'),null);
+});
+test('localized built-in menus and media guidance retain Malay, Indonesian and Vietnamese language',()=>{
+ const {routeMedia,callReply}=require('../src/intent-menu.cjs');
+ const m=compileRules(validateRules([rule('price',['price']),rule('support',['technical support'])]));
+ for(const [input,lang,prompt,media] of [['Selamat petang','ms',/Bagaimanakah/,/mesej suara/],['Selamat siang','id',/Apa yang bisa/,/pesan suara/],['Xin chào','vi',/Xin chào/,/tin nhắn thoại/]]){
+  const a=routeIntent(m,input,{first:true,clock,account});assert.equal(a.plan.state.lang,lang);assert.match(a.plan.reply,prompt);
+  assert.equal(routeIntent(m,'99',{state:a.plan.state,clock,account}).plan.state.lang,lang);
+  assert.match(routeMedia(m,{state:a.plan.state,clock,account},'audio').plan.reply,media);
+  assert.notEqual(callReply(lang),callReply('en'));
+ }
+});

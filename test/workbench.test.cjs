@@ -77,6 +77,7 @@ test('compact conversation cache avoids repeat SQL reads and invalidates after w
  const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
  const raw=new DatabaseSync(':memory:');let reads=0;
  raw.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0,attachment TEXT NOT NULL DEFAULT '')");
+ raw.exec("CREATE TABLE leads(phone TEXT PRIMARY KEY,level TEXT NOT NULL DEFAULT 'normal',fields TEXT NOT NULL DEFAULT '[]',completed INTEGER NOT NULL DEFAULT 0)");
  const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const stmt=target.prepare(sql);if(!/SELECT c\.\*,COALESCE\(p\.tags|SELECT rowid AS seq,\* FROM messages WHERE phone=|SELECT \* FROM outgoing WHERE phone=/.test(sql))return stmt;return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all'||k==='get')return (...args)=>{reads++;return v.apply(s,args);};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
  const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
  try{
@@ -84,7 +85,8 @@ test('compact conversation cache avoids repeat SQL reads and invalidates after w
   add.run('12345','A',clock);add.run('67890','B',clock);
   const envelope=JSON.stringify({name:'file.pdf',caption:'caption',privateLocator:'secret'});
   msg.run('m1','12345','A','hello',clock,envelope);
-  const first=wb.conversation('12345',true);assert.equal(reads,3);assert.deepEqual(JSON.parse(first.inbound[0].attachment),{name:'file.pdf',caption:'caption'});
+  raw.prepare("INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?)").run('12345','high','[{\"field\":\"Product\",\"value\":\"5 MP\"}]',1);
+  const first=wb.conversation('12345',true);assert.equal(reads,3);assert.equal(first.customer.level,'high');assert.equal(first.customer.completed,1);assert.deepEqual(JSON.parse(first.customer.fields),[{field:'Product',value:'5 MP'}]);assert.deepEqual(JSON.parse(first.inbound[0].attachment),{name:'file.pdf',caption:'caption'});
   first.inbound[0].body='mutated';assert.equal(wb.conversation('12345',true).inbound[0].body,'hello');assert.equal(reads,3);
   assert.equal(JSON.parse(wb.conversation('12345').inbound[0].attachment).privateLocator,'secret');assert.equal(reads,6);
   wb.markRead('12345',['m1']); // No change if already read.
