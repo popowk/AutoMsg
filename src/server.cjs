@@ -21,6 +21,7 @@ const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
+const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -83,6 +84,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
   const handle=async (req,res) => {
@@ -333,9 +335,16 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(accounts.find(accountId).rules.some(r=>mediaIds(r).includes(id)))return json(res,409,{error:'该素材仍被规则使用'});
         return ok({ok:service().media.remove(id)});
       }
+      if(method==='POST'&&route==='/api/manual-reconcile'){
+        const {ids}=await body(req);
+        // Include stopped/archived accounts without opening reception workers.
+        const files=config.accounts.map(a=>path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite'));
+        return ok(manualRecovery.cancelMissing(files,ids));
+      }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,text,id,mediaId}=await body(req);
+        if(manualRecovery.cancelled(id))return json(res,409,{error:'旧发送请求已取消，请重新发起',rejected:true});
         try{return ok(await service().manualReply(phone,text,id,mediaId));}
         catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
       }

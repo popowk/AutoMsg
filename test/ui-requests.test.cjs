@@ -45,7 +45,7 @@ test('older conversation request cannot render after a later request starts for 
 
 test('manual retry reuses request identity across lost responses and account switches',async()=>{
  const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
- const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},error:{textContent:''}},button={disabled:false};
+ const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},'manual-reconcile':{},error:{textContent:''}},button={disabled:false};
  let n=0;
  const setup=new Function('controls','requests','random',`
   let account='A',selectedCustomer='12345',accountRevision=1;
@@ -178,4 +178,18 @@ test('manual recovery deduplicates repeated rows and reconciles distinct reviewe
  assert.equal(h.acknowledgeManualResults('B','12345',rows),0);
  assert.equal(h.acknowledgeManualResults('A','12345',rows),2);
  assert.deepEqual([...h.manualPendingIds],[other]);
+});
+
+test('global manual reconciliation releases only requested IDs actually confirmed by the server',()=>{
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
+ const a='a'.repeat(32),b='b'.repeat(32),other='c'.repeat(32),storage=new Map([['automsg.pendingManualIds.v1',JSON.stringify([a,b,other])]]);
+ const h=new Function('sessionStorage',`
+  const $=()=>({}),action=fn=>fn;
+  ${code}
+  return {releaseMissingManualIds,manualPendingIds};
+ `)({getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)});
+ assert.equal(h.releaseMissingManualIds([a,b],[a,a,other]),1);
+ assert.deepEqual([...h.manualPendingIds],[b,other]);
+ assert.throws(()=>h.releaseMissingManualIds([b],null),/响应异常/);
+ assert.deepEqual([...h.manualPendingIds],[b,other]);
 });
