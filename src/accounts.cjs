@@ -115,21 +115,35 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function archive(phone,archived){
     const a=find(phone);if(!a||typeof archived!=='boolean')throw Error('无效账号');
     const instance=services.get(phone);if(!native.idle(phone)||!monitor.idle(phone)||gatewayActions.has(phone)||(instance&&!instance.idle()))throw Error('账号正在处理消息，请稍后操作');
-    monitor.reset(phone);if(a.kind==='native')native.stop(phone);
+    // Persist first: a failed settings write must not stop a working account.
     updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
+    monitor.reset(phone);if(a.kind==='native')native.stop(phone);
     if(archived)releaseTransport(phone);else monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
     const a=find(phone);if(!a||!/^\d{5,30}$/.test(phone))throw Error('账号不存在或编号无效');
     const instance=services.get(phone);if(!native.idle(phone)||!monitor.idle(phone)||gatewayActions.has(phone)||(instance&&!instance.idle()))throw Error('账号正在处理消息');
-    if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);
+    const resumeNative=a.kind==='native'&&!a.archived&&a.nativeRunning&&['WORKING','STARTING','SCAN_QR_CODE','RECONNECTING'].includes(native.status(phone).state);
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite');
     const sources=[file,file+'-wal',file+'-shm',path.join(dataDir,'backups',phone),path.join(dataDir,'native-sessions',phone)];
     const trash=fs.mkdtempSync(path.join(dataDir,'.deleted-account-')),moved=[];
     try{
+     if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);
      for(const [i,source] of sources.entries()){try{fs.lstatSync(source);}catch(e){if(e.code==='ENOENT')continue;throw e;}const dest=path.join(trash,String(i));fs.renameSync(source,dest);moved.push([source,dest]);}
      save({...getConfig(),accounts:list().filter(x=>x.phone!==phone)});
-    }catch(e){for(const [source,dest] of moved.reverse())fs.renameSync(dest,source);fs.rmSync(trash,{recursive:true,force:true});throw e;}
+    }catch(e){
+     let restored=true;
+     for(const [source,dest] of moved.reverse())try{fs.renameSync(dest,source);}catch{restored=false;}
+     // Never remove the staging folder if even one original file could not be restored.
+     if(!restored){console.error('AutoMsg account rollback incomplete; preserved recovery folder');throw Error('删除失败，部分数据恢复失败，已保留恢复目录');}
+     try{fs.rmSync(trash,{recursive:true,force:true});}catch{}
+     if(!a.archived){
+      monitor.activate(phone);
+      if(resumeNative)void native.start(phone).catch(()=>{});
+      else if(a.kind!=='native'&&instance)try{service(phone).recover();}catch{}
+     }
+     onChange(phone);throw e;
+    }
     // Only forget after the account deletion is durably committed.
     native.forget(phone);monitor.forget(phone);readyAccounts.delete(phone);onChange(phone);
     let cleanupPending=false;try{fs.rmSync(trash,{recursive:true,force:true});}catch{cleanupPending=true;}
