@@ -47,10 +47,34 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
  const ext=extensions[mime];if(!ext)throw Error('不支持的语音格式');
  const body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),'voice.'+ext);body.append('response_format','json');
  const res=await fetchImpl(s.url,{method:'POST',body,headers:s.key?{Authorization:'Bearer '+s.key}:{},redirect:'error',signal:AbortSignal.timeout(45000)});
- if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error('语音识别服务请求失败');}
+ if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
+  try{await res.body?.cancel?.();}catch{}
+  const error=Error('语音识别服务请求失败');
+  if(!res.ok){
+   error.status=res.status;
+   const raw=String(res.headers?.get('retry-after')||'').trim();
+   const delay=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
+   error.retryAfterMs=Number.isFinite(delay)?Math.max(0,delay):Infinity;
+  }
+  throw error;
+ }
  const chunks=[];let size=0;for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('语音识别响应过大');chunks.push(Buffer.from(chunk));}
  const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(typeof result?.text!=='string')throw Error('语音识别响应格式无效');
  const text=result.text.trim().slice(0,8192);if(!text&&!allowEmpty)throw Error('未识别到有效语音');return text;
+}
+// Retry only a clear transient HTTP rejection, with the same downloaded
+// bytes and configured provider. Never retry an ambiguous transport error.
+async function transcribeWithRecovery(settings,asset,fetchImpl,{allowed=()=>true,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+ if(!allowed())throw Error('语音识别配置已变更');
+ try{return await transcribe(settings,asset,fetchImpl);}
+ catch(error){
+  if(![429,502,503,504].includes(error.status)||!allowed())throw error;
+  const delay=Math.max(250,error.retryAfterMs||0);
+  if(delay>2000)throw error;
+  await sleep(delay);
+  if(!allowed())throw Error('语音识别配置已变更');
+  return transcribe(settings,asset,fetchImpl);
+ }
 }
 // A synthetic one-second PCM WAV tests the configured model without using customer data.
 function testAudio(){
@@ -62,4 +86,4 @@ async function testSpeech(settings,fetchImpl=globalThis.fetch){
  const start=Date.now();await withSpeechSlot(()=>transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true}));
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,testSpeech,createSpeechLimiter,withSpeechSlot};
+module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};

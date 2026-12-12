@@ -142,3 +142,33 @@ test('manual transcription after text guidance preserves original reply and neve
   const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'sent');assert.equal(row.reply,original.reply);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);
  }finally{s.close();}
 });
+
+test('transient speech rejection retries once without downloading or changing provider',async()=>{
+ const {transcribeWithRecovery}=require('../src/speech.cjs');
+ let calls=0;const sleeps=[];
+ const out=await transcribeWithRecovery(cfg,audio,async(url,opts)=>{
+  assert.equal(url,endpoint);assert.equal(opts.headers.Authorization,'Bearer test-key');calls++;
+  return calls===1?new Response('',{status:429,headers:{'Retry-After':'1'}}):Response.json({text:'Price please'});
+ },{sleep:async ms=>sleeps.push(ms)});
+ assert.equal(out,'Price please');assert.equal(calls,2);assert.deepEqual(sleeps,[1000]);
+ for(const status of [401,403,400,500]){
+  calls=0;await assert.rejects(transcribeWithRecovery(cfg,audio,async()=>{calls++;return new Response('',{status});},{sleep:async()=>{throw Error('must not retry');}}));assert.equal(calls,1);
+ }
+ calls=0;await assert.rejects(transcribeWithRecovery(cfg,audio,async()=>{calls++;throw Error('timeout');},{sleep:async()=>{}}));assert.equal(calls,1);
+ calls=0;await assert.rejects(transcribeWithRecovery(cfg,audio,async()=>{calls++;return new Response('',{status:429,headers:{'Retry-After':'60'}});},{sleep:async()=>{}}));assert.equal(calls,1);
+ calls=0;await assert.rejects(transcribeWithRecovery(cfg,audio,async()=>{calls++;return new Response('',{status:503});},{sleep:async()=>{}}));assert.equal(calls,2);
+});
+test('configuration changes during speech recovery prevent another upload',async()=>{
+ const {transcribeWithRecovery}=require('../src/speech.cjs');let allowed=true,calls=0;
+ await assert.rejects(transcribeWithRecovery(cfg,audio,async()=>{calls++;return new Response('',{status:503});},{allowed:()=>allowed,sleep:async()=>{allowed=false;}}),/配置已变更/);
+ assert.equal(calls,1);
+});
+test('automatic voice recovery sends exactly one reply and transcript notification',async()=>{
+ let downloads=0,requests=0;
+ const {s,calls}=setup({notify:true,download:async()=>{downloads++;return audio;},recognitionResponse:()=>++requests===1?new Response('',{status:503}):Response.json({text:'Price list'})});
+ try{
+  s.enqueue([message]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(s.idle(),true);assert.equal(downloads,1);assert.equal(calls.recognition,2);assert.equal(calls.replies.length,1);
+  assert.equal(calls.notifications.length,1);assert.equal(calls.notifications[0].recognition_status,'recognized');assert.equal(s.conversation(phone).inbound[0].state,'sent');
+ }finally{s.close();}
+});

@@ -19,7 +19,8 @@ jobs:
       - name: Validate trusted PR, merge and dispatch main build
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
+          USE_PAT: ${{ secrets.AUTOMSG_RELEASE_TOKEN != '' }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           REPO: ${{ github.repository }}
@@ -61,4 +62,6 @@ jobs:
           fi
           gh pr merge "$number" --repo "$REPO" --squash --match-head-commit "$head"
           # GITHUB_TOKEN-created pushes do not trigger ordinary push workflows.
-          gh workflow run build.yml --repo "$REPO" --ref main
+          if [[ "$USE_PAT" != true ]]; then
+            gh workflow run build.yml --repo "$REPO" --ref main
+          fi
