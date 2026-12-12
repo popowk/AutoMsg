@@ -5,7 +5,7 @@ let inboxFingerprint='',chatFingerprint='',statsFingerprint='',accountRevision=0
 const activePanel=()=>document.querySelector('[data-panel]:not([hidden])')?.dataset.panel;
 const snapshot=()=>({account,revision:accountRevision});
 const isCurrent=s=>s.account===account&&s.revision===accountRevision;
-let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,refreshAgain=false,archivedAccount=false;
+let setup=false,rules=[],account='',dirty=false,selectedCustomer='',page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,archivedAccount=false;
 async function api(path,data,params={},scope=account){
   const query=new URLSearchParams(params);if(scope)query.set('account',scope);
   const write=data!==undefined;
@@ -216,12 +216,23 @@ function resetConversation(){conversationRequest++;inboxRecentFingerprint='';sel
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden)return;if(!canLeaveConversation())return;resetConversation();selectedCustomer=phone;const current=snapshot();try{await loadConversation();}catch(err){if(isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();}throw err;}}
 $('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();$('customer-search').focus();});
 function inboxQuery(){return {q:$('customer-search').value,stage:$('stage-filter').value,level:$('level-filter').value,unread:$('unread-only').checked?'1':'0',page,selected:selectedCustomer};}
-async function loadInbox(){
- if(refreshing){refreshAgain=true;return;}refreshing=true;const current=account,seq=++epoch,query=inboxQuery();
- try{
-  const data=await api('inbox-view',undefined,query);if(current!==account||seq!==epoch)return;
-  if(JSON.stringify(query)!==JSON.stringify(inboxQuery())){refreshAgain=true;return;}
-  if(page>1&&!data.contacts.length){page--;refreshAgain=true;return;}
+let inboxFlight=null;
+function loadInbox(){
+ const scope=snapshot();
+ if(inboxFlight&&isCurrent(inboxFlight.scope)){inboxFlight.again=true;return inboxFlight.promise;}
+ const flight={scope,again:false,promise:null};inboxFlight=flight;
+ flight.promise=readInbox(flight).catch(err=>{if(inboxFlight===flight&&isCurrent(scope))throw err;}).finally(()=>{
+  if(inboxFlight!==flight)return;
+  inboxFlight=null;
+  if(flight.again&&isCurrent(scope))scheduleRefresh();
+ });
+ return flight.promise;
+}
+async function readInbox(flight){
+ const scope=flight.scope,current=scope.account,query=inboxQuery();
+  const data=await api('inbox-view',undefined,query,current);if(inboxFlight!==flight||!isCurrent(scope))return;
+  if(JSON.stringify(query)!==JSON.stringify(inboxQuery())){flight.again=true;return;}
+  if(page>1&&!data.contacts.length){page--;flight.again=true;return;}
   $('page-number').textContent=page;$('prev-page').disabled=page<=1;$('next-page').disabled=data.contacts.length<50;
   $('counts').textContent='未读 '+data.unread.messages+' 条 · '+data.unread.customers+' 位客户';$('counts').title=data.counts.map(x=>messageState(x.state)+': '+x.total).join(' · ');$('inbox-empty').hidden=!!selectedCustomer||data.messages.length>0;$('recent-heading').hidden=!!selectedCustomer||!data.messages.length;$('contacts-empty').hidden=data.contacts.length>0;
   const fingerprint=JSON.stringify([current,archivedAccount,data.contacts]);
@@ -234,7 +245,7 @@ async function loadInbox(){
   if(focused){const target=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===focused);if(target)target.focus({preventScroll:true});}list.scrollTop=scroll;}
   const recentFingerprint=JSON.stringify([current,query.selected,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;$('messages').replaceChildren();if(!selectedCustomer)for(const m of data.messages){const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});const head=element('div','','recent-message-head');head.append(element('strong',m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));row.append(head,element('span',m.body||(m.attachment?'收到附件':'非文本消息'),'recent-body'),element('small',[m.number,m.country,adLabel(m),messageState(m.state),m.notification_state?'通知 '+messageState(m.notification_state):''].filter(Boolean).join(' · ')));row.title=m.reply||'';$('messages').append(row);}}
   if(selectedCustomer)await loadConversation();
- }finally{refreshing=false;if(refreshAgain){refreshAgain=false;scheduleRefresh();}}
+
 }
 async function loadConversation(){
  const current=account,revision=accountRevision,phone=selectedCustomer,request=++conversationRequest;if(!phone)return;
@@ -412,7 +423,7 @@ function renderAccountChoices(){const root=$('managed-accounts');root.replaceChi
 async function loadAccount(){
  const revision=++accountRevision,current=snapshot();resetPreview();clearQR();closeQuick();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
  try{
-  inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';profileDirty=false;profilePhone='';page=1;epoch++;
+  inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';profileDirty=false;profilePhone='';page=1;
   resetConversation();resetLogSettings();$('media-file').value='';$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('stage-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').replaceChildren();$('messages').replaceChildren();
   const view=await api('account-view');if(!isCurrent(current))return;
   rules=view.rules;selectedRuleId='';expandedStep=null;$('rule-search').value='';dirty=false;$('result').textContent='';$('simulation-result').replaceChildren();await loadMedia({items:view.media});if(!isCurrent(current))return;
