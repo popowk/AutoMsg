@@ -3,29 +3,80 @@ const {validateFlow,start}=require('./flows.cjs');
 const {validateSchedule,active:inSchedule}=require('./reply-policy.cjs');
 const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
 function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().trim(); }
+// Intent aliases expand only keywords the administrator has actually configured.
+// Keep the vocabulary narrow: no generic product-to-intent assumptions.
+const groups=[
+ ['price','prices','pricing','how much','precio','precios','prix','价格','多少钱','كم السعر','prcie','pirce'],
+ ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton'],
+ ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购'],
+ ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','كتالوج','catlog','catelog'],
+ ['distributor','distributors','distribution','distributer','distribuidor','distributeur','经销商','经销'],
+ ['dealer','dealers','reseller','resellers','revendeur','代理商'],
+ ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发'],
+ ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修'],
+ ['repair','repairs','repairing','reparación','reparacion','réparation','维修'],
+ ['not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用'],
+ ['camera','cameras','caméra','cámara','camara','摄像机','摄像头'],
+ ['shipping','freight','delivery cost','shipping cost','运费','运输费用'],
+ ['oem','original equipment manufacturer','贴牌','代工'],
+ ['odm','original design manufacturer','定制设计']
+];
+const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
+const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{N}']+/gu,' ').trim();
+const wordTerm=s=>/^[\p{L}\p{N}'’]+(?:\s+[\p{L}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|(?:do not|don't|dont) (?:need|want)|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more)\s+)?$/u;
+const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不考虑)\s*$/;
+function phrasePresent(input,term,{negation=true}={}){
+ const words=wordTerm(term),hay=words?' '+input.words+' ':input.raw,needle=words?' '+lexical(term)+' ':term;
+ if(!needle.trim())return false;
+ let at=-1;
+ while((at=hay.indexOf(needle,at+1))!==-1){
+  const prefix=hay.slice(Math.max(0,at-96),words?at+1:at);
+  if(!negation||(!negativePrefix.test(prefix)&&!chineseNegative.test(prefix)))return true;
+ }
+ return false;
+}
 function compileRules(rules=[]){
  const byId=new Map(rules.map(r=>[r.id,r])),ordered=rules.filter(r=>r.enabled!==false).sort((a,b)=>b.priority-a.priority);
  const result=r=>({id:r.id,intent:r.intent,reply:r.reply,level:r.level||'normal'});
  const entries=ordered.filter(r=>!['fallback','welcome'].includes(r.mode)).map(rule=>({
-  rule,terms:rule.keywords.map(normalize).filter(Boolean),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean)
+  rule,terms:[...new Set(rule.keywords.map(normalize).filter(Boolean))].map(term=>({term,aliases:(aliasByTerm.get(term)||[]).filter(t=>t!==term)})),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean)
  }));
  const welcomes=ordered.filter(r=>r.mode==='welcome'),fallbacks=ordered.filter(r=>r.mode==='fallback');
- function direct(message,clock=Date.now()){
-  const input=normalize(message);
+ function decide(message,clock=Date.now()){
+  const input={raw:normalize(message),words:lexical(message)};
+  const hits=[];
   for(const {rule,terms,exclusions} of entries){
-   if(!terms.length||exclusions.some(t=>input.includes(t)))continue;
-   const matches=t=>rule.mode==='exact'?input===t:input.includes(t);
-   if((rule.mode==='all'?terms.every(matches):terms.some(matches))&&inSchedule(rule.schedule,clock))return result(rule);
+   if(!terms.length||exclusions.some(t=>input.raw.includes(t)||phrasePresent(input,t,{negation:false}))||!inSchedule(rule.schedule,clock))continue;
+   if(rule.mode==='exact'){
+    if(terms.some(({term})=>input.raw===term))hits.push({rule,tier:3,count:1});
+    continue;
+   }
+   let literal=0,expanded=0;
+   for(const {term,aliases} of terms){
+    if(phrasePresent(input,term))literal++;
+    else if(aliases.some(t=>phrasePresent(input,t)))expanded++;
+   }
+   const count=literal+expanded;
+   if(!count||(rule.mode==='all'&&count!==terms.length))continue;
+   // Prefer explicit matches over expansions; configured priority breaks ties
+   // within the same evidence tier, then prefer more matched configured terms.
+   hits.push({rule,tier:expanded?literal?2:1:2,count:literal||expanded});
   }
-  return null;
+  if(!hits.length)return {match:null,candidates:[]};
+  hits.sort((a,b)=>b.tier-a.tier||b.rule.priority-a.rule.priority||b.count-a.count);
+  const top=hits[0],tied=hits.filter(h=>h.tier===top.tier&&h.rule.priority===top.rule.priority&&h.count===top.count);
+  if(new Set(tied.map(h=>normalize(h.rule.intent))).size>1)return {match:null,candidates:tied.map(h=>h.rule)};
+  return {match:result(top.rule),candidates:[]};
  }
+ function direct(message,clock=Date.now()){return decide(message,clock).match;}
  function match(message,{first=false,clock=Date.now()}={}){
-  const found=direct(message,clock);if(found)return found;
-  if(!normalize(message))return null;
+  const decision=decide(message,clock);if(decision.match)return decision.match;
+  if(decision.candidates.length||!normalize(message))return null;
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
- return {match,direct,find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
+ return {match,direct,decide,find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
 }
 function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {
