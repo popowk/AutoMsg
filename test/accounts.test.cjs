@@ -138,3 +138,42 @@ test('concurrent checks of the same proxy share one isolated probe and allow a f
   release({ok:false});assert.equal((await again).ok,false);assert.equal(closed,2);assert.equal(direct,0);
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('failed archive preserves the running native session and failed deletion restores files and reconnects',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-account-rollback-')),sockets=[];
+ let config={rules:[],accounts:[]},fail=false;
+ const lib={default:()=>{const socket={ev:new (require('node:events').EventEmitter)(),ended:0,end(){this.ended++;}};sockets.push(socket);return socket;},useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>{if(fail)throw Error('disk write failed');config=v;},nativeLoader:async()=>lib});
+ try{
+  accounts.put({kind:'native',label:'Active',enabled:false});const phone=config.accounts[0].phone;
+  await accounts.gatewayAction(phone,'start','');sockets[0].ev.emit('connection.update',{connection:'open'});
+  const folder=path.join(dir,'native-sessions',phone),credential=path.join(folder,'test');
+  fs.writeFileSync(credential,'credential');const received=Date.now(),service=accounts.service(phone);
+  service.enqueue([{id:'m1',from:'123456789',name:'Customer',text:'history',timestamp:received}]);
+  fail=true;
+  assert.throws(()=>accounts.archive(phone,true),/disk write failed/);
+  assert.equal(accounts.find(phone).archived,false);assert.equal(accounts.gatewayMonitor(phone).state,'WORKING');assert.equal(sockets[0].ended,0);
+  assert.throws(()=>accounts.deleteAccount(phone),/disk write failed/);
+  assert.equal(accounts.find(phone).nativeRunning,true);assert.equal(fs.readFileSync(credential,'utf8'),'credential');
+  assert.equal(fs.readdirSync(dir).some(x=>x.startsWith('.deleted-account-')),false);
+  for(let i=0;i<20&&sockets.length<2;i++)await new Promise(r=>setImmediate(r));
+  assert.equal(sockets.length,2);assert.equal(sockets[0].ended,1);
+  sockets[1].ev.emit('connection.update',{connection:'open'});
+  assert.equal(accounts.gatewayMonitor(phone).state,'WORKING');
+  assert.equal(accounts.service(phone).summary().messages[0].body,'history');
+  fail=false;accounts.archive(phone,true);
+  assert.equal(accounts.find(phone).archived,true);assert.equal(accounts.gatewayMonitor(phone).state,'STOPPED');
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('failed deletion does not leave an active external gateway excluded from monitoring',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-gateway-rollback-'));let config={rules:[],accounts:[]},fail=false,checks=0;
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>{if(fail)throw Error('disk write failed');config=v;},fetchImpl:async()=>{checks++;return {ok:true,json:async()=>({status:'WORKING'})};}});
+ try{
+  accounts.put({kind:'gateway',label:'Gateway',port:3000,session:'default',key:'test',gatewaySecret:'1234567890123456',enabled:false});
+  const phone=config.accounts[0].phone;await accounts.monitorTick();assert.equal(checks,1);
+  fail=true;assert.throws(()=>accounts.archive(phone,true),/disk write failed/);
+  await accounts.monitorTick();assert.equal(checks,2);
+  assert.throws(()=>accounts.deleteAccount(phone),/disk write failed/);
+  await accounts.monitorTick();assert.equal(checks,3);assert.equal(accounts.gatewayMonitor(phone).state,'WORKING');
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
