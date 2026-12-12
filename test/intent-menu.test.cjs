@@ -49,3 +49,16 @@ test('real reception sends directory once and follows its selection without misc
   assert.deepEqual(calls.filter(c=>c.to===phone).slice(1).map(c=>c.text),['Thank you.\n\nWhich product?','How many?','Our team will follow up.']);
  }finally{s.close();}
 });
+
+test('simulation and reception collect product plus quantity in one customer answer',async()=>{
+ const input='5 MP 4 nos',turns=simulate(rules,['buy',input]);
+ assert.equal(turns[1].state,'handoff');assert.deepEqual(turns[1].fields,[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);
+ const calls=[],phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  for(const [i,text] of ['buy',input].entries()){s.enqueue([{id:'combined'+i,from:phone,name:'Customer',text,timestamp:clock}]);await settle();}
+  assert.deepEqual(calls,['Thank you.\n\nWhich product?','Our team will follow up.']);
+  const c=s.summary().contacts[0];assert.equal(c.paused,1);assert.equal(c.completed,1);assert.deepEqual(JSON.parse(c.fields),turns[1].fields);
+ }finally{s.close();}
+});

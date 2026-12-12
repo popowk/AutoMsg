@@ -30,3 +30,31 @@ test('quantity steps accept clear unit expressions without guessing specificatio
   const result=advance(r,b.state,input,3000);assert.equal(result.invalid,true,input);
  }
 });
+
+test('quantity steps distinguish CCTV specifications from explicit unit counts',()=>{
+ const r=rules[0],a=start(r,1000,'12345'),b=advance(r,a.state,'1',2000);
+ for(const [input,value] of [['5 MP 4 nos','4'],['16CH NVR 2 pcs','2'],['JVS-N47-AOR 12 units','12'],['4G solar camera 3 sets','3'],['５ MP ４ nos.','4']]){
+  const out=advance(r,b.state,input,3000);assert.equal(out.done,true,input);assert.equal(out.fields[1].value,value,input);
+ }
+ for(const input of ['5 MP','16CH NVR','NVR 10-20 pcs','NVR 10.5 pcs','2 pcs 4 pcs','NVR and DVR 2 pcs','USD 100 pcs','not 4 pcs','NVR 0 pcs','NVR 4 pcs or 6 pcs']){
+  const out=advance(r,b.state,input,3000);assert.equal(out.invalid,true,input);
+ }
+ const other={...r,steps:[{field:'channels',question:'How many channels?',type:'number'}]};
+ assert.equal(advance(other,start(other,1000,'12345').state,'16CH NVR 2 pcs',2000).invalid,true);
+});
+test('adjacent named product and quantity fields collect a clear combined answer only',()=>{
+ const r={...rules[0],steps:[{field:'product',type:'text',question:'Product?'},{field:'quantity',type:'number',question:'Quantity?'},{field:'country',type:'text',question:'Country?'}]};
+ const initial=start(r,1000,'12345');
+ const next=advance(r,initial.state,'16CH NVR 2 pcs',2000);
+ assert.equal(next.reply,'Country?');assert.equal(next.state.index,2);assert.deepEqual(next.fields,[{field:'product',value:'16CH NVR'},{field:'quantity',value:'2'}]);
+ const finished=advance(r,next.state,'Malaysia',3000);assert.equal(finished.done,true);assert.equal(finished.fields[2].value,'Malaysia');
+ const unclear=advance(r,initial.state,'Camera 2 pcs and NVR 4 pcs',2000);assert.equal(unclear.state.index,1);assert.equal(unclear.fields.length,1);
+ const r2={...r,steps:r.steps.slice(0,2)};const complete=advance(r2,start(r2,1000,'12345').state,'5 MP 4 nos',2000);
+ assert.equal(complete.done,true);assert.equal(complete.handoff,true);assert.deepEqual(complete.fields,[{field:'product',value:'5 MP'},{field:'quantity',value:'4'}]);
+});
+test('invalid flow answer uses the previously detected language while retaining configured question',()=>{
+ const r=rules[0],initial=start(r,1000,'12345');
+ const out=advance(r,{...initial.state,lang:'zh'},'unknown',2000);
+ assert.equal(out.reply,'请提供有效的答案。\nProduct?\n1. Camera\n2. NVR');
+ assert.equal(out.state.index,0);
+});
