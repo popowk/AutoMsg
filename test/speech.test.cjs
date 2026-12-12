@@ -132,3 +132,13 @@ test('unchanged speech configuration preserves pending transcript across update 
   draining=false;s.recover();await settle(s);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);assert.equal(s.conversation(phone).inbound[0].state,'sent');
  }finally{s.close();}
 });
+
+test('manual transcription after text guidance preserves original reply and never sends again',async()=>{
+ let current=null;const {s,calls}=setup({speech:()=>current});
+ try{
+  s.enqueue([message]);await settle(s);
+  const original=s.conversation(phone).inbound[0];assert.equal(original.state,'sent');assert.equal(original.intent,'语音引导');assert.equal(calls.recognition,0);
+  current=cfg;await s.retryVoice(phone,message.id);await settle(s);
+  const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'sent');assert.equal(row.reply,original.reply);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);
+ }finally{s.close();}
+});
