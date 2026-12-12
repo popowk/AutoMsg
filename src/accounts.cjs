@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs');
 const gateway=require('./gateway.cjs');
+const {discardBody}=require('./inbound-media.cjs');
 const {createMonitor}=require('./gateway-monitor.cjs');
 const {mediaIds}=require('./rules.cjs');
 const {createNative}=require('./native.cjs');
@@ -227,8 +228,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     try{
       if(a.kind==='native')return native.status(phone);
       if(a.kind==='gateway')return gateway.status(a.gateway,fetchImpl);
-      const r=await accountFetch(phone,'https://graph.facebook.com/'+a.version+'/'+a.phone+'?fields=id,display_phone_number,verified_name',{headers:{Authorization:'Bearer '+a.token},signal:AbortSignal.timeout(10000)});
-      if(!r.ok)return {ok:false,status:r.status};const d=await r.json();
+      const r=await accountFetch(phone,'https://graph.facebook.com/'+a.version+'/'+a.phone+'?fields=id,display_phone_number,verified_name',{headers:{Authorization:'Bearer '+a.token},redirect:'error',signal:AbortSignal.timeout(10000)});
+      if(!r.ok){await discardBody(r);return {ok:false,status:r.status};}const d=await r.json();
       return {ok:String(d.id)===a.phone,name:d.verified_name||'',number:d.display_phone_number||''};
     }catch{return {ok:false,status:0};}
   }

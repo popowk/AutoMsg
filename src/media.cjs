@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const {statement}=require('./sql.cjs');
+const {discardBody}=require('./inbound-media.cjs');
 const MAX=16*1024*1024;
 const formats={
  'image/jpeg':{kind:'image',max:5*1024*1024,ext:'.jpg',check:b=>b.length>=3&&b[0]===255&&b[1]===216&&b[2]===255},
@@ -32,8 +33,8 @@ async function messagePayload({settings,phone,text,asset,fetchImpl}){
  if(!asset)return {...base,type:'text',text:{body:text}};
  if(text.length>1024)throw Error('附件说明不能超过 1024 字符');
  const form=new FormData();form.set('messaging_product','whatsapp');form.set('type',asset.mime);form.set('file',new Blob([asset.data],{type:asset.mime}),asset.name);
- const res=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/media',{method:'POST',headers:{Authorization:'Bearer '+settings.token},body:form,signal:AbortSignal.timeout(60000)});
- if(!res.ok)throw Error('素材上传失败 HTTP '+res.status);
+ const res=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/media',{method:'POST',headers:{Authorization:'Bearer '+settings.token},body:form,redirect:'error',signal:AbortSignal.timeout(60000)});
+ if(!res.ok){await discardBody(res);throw Error('素材上传失败 HTTP '+res.status);}
  const data=await res.json();if(typeof data.id!=='string'||!data.id)throw Error('素材上传未返回 ID');
  const item={id:data.id};if(text.trim())item.caption=text;if(asset.kind==='document')item.filename=asset.name;
  return {...base,type:asset.kind,[asset.kind]:item};
@@ -46,8 +47,8 @@ async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
  }
  const payload=await messagePayload({settings,phone,text,asset,fetchImpl});
  if(!canSend())return {cancelled:true};
- const response=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+settings.token,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
- if(!response.ok)return {ok:false,status:response.status};
+ const response=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+settings.token,'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!response.ok){await discardBody(response);return {ok:false,status:response.status};}
  const value=await response.json();return {ok:true,id:value?.messages?.[0]?.id||''};
 }
 module.exports={MAX,createMedia,messagePayload,deliver};
