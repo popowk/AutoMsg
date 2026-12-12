@@ -1,0 +1,27 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const read=file=>fs.readFileSync(path.join(__dirname,'../.github/workflows',file),'utf8').replace(/\r\n/g,'\n');
+test('both native jobs consume the same CI dependency artifact and publish pins a tested graph before release',()=>{
+ const y=read('build.yml');
+ assert.match(y,/mac:\n    needs: dependencies/);assert.match(y,/windows:\n    needs: dependencies/);
+ assert.equal((y.match(/name: dependency-lock/g)||[]).length,4);
+ assert.equal((y.match(/npm ci --no-audit --no-fund --prefer-offline/g)||[]).length,2);
+ const publish=y.slice(y.indexOf('  publish:'));
+ assert.match(publish,/needs: \[mac, windows\]/);assert.match(publish,/github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
+ assert.match(publish,/git cat-file -e HEAD:package-lock\.json/);
+ assert.match(publish,/git diff --cached --name-only/);assert.match(publish,/git push origin HEAD:refs\/heads\/main/);
+ assert.doesNotMatch(publish,/git push[^\n]*--force/);
+ assert.match(publish,/gh workflow run build\.yml --repo "\$GITHUB_REPOSITORY" --ref main/);
+ assert.match(publish,/if: steps\.pin_lock\.outputs\.publish == 'true'\n        id: publish/);
+});
+test('trusted merge workflow cannot execute PR content and requires the exact owner head and tested base',()=>{
+ const y=read('merge-verified.yml');
+ for(const s of ['.actor.login == $owner','.user.login == $owner','.head.repo.full_name == $repo','.head.sha == $head','.base.ref == "main"','--match-head-commit "$head"','Both native builds must succeed','Main advanced since the tested merge base'])assert.ok(y.includes(s),s);
+ assert.doesNotMatch(y,/actions\/checkout|actions\/download-artifact|--admin/);
+});
+test('release reconciliation dispatches only missing main builds, not a loop on prior failures',()=>{
+ const y=read('reconcile-release.yml');
+ assert.match(y,/head_sha=\$head/);assert.match(y,/\.head_branch == "main"/);assert.match(y,/\.event == "push" or \.event == "workflow_dispatch"/);
+ assert.match(y,/do not duplicate or endlessly retry a failed build/);assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
+ assert.doesNotMatch(y,/contents: write|git push|gh pr merge/);
+});

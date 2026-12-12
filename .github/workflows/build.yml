@@ -11,7 +11,30 @@ concurrency:
   group: automsg-build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Resolve shared npm lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f package-lock.json ]]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
+          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock
+          path: package-lock.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
   mac:
+    needs: dependencies
     runs-on: macos-15
     outputs:
       notarized: ${{ steps.package.outputs.notarized }}
@@ -26,15 +49,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
+      - run: npm ci --no-audit --no-fund --prefer-offline
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
@@ -51,8 +78,10 @@ jobs:
           name: mac-lite-build
           path: dist-lite/*.zip
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
   windows:
+    needs: dependencies
     runs-on: windows-2025
     outputs:
       signed: ${{ steps.package.outputs.signed }}
@@ -64,15 +93,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
           path: ~/AppData/Local/npm-cache
-          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package.json') }}
+          key: automsg-npm-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node24-
+      - run: npm ci --no-audit --no-fund --prefer-offline
       - run: node scripts/build-version.cjs
-      - run: npm install --no-audit --no-fund --prefer-offline
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
@@ -87,6 +120,7 @@ jobs:
           name: win-lite-build
           path: dist-lite/*.zip
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
   publish:
     needs: [mac, windows]
@@ -95,18 +129,52 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/build-version.cjs
       - uses: actions/download-artifact@v4
+        with:
+          name: dependency-lock
+          path: .
+      - name: Pin the tested dependency lock on first main build
+        id: pin_lock
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
+            echo "Main advanced; skip outdated publication."
+            exit 0
+          fi
+          if git cat-file -e HEAD:package-lock.json 2>/dev/null; then
+            git diff --exit-code -- package-lock.json
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- package-lock.json
+          test "$(git diff --cached --name-only)" = package-lock.json
+          git commit -m 'Pin CI-tested npm dependency lock'
+          # Fast-forward only: never overwrite new commits or bypass branch protection.
+          git push origin HEAD:refs/heads/main
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - run: node scripts/build-version.cjs
+        if: steps.pin_lock.outputs.publish == 'true'
+      - uses: actions/download-artifact@v4
+        if: steps.pin_lock.outputs.publish == 'true'
         with:
           path: release
           pattern: '*-lite-build'
           merge-multiple: true
       - name: Publish native Lite release only
+        if: steps.pin_lock.outputs.publish == 'true'
         id: publish
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
