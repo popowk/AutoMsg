@@ -11,10 +11,10 @@ function simulate(rules,messages){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
-  const {rule,plan}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation'})||{};
+  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation'})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

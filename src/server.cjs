@@ -354,9 +354,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,text,id,mediaId}=await body(req);
+        const {phone,text,id,mediaId,takeover}=await body(req);
+        if(takeover!==undefined&&typeof takeover!=='boolean')return json(res,400,{error:'无效消息',rejected:true});
         if(manualRecovery.cancelled(id))return json(res,409,{error:'旧发送请求已取消，请重新发起',rejected:true});
-        try{return ok(await service().manualReply(phone,text,id,mediaId));}
+        try{return ok(await service().manualReply(phone,text,id,mediaId,takeover===true));}
         catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
       }
       if(method==='POST'&&route==='/api/pause'){
