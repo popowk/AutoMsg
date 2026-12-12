@@ -8,12 +8,13 @@ test('inbox discards a response for an outdated search and schedules the current
  const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(){');
  const setup=new Function('controls','requests','deferred',`
-  let account='A',selectedCustomer='',page=1,refreshing=false,refreshAgain=false,epoch=0,scheduled=0;
+  let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
+  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
   const $=id=>{if(!Object.hasOwn(controls,id))throw Error('Stale request tried rendering '+id);return controls[id];};
   const api=(name,data,query)=>{const d=deferred();requests.push({...d,query});return d.promise;};
   const scheduleRefresh=()=>scheduled++;
   ${code}
-  return {loadInbox,select:id=>selectedCustomer=id,get:()=>({page,scheduled,refreshing})};
+  return {loadInbox,select:id=>selectedCustomer=id,get:()=>({page,scheduled,refreshing:!!inboxFlight})};
  `);
  const h=setup(controls,requests,deferred),p=h.loadInbox();controls['customer-search'].value='new';requests[0].resolve({});await p;assert.deepEqual(h.get(),{page:1,scheduled:1,refreshing:false});
  const p2=h.loadInbox();h.select('lid:123456');requests[1].resolve({});await p2;assert.equal(h.get().scheduled,2);
@@ -22,11 +23,12 @@ test('empty last page automatically moves back without rendering the empty resul
  const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(){');
  const setup=new Function('controls','requests','deferred',`
-  let account='A',selectedCustomer='',page=2,refreshing=false,refreshAgain=false,epoch=0,scheduled=0;
+  let account='A',revision=0,selectedCustomer='',page=2,scheduled=0;
+  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
   const $=id=>{if(!Object.hasOwn(controls,id))throw Error('Empty page tried rendering '+id);return controls[id];};
   const api=()=>{const d=deferred();requests.push(d);return d.promise;};const scheduleRefresh=()=>scheduled++;
   ${code}
-  return {loadInbox,get:()=>({page,scheduled,refreshing})};
+  return {loadInbox,get:()=>({page,scheduled,refreshing:!!inboxFlight})};
  `);
  const h=setup(controls,requests,deferred),p=h.loadInbox();requests[0].resolve({contacts:[]});await p;assert.deepEqual(h.get(),{page:1,scheduled:1,refreshing:false});
 });
@@ -208,4 +210,25 @@ test('global manual reconciliation releases only requested IDs actually confirme
  assert.deepEqual([...h.manualPendingIds],[b,other]);
  assert.throws(()=>h.releaseMissingManualIds([b],null),/响应异常/);
  assert.deepEqual([...h.manualPendingIds],[b,other]);
+});
+
+test('new account revision starts a fresh inbox read and old flight cannot clear it',async()=>{
+ const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const code=extract('function inboxQuery(){','async function loadConversation(){');
+ const h=new Function('requests','controls','deferred',`
+  let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
+  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
+  const $=id=>{if(!Object.hasOwn(controls,id))throw Error('Stale read rendered '+id);return controls[id];};
+  const api=(name,data,query,scope)=>{const d=deferred();requests.push({...d,scope});return d.promise;};
+  const scheduleRefresh=()=>scheduled++;
+  ${code}
+  return {loadInbox,select:id=>{account=id;revision++;},flight:()=>inboxFlight?.scope,scheduled:()=>scheduled};
+ `)(requests,controls,deferred);
+ const a=h.loadInbox();assert.equal(h.loadInbox(),a);assert.equal(requests.length,1);
+ h.select('B');const b=h.loadInbox();assert.equal(requests.length,2);assert.equal(requests[1].scope,'B');
+ requests[0].resolve({});await a;assert.deepEqual(h.flight(),{account:'B',revision:1});assert.equal(h.scheduled(),0);
+ h.select('B');const c=h.loadInbox();assert.equal(requests.length,3);
+ requests[1].resolve({});await b;assert.deepEqual(h.flight(),{account:'B',revision:2});
+ controls['customer-search'].value='changed';requests[2].resolve({});await c;
+ assert.equal(h.flight(),undefined);assert.equal(h.scheduled(),1);
 });

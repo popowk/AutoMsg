@@ -3,12 +3,13 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8').replace(/\r\n/g,'\n');
 const extract=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
 test('superseded QR responses cannot restore a hidden or old-account image',async()=>{
- const code=extract('function clearQR(){','function resetPreview(){');
+ const code=extract('async function fetchPreviewBlob(','function resetPreview(){');
  const h=new Function(`
  let account='A',revision=0,qrController=null,qrURL='',monitorRequest=0,requests=[],revoked=[],panel='accounts',counter=0,monitors=[];
  const image={hidden:true,src:'',removeAttribute(){this.src='';}},controls={'gateway-qr-image':image,'gateway-controls':{hidden:false},'wa-kind':{value:'native'},'gateway-state':{},'gateway-qr':{}};
  const $=id=>controls[id],snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel,document={visibilityState:'visible'},action=fn=>fn;
  class AbortController{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}}
+ const AbortSignal={timeout:()=>({aborted:false}),any:signals=>signals[0]};
  const URL={createObjectURL:()=>String(++counter),revokeObjectURL:v=>revoked.push(v)},URLSearchParams=class{constructor(v){this.v=v;}toString(){return this.v.account;}};
  const fetch=(url,options)=>new Promise(resolve=>requests.push({url,signal:options.signal,resolve}));
  const api=()=>new Promise(resolve=>monitors.push(resolve)),connectionState=v=>v,beijingTime=v=>v;
@@ -63,4 +64,32 @@ test('update acceptance does not clear edits or reply drafts before restart',asy
   return {confirmInstall,stats:()=>({dirty,profileDirty,text:controls['manual-text'].value,media:controls['manual-media'].value,watch,disabled:controls['apply-update'].disabled})};
  `)();
  await h.confirmInstall();assert.deepEqual(h.stats(),{dirty:true,profileDirty:true,text:'draft',media:'asset',watch:1,disabled:false});
+});
+
+test('preview reads share cancellation, timeout and unused-response cleanup',async()=>{
+ const code=extract('async function fetchPreviewBlob(','function clearQR(){');
+ const h=new Function(`
+  let deadline,signal,resolve,reject,cancelled=0;
+  const AbortSignal={timeout:ms=>(deadline={aborted:false,ms}),any:signals=>(signal={get aborted(){return signals.some(s=>s.aborted);}})};
+  const fetch=()=>new Promise((r,j)=>{resolve=r;reject=j;});
+  ${code}
+  return {read:fetchPreviewBlob,timeout:()=>{deadline.aborted=true;reject(Error('abort'));},fail:()=>resolve({ok:false,body:{cancel:async()=>{cancelled++;}}}),late:()=>resolve({ok:true,blob:async()=>({})}),deadline:()=>deadline,cancelled:()=>cancelled};
+ `)();
+ const controller={signal:{aborted:false}};
+ const first=h.read('/qr',controller,20000,'QR unavailable');assert.equal(h.deadline().ms,20000);
+ h.timeout();await assert.rejects(first,/读取超时/);
+ const second=h.read('/file',controller,90000,'Attachment unavailable');assert.equal(h.deadline().ms,90000);
+ h.fail();await assert.rejects(second,/Attachment unavailable/);assert.equal(h.cancelled(),1);
+ const third=h.read('/qr',controller,20000,'QR unavailable');controller.signal.aborted=true;h.late();await assert.rejects(third,/读取已取消/);
+});
+test('switching panels cancels pending attachment previews',()=>{
+ const code=extract('function tab(name){',"for(const b of document.querySelectorAll('[data-tab]'))b.onclick");
+ const h=new Function(`
+  let panel='inbox',resets=0;
+  const activePanel=()=>panel,resetPreview=()=>resets++,clearQR=()=>{},armPoll=()=>{},$=()=>({hidden:true});
+  const document={querySelectorAll:()=>[],querySelector:()=>null};
+  ${code}
+  return {tab,resetCount:()=>resets};
+ `)();
+ h.tab('inbox');assert.equal(h.resetCount(),0);h.tab('overview');assert.equal(h.resetCount(),1);
 });

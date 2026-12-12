@@ -3,13 +3,14 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
 const extract=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
 function setup(){
- const code=extract('function resetPreview(){','async function loadBackups(');
+ const code=extract('async function fetchPreviewBlob(','function clearQR(){')+extract('function resetPreview(){','async function loadBackups(');
  return new Function(`
   let previewController=null,previewURL='',account='A',revision=0,panel='media',seq=0;
   const requests=[],revoked=[],controls=new Map();
   const $=id=>{if(!controls.has(id))controls.set(id,{open:false,textContent:'',children:[],replaceChildren(){this.children=[];},append(el){this.children.push(el);},showModal(){if(this.open)throw Error('already open');this.open=true;},close(){this.open=false;}});return controls.get(id);};
   const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel;
   class AbortController{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}}
+  const AbortSignal={timeout:()=>({aborted:false}),any:signals=>({get aborted(){return signals.some(s=>s.aborted);}})};
   const fetch=(url,opt)=>new Promise(resolve=>requests.push({url,signal:opt.signal,resolve}));
   const URL={createObjectURL:()=>('blob:'+ ++seq),revokeObjectURL:url=>revoked.push(url)};
   const document={createElement:tag=>({tagName:tag.toUpperCase()})};
