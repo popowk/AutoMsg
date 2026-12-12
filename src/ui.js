@@ -8,9 +8,21 @@ const isCurrent=s=>s.account===account&&s.revision===accountRevision;
 let setup=false,rules=[],account='',dirty=false,refreshing=false,selectedCustomer='',epoch=0,page=1,profileDirty=false,profilePhone='',mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,refreshAgain=false,archivedAccount=false;
 async function api(path,data,params={},scope=account){
   const query=new URLSearchParams(params);if(scope)query.set('account',scope);
-  const response=await fetch('/api/'+path+'?'+query,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  const value=await response.json();
-  if(!response.ok){const err=Error(value.error||'请求失败');if(path==='reply'&&value.rejected===true)err.replyRejected=true;throw err;}
+  const write=data!==undefined;
+  // Speech may spend 60s queued, 45s downloading and 45s recognizing.
+  // Never retry a mutation merely because its response did not arrive.
+  const signal=AbortSignal.timeout(write?180000:30000);
+  let response,value;
+  try{
+    response=await fetch('/api/'+path+'?'+query,write?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal}:{signal});
+    value=await response.json();
+  }catch{
+    if(signal.aborted)throw Error(write?'等待响应超时，操作结果未确认，请核对后再试':'请求超时，请稍后刷新');
+    if(response)throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
+    throw Error(write?'连接中断，操作结果未确认，请核对后再试':'连接中断，请检查服务后刷新');
+  }
+  if(!response.ok){const err=Error(value?.error||(response.status===401?'登录已过期，请重新登录':'请求失败（HTTP '+response.status+'）'));if(path==='reply'&&value?.rejected===true)err.replyRejected=true;throw err;}
+  if(!value||typeof value!=='object')throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
   return value;
 }
 // Global settings and application health must not depend on a selected WhatsApp account.
