@@ -3,7 +3,8 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
-const {routeIntent}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage}=require('./intent-menu.cjs');
+const {imageAsset,classifyImage,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
@@ -26,7 +27,7 @@ function extract(payload,phone){
       const name=(v.contacts||[]).find(c=>c.wa_id===m.from)?.profile?.name||m.from;
       const body=m.type==='text'?m.text?.body:m.type==='interactive'?(m.interactive?.button_reply?.title||m.interactive?.list_reply?.title):'';
       const attachment=metadata(m);
-      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:typeof body==='string'?body.slice(0,8192):'',timestamp:Number(m.timestamp)*1000||0,phoneNumber:digits(m.from),referral:referral(m.referral),...(attachment?{attachment}: {})});
+      result.push({id:m.id,from:m.from,name:String(name).slice(0,200),text:(typeof body==='string'?body:attachment?.kind==='image'?attachment.caption:'').slice(0,8192),timestamp:Number(m.timestamp)*1000||0,phoneNumber:digits(m.from),referral:referral(m.referral),...(attachment?{attachment}: {})});
     }
   }return result;
 }
@@ -37,7 +38,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getVision=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
@@ -136,6 +137,31 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     finally{active.delete(phone);if(!closed){void drain().catch(()=>{});void notify().catch(()=>{});}finish();}
   }
   function processIncoming(m,s){
+    const image=imageAsset(m.attachment);
+    if(image){
+      // Recover captions from adapters that store them separately.
+      const caption=(m.body||image.caption||'').trim();
+      if(caption!==m.body&&caption)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
+      m={...m,body:caption.slice(0,8192)};
+      const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
+      const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
+      const options={state,clock:now(),account:s?.phone};
+      if(!vision?.enabled||image.vision||!s?.enabled||s.archived||!customer||customer.paused||customer.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>=86400000||imageTextRoute(matcher(),m.body,options)||/^(stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/i.test(m.body))return processMessage(m,s);
+      return (async()=>{
+        const allowed=()=>!closed&&!isDraining()&&getVision()===vision&&getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
+        let analysis={category:'unknown',model:'',description:'',status:'failed'};
+        try{
+          analysis=await withVisionSlot(async()=>{if(!allowed())throw Error('识别已取消');const asset=await downloadAsset(image,s);if(!allowed())throw Error('识别已取消');return {...await classifyImage(vision,asset,fetchImpl),status:'ok'};});
+        }catch{}
+        if(closed)return;
+        if(!allowed())analysis={category:'unknown',model:'',description:'',status:'skipped'};
+        const attachment=JSON.stringify({...image,vision:analysis});
+        statement(db,"UPDATE messages SET attachment=? WHERE id=? AND state='pending'").run(attachment,m.id);
+        onChange();
+        if(isDraining())return;
+        return processMessage({...m,attachment},getSettings());
+      })();
+    }
     const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?audioAsset(m.attachment):null;
     if(!asset)return processMessage(m,s);
     if(!m.received||m.received>now()+60000||now()-m.received>=86400000){update.run('expired','','','','',m.id);onChange();return;}
@@ -168,12 +194,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){statement(db,'UPDATE contacts SET opted_out=1,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_out');return;}
         if(/^(start|subscribe|重新订阅)$/i.test(m.body.trim())&&c.opted_out){statement(db,'UPDATE contacts SET opted_out=0,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_in');return;}
         if(c.opted_out){set('opted_out_hold');return;}
-        if(!m.body){set('unsupported');return;}
+        const image=imageAsset(m.attachment);
+        if(!m.body&&!image){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
         const first=!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND rowid<?)) LIMIT 1').get(m.phone,m.received,m.received,m.seq);
-        const route=routeIntent(rules,m.body,{state,first,clock:now(),account:s?.phone});
+        const options={state,first,clock:now(),account:s?.phone};
+        const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{};
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!plan.menu&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
