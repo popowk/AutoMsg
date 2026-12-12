@@ -9,7 +9,7 @@ const shared=[source('src/engine-loader.cjs'),source('src/hot-update.cjs'),sourc
 const dependencies={...pkg.dependencies};delete dependencies['electron-updater'];
 const {graph}=require('./lite-dependencies.cjs');
 const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
-const compatibility=['lite',24,dependencies,graph(lock),source('scripts/lite-dependencies.cjs'),source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),source('lite/windows/Program.cs'),source('scripts/build-lite-win.ps1'),...shared];
+const compatibility=['lite',24,dependencies,graph(lock),source('scripts/lite-dependencies.cjs'),source('scripts/trim-lite.cjs'),source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),source('lite/windows/Program.cs'),source('scripts/build-lite-win.ps1'),...shared];
 const abi=crypto.createHash('sha256').update(JSON.stringify(compatibility)).digest('hex');
 const trust={abi,target};
 if(mode==='prepare'){

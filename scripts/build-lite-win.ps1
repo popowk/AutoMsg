@@ -25,6 +25,8 @@ try {
   npm ci --omit=dev --no-audit --no-fund --prefer-offline
   if ($LASTEXITCODE -ne 0) { throw 'Production dependency installation failed' }
 } finally { Pop-Location }
+node scripts/trim-lite.cjs (Join-Path $resources 'app')
+if ($LASTEXITCODE -ne 0) { throw 'Dependency resource trimming failed' }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path $csc)) { throw '.NET Framework compiler missing' }
 $exe = Join-Path $app 'AutoMsgLite.exe'
