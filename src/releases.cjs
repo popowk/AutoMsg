@@ -25,12 +25,12 @@ function createReleaseReader(fetchImpl=globalThis.fetch){
   const limit=2*1024*1024;
   if(!r.ok||!r.body||Number(r.headers?.get('content-length'))>limit){
    try{await r.body?.cancel?.();}catch{}
-   const error=Error('版本列表读取失败');if(!r.ok)error.status=r.status;throw error;
+   const error=Error(!r.ok?'Release HTTP '+r.status:!r.body?'Release response missing':'Release too large');if(!r.ok)error.status=r.status;throw error;
   }
   const chunks=[];let size=0;
-  for await(const chunk of r.body){size+=chunk.length;if(size>limit)throw Error('版本列表过大');chunks.push(Buffer.from(chunk));}
+  for await(const chunk of r.body){size+=chunk.length;if(size>limit)throw Error('Release too large');chunks.push(Buffer.from(chunk));}
   const rows=JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
-  if(!Array.isArray(rows))throw Error('版本列表格式异常');
+  if(!Array.isArray(rows))throw Error('Invalid release list');
   return rows;
  }
  return ()=>pending||=(Promise.resolve().then(read).finally(()=>{pending=null;}));
