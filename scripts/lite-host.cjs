@@ -42,7 +42,7 @@ function claim(root){
  let released=false;
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
 }
-async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{}}){
+async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{},loadNative=nativeLoader}){
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
@@ -107,13 +107,15 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  try{
   key=providedKey?Buffer.from(providedKey):readKey(keyFile,root);
   if(key.length!==32)throw Error('需要 32 字节加密密钥');
-  await nativeLoader();
+  // Load the engine on demand during ordinary startup. Package self-test and
+  // trial boot still verify the engine before accepting an updated runtime.
   if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true,readRows:readReleaseRows});
   for(;;){
    boot=hot?.boot()||{version:installed,dir:null,trial:false};
    try{
+    if(boot.trial)await loadNative();
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;
@@ -133,6 +135,7 @@ async function selfTest(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-test-')),root=path.join(temp,'data'),keyFile=path.join(temp,'key');let host;
  try{
   fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600});
+  await nativeLoader();
   host=await start({root,keyFile,port:0});
   const res=await fetch(host.url+'/api/auth',{signal:AbortSignal.timeout(5000)});
   if(!res.ok||typeof (await res.json()).configured!=='boolean')throw Error('Lite health check failed');
