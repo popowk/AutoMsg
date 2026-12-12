@@ -103,17 +103,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // JSON avoids spreadsheet formula injection and includes complete records.
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all().map(attribution);
  }
- function stats(){
-  const entries=Object.entries(periods(now()));
+ function readStats(clock){
+  const ranges=periods(clock),entries=Object.entries(ranges);
   const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
   const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'").join(' UNION ALL ');
   const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
   const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
   const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
-  return Object.fromEntries(messages.map(row=>[row.period,{
+  const value=Object.fromEntries(messages.map(row=>[row.period,{
    messages:row.messages,customers:row.customers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
   }]));
+  // Incoming timestamps may be slightly ahead of the local clock. Invalidate
+  // exactly when the next stored future message becomes eligible, or at the
+  // next Beijing midnight, even if no SQL write occurs.
+  const next=statement(db,"SELECT MIN(t) AS next FROM (SELECT MIN(received) AS t FROM messages WHERE received>? UNION ALL SELECT MIN(created) AS t FROM outgoing WHERE state='sent' AND created>?)").get(clock,clock).next;
+  return {value,clock,until:Math.min(ranges.today[0]+86400000,next??Infinity)};
  }
+ const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ function stats(){return structuredClone(statsSnapshot(now()).value);}
  async function reply(phone,text,id,mediaId='',takeover=false){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);

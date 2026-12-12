@@ -18,10 +18,10 @@ test('manual reply requires pause and deduplicates; stats and customer search',a
 
 test('statistics preserve all six period results using two indexed UNION queries',()=>{
  const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
- const raw=new DatabaseSync(':memory:'),prepared=[];
+ const raw=new DatabaseSync(':memory:'),prepared=[];let aggregateReads=0,time=clock;
  raw.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0)');
- const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{if(/FROM messages WHERE received>=\?/.test(sql)||/FROM outgoing WHERE created>=\?/.test(sql))prepared.push(sql);return target.prepare(sql);};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
- const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+ const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const aggregate=/FROM messages WHERE received>=\?/.test(sql)||/FROM outgoing WHERE created>=\?/.test(sql);const stmt=target.prepare(sql);if(!aggregate)return stmt;prepared.push(sql);return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all')return (...args)=>{aggregateReads++;return v.apply(s,args);};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+ const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>time,media:{get:()=>null}});
  try{
   const ranges=periods(clock),insert=raw.prepare('INSERT INTO messages(id,phone,received,state) VALUES(?,?,?,?)');
   const samples=[
@@ -39,6 +39,12 @@ test('statistics preserve all six period results using two indexed UNION queries
    expected[key]={...m,manual:o.total};
   }
   prepared.length=0;const actual=Object.fromEntries(Object.entries(wb.stats()).map(([key,row])=>[key,{...row}]));assert.deepEqual(actual,expected);assert.equal(prepared.length,2); // One indexed UNION query per table.
+  assert.equal(aggregateReads,2);
+  const cached=wb.stats();cached.all.messages=999;assert.equal(wb.stats().all.messages,expected.all.messages);assert.equal(aggregateReads,2);
+  time=clock+1;assert.equal(wb.stats().all.messages,expected.all.messages+1);assert.equal(aggregateReads,4);
+  insert.run('g','333',clock+1,'sent');assert.equal(wb.stats().all.messages,expected.all.messages+2);assert.equal(aggregateReads,6);
+  time=clock;assert.equal(wb.stats().all.messages,expected.all.messages);assert.equal(aggregateReads,8);
+  time=ranges.today[0]+86400000;assert.equal(wb.stats().today.messages,0);assert.equal(aggregateReads,10);
  }finally{raw.close();}
 });
 
@@ -140,4 +146,19 @@ test('compact SQL preserves bounded media metadata, recognition, call kinds and 
   assert.deepEqual(compact['invalid-fields'],{name:'attachment',caption:'',kind:'video'});
   const full=s.conversation(phone).inbound.find(m=>m.id==='image');assert.equal(JSON.parse(full.attachment).raw.length,250000);
  }finally{s.close();}
+});
+
+test('statistics cache observes external commits and never retains rolled-back results',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-stats-cache-')),file=path.join(root,'test.sqlite'),clock=1800000000000;
+ const db=new DatabaseSync(file),other=new DatabaseSync(file);
+ try{
+  db.exec("CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0); CREATE INDEX by_received ON messages(received)");
+  const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+  assert.equal(wb.stats().all.messages,0);
+  other.prepare("INSERT INTO messages(id,phone,received,state) VALUES('ext','12345',?,'sent')").run(clock);
+  assert.equal(wb.stats().all.messages,1);
+  db.exec('BEGIN');db.prepare("INSERT INTO messages(id,phone,received,state) VALUES('trial','12345',?,'failed')").run(clock);
+  assert.equal(wb.stats().all.messages,2);db.exec('ROLLBACK');assert.equal(wb.stats().all.messages,1);
+ }finally{other.close();db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
