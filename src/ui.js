@@ -738,6 +738,7 @@ async function portableRequest(path,body,scope='',binary=true){
   value=response.ok&&path==='portable-export'?await response.blob():await response.json();
  }catch{throw Error(signal.aborted?'备份操作超时，结果未确认，请核对后再试':'连接或响应异常，备份操作结果未确认，请核对后再试');}
  if(!response.ok)throw Error(value?.error||'备份操作失败（HTTP '+response.status+'）');
+ if(path!=='portable-export'&&(!value||typeof value!=='object'||!Number.isInteger(value.inserted)||!Number.isInteger(value.addedRules)||(path==='portable-import-new'&&typeof value.phone!=='string')))throw Error('备份响应异常，结果未确认，请核对后再试');
  return value;
 }
 function portableBody(file,password){
@@ -754,7 +755,7 @@ async function importPortable(createNew){
  const current=snapshot(),input=$(createNew?'migration-file':'portable-file'),secret=$(createNew?'migration-password':'portable-password'),file=input.files[0],original=secret.value,password=new TextEncoder().encode(original);
  try{
   if(!file||file.size>64*1024*1024||password.length<8||password.length>1024||(!createNew&&(!current.account||!archivedAccount)))throw Error(createNew?'请选择有效备份文件及密码':'请选择空白停用账号、有效备份文件及密码');
-  if(createNew&&hasUnsavedWork()&&!confirm('未保存的修改将丢失，继续？'))return;
+  if(!createNew&&hasUnsavedWork())throw Error('请先保存当前修改，再导入备份');
   if(!confirm(createNew?'新建停用账号并导入历史资料？不会迁移登录凭据或自动回复历史消息。':'确认备份来自同一 WhatsApp 账号？仅导入空白停用账号，所有恢复规则默认停用。'))return;
   const result=await portableRequest(createNew?'portable-import-new':'portable-import',portableBody(file,password),createNew?'':current.account);
   if(isCurrent(current)){
