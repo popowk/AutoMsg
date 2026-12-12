@@ -75,3 +75,17 @@ test('optional vision does not fabricate customer text or directly start an inte
   s.enqueue([msg('blocked','222333444')]);await settle();assert.equal(downloads,2);assert.equal(calls.length,3);
  }finally{s.close();}
 });
+
+test('a burst of captionless pictures does not repeat visual recognition or directory replies',async()=>{
+ let downloads=0,models=0;const calls=[];
+ const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>{downloads++;return {data:png};}};
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getVision:()=>config,getRules:()=>rules,fetchImpl:async()=>{models++;return answer();}});
+ const msg={from:'123456789',name:'Customer',timestamp:clock,text:'',attachment:{provider:'native',kind:'image',mime:'image/png',name:'photo.png'}};
+ try{
+  service.enqueue([{...msg,id:'a'},{...msg,id:'b'},{...msg,id:'c'}]);
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(service.idle(),true);assert.equal(downloads,1);assert.equal(models,1);assert.equal(calls.length,1);
+  const rows=service.summary().messages;
+  assert.equal(rows.filter(x=>x.state==='sent').length,1);assert.equal(rows.filter(x=>x.state==='cooldown').length,2);
+ }finally{service.close();}
+});
