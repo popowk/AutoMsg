@@ -31,6 +31,13 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
  }
  function release(s){cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
  function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
+ // Deleted accounts must not leave session entries or active callbacks behind.
+ function forget(id){
+  const s=sessions.get(id);if(!s)return true;
+  if(s.busy)return false;
+  if(s.state!=='STOPPED'||s.socket||s.timer||s.watchdog||s.transport)stop(id);
+  sessions.delete(id);return true;
+ }
  function retry(id,s,epoch,code){
   s.state='RECONNECTING';const delay=code===515&&s.attempts===0?1000:Math.min(120000,2000*2**Math.min(s.attempts,6));s.attempts=Math.min(s.attempts+1,7);reconnect(id,s,epoch,delay);
  }
@@ -107,7 +114,7 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=get(id);return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
@@ -125,6 +132,6 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    },asset.mime,asset.name);
   }finally{s.busy--;}
  }
- return {start,stop,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);}};
+ return {start,stop,forget,action,qr,status,send,download,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
 }
 module.exports={createNative,parse,jid};
