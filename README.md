@@ -35,7 +35,7 @@ CI 统一生成或使用已有 npm 锁文件，作为 dependency-lock 构建附�
 
 GitHub Actions 双端测试、打包及解压后自检；main 自动发布。只有 Windows 正式签名和 Mac 公证均通过才发布正式版，否则为测试版。自动合并工作流仅接受本仓库所有者、automsg/ 或 feat/ 分支、双端成功且基于当前 main 的 PR，不绕过分支保护。使用 GitHub Actions 默认令牌合并后显式触发 main 构建；需仓库允许相应写权限。每30分钟检查当前 main 是否缺少发布构建，缺失时补触发；已存在的构建（包括失败任务）不反复重试。
 
-热更新在启动及每15分钟检查，校验 SHA-256、版本、渠道及 ABI；用户确认后等待业务空闲、安全重启，失败回退。无需额外业务包签名密钥，但 SHA-256 不验证发布者身份，请保护仓库权限。内核、原生壳和依赖图变化需完整安装包升级。可选 HTTPS 下载代理，GitHub API 仍直连。清理保留当前/latest、最近4个完整正式版和2个完整测试版，保留残缺历史包、未知标签及未合并分支。
+热更新在启动及每15分钟检查，校验 SHA-256、版本、渠道及 ABI；默认在无有效网页登录会话、业务空闲时自动安装（可在设置中关闭）；登录期间仍可手动确认。关闭网页但未退出登录时，会话有效期内不会自动重启。确认后等待业务空闲、安全重启，失败回退。无需额外业务包签名密钥，但 SHA-256 不验证发布者身份，请保护仓库权限。内核、原生壳和依赖图变化需完整安装包升级。可选 HTTPS 下载代理，GitHub API 仍直连。清理保留当前/latest、最近4个完整正式版和2个完整测试版，保留残缺历史包、未知标签及未合并分支。
 
 正式签名 Secrets：MAC_CSC_LINK、MAC_CSC_KEY_PASSWORD、APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID、WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD（CSC_LINK 为 Base64 P12/PFX）。可选 AUTOMSG_RELEASE_TOKEN 用于发布，需本仓库相应权限。不要提交密钥。
 
