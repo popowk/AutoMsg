@@ -28,15 +28,36 @@ function fingerprint(rule){return createHash('sha256').update(JSON.stringify([ru
 function question(step){
   return step.question+(step.type==='choice'?'\n'+step.choices.map((c,i)=>(i+1)+'. '+c).join('\n'):'');
 }
+// Accept a single explicit count after a narrowly recognized CCTV
+// product/specification. Never scan arbitrary prose for numbers.
+const quantityOnly=/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)?$/u;
+const productQuantity=/^(.+?)\s+(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)$/iu;
+const productToken=/^(?:\d{1,3}(?:mp|ch|channels?|兆像素)|(?:\d{1,2}k|4g|5g|wi-fi|wifi|poe|ip|ptz|cctv|aov|nvr|dvr|xvr|camera|cameras|cam|bullet|dome|turret|solar|wireless|outdoor|indoor|摄像机|摄像头|球机|枪机|录像机)|[a-z]{2,12}-[a-z0-9][a-z0-9-]{0,39})$/iu;
+function positiveQuantity(raw){
+ const n=Number(String(raw).replace(/,/g,''));
+ return Number.isSafeInteger(n)&&n>0?String(n):null;
+}
+function splitProductQuantity(body){
+ const input=String(body).normalize('NFKC').trim();
+ if(!input||input.length>200||/[\r\n]/.test(input))return null;
+ const m=input.match(productQuantity);if(!m)return null;
+ const product=m[1].trim();
+ // Merge "5 MP" and "16 CH" for validation only; preserve original spelling.
+ const tokens=product.replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').split(/\s+/);
+ if(tokens.length>8||!tokens.every(t=>productToken.test(t)))return null;
+ const quantity=positiveQuantity(m[2]);
+ return quantity?{product,quantity}:null;
+}
+const productField=s=>s?.type==='text'&&/^(?:product|product name|product model|model|specification|specifications|产品|产品名称|产品型号|型号|规格)$/u.test(normalize(s.field));
+const quantityField=s=>s?.type==='number'&&/^(?:qty|quantity|purchase quantity|order quantity|数量|采购数量|订购数量)$/u.test(normalize(s.field));
+const invalidCopy={en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
 function answer(step,body){
   const v=String(body).trim();
   if(!v||v.length>2000)return null;
   if(step.type==='number'){
-    // Accept a single positive integer with an optional common quantity unit.
-    // Never extract arbitrary digits from model names, prices, ranges or specs.
-    const n=normalize(v).match(/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)?$/u);
-    const value=n?Number(n[1].replace(/,/g,'')):0;
-    return Number.isSafeInteger(value)&&value>0?String(value):null;
+    const n=normalize(v).match(quantityOnly);
+    if(n)return positiveQuantity(n[1]);
+    return quantityField(step)?splitProductQuantity(v)?.quantity??null:null;
   }
   if(step.type==='choice'){
     if(/^\d{1,2}$/.test(v)&&step.choices[Number(v)-1])return step.choices[Number(v)-1];
@@ -50,11 +71,14 @@ function start(rule,clock,account){
 }
 function advance(rule,state,body,clock){
   if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
-  const step=rule.steps[state.index],value=answer(step,body);
-  if(value===null)return {reply:'Please provide a valid answer.\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
+  const step=rule.steps[state.index],nextStep=rule.steps[state.index+1];
+  const combined=productField(step)&&quantityField(nextStep)?splitProductQuantity(body):null;
+  const value=combined?combined.product:answer(step,body);
+  if(value===null)return {reply:(invalidCopy[state.lang]||invalidCopy.en)+'\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
   const fields=[...state.fields,{field:step.field,value}];
+  if(combined)fields.push({field:nextStep.field,value:combined.quantity});
   const target=step.branches?.find(b=>normalize(b.answer)===normalize(value))?.target;
-  const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+1;
+  const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+(combined?2:1);
   if(index<=state.index)return null;
   if(index===rule.steps.length)return {reply:rule.completion||'',mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
   return {reply:question(rule.steps[index]),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
