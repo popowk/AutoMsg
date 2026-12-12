@@ -18,7 +18,7 @@ test('Lite host never opens an existing profile and rejects concurrent access',(
   claim(root)();
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('standalone Node host loads native engine, serves local UI and reopens isolated profile',async()=>{
+test('standalone Node host serves local UI and reopens isolated profile',async()=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-')),root=path.join(temp,'data'),keyFile=path.join(temp,'key');
  let host;
  try{
@@ -168,4 +168,32 @@ test('automatic installation waits without draining while browser or message wor
  h.allow();h.setBusy(true);h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
  h.setBusy(false);h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
  h.queueAutomatic();h.stop();h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
+});
+
+test('ordinary startup does not wait for a native engine that has not been requested',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lazy-native-')),key=crypto.randomBytes(32);let host,loads=0;
+ try{
+  host=await start({root,key,port:0,loadNative:async()=>{loads++;throw Error('engine unavailable');}});
+  assert.equal(loads,0);
+  assert.equal((await fetch(host.url+'/api/auth')).ok,true);
+  assert.equal((await fetch(host.url+'/')).ok,true);
+  assert.equal(loads,0);
+ }finally{try{await host?.close();}finally{fs.rmSync(root,{recursive:true,force:true});}}
+});
+test('trial startup verifies the engine and rolls back if it cannot load',async()=>{
+ const {allowed,digest,createHot}=require('../src/hot-update.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lazy-trial-')),key=crypto.randomBytes(32);
+ const trust={abi:'lazy-test',target:'lite'},installed=require('../package.json').version;
+ const parts=installed.split('.').map(Number),next=parts.slice(0,2).concat(parts[2]+1).join('.'),src=path.join(__dirname,'../src');
+ const bytes=Buffer.from(JSON.stringify({format:2,...trust,version:next,channel:'preview',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(src,name)).toString('base64')}))}));
+ const fetchImpl=async url=>url.includes('api.github.com')?Response.json([{tag_name:'v'+next+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+next+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]):new Response(bytes);
+ let host,loads=0;
+ try{
+  host=await start({root,key,port:0,trust,fetchImpl});await host.close();host=null;
+  const hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true});
+  assert.equal((await hot.check(installed,'preview')).state,'staged');assert.equal(hot.approvePending(next,'preview'),true);
+  host=await start({root,key,port:0,trust,fetchImpl,loadNative:async()=>{loads++;throw Error('engine unavailable');}});
+  assert.equal(loads,1);assert.equal(host.version,installed);
+  assert.equal((await fetch(host.url+'/api/auth')).ok,true);
+ }finally{try{await host?.close();}finally{fs.rmSync(root,{recursive:true,force:true});}}
 });
