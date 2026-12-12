@@ -21,6 +21,7 @@ const {migrate,createAccounts}=require('./accounts.cjs');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
+const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
@@ -251,6 +252,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
          const password=bytes.subarray(2,2+n).toString('utf8'),value=await portable.open(bytes.subarray(2+n),password);
          return ok(createNew?accounts.portableNewNative(value):accounts.portableImport(accountId,value));
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
+      }
+      if(method==='GET'&&route==='/api/vision')return ok(publicVision(config.vision));
+      if(method==='POST'&&route==='/api/vision-test'){
+        const settings=validateVision({...await body(req),enabled:true},config.vision||{});
+        try{return ok(await testVision(settings));}catch{return json(res,400,{error:'图片识别接口测试失败，请核对地址、视觉模型、密钥及网络'});}
+      }
+      if(method==='POST'&&route==='/api/vision'){
+        const next=validateVision(await body(req),config.vision||{});save({...config,vision:next});return ok(publicVision(next));
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
