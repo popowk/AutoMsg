@@ -16,6 +16,8 @@ function parse(msg,lib){
  const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
  const type=types.find(t=>content[t]),item=type?content[type]:null;
  const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
+ // Call stubs can accompany the separate call event; do not enqueue them as messages.
+ const stub=lib?.proto?.WebMessageInfo?.StubType?.[msg.messageStubType];if(!item&&!text&&typeof stub==='string'&&/CALL/.test(stub))return null;
  let attachment;
  if(item&&!viewOnce&&Number(item.fileLength||0)<=MAX){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
