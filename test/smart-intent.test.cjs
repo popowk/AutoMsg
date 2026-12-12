@@ -60,3 +60,24 @@ test('match explanation reports actual configured keywords and aliases, not fabr
  assert.equal(routeIntent(matcher,'2',{state:c.plan.state,clock,account}).reason.kind,'selection');
  assert.equal(routeIntent(matcher,'good morning',{first:true,clock,account}).reason.kind,'directory');
 });
+
+test('explicit changes switch flows without consuming ordinary field answers',()=>{
+ const m=compileRules(validateRules([rule('purchase',['buy'],{steps:[{field:'product',question:'Product?',type:'text'},{field:'quantity',question:'Quantity?',type:'number'}],completion:'Done'}),rule('support',['technical support']),rule('price',['price'])]));
+ const started=routeIntent(m,'buy',{first:true,clock,account}),opts={state:started.plan.state,clock:clock+1,account};
+ assert.equal(routeIntent(m,'price',opts).plan.fields[0].value,'price');
+ assert.equal(routeIntent(m,'Actually I need a camera',opts).plan.fields[0].value,'Actually I need a camera');
+ const changed=routeIntent(m,'Actually, I need technical support',opts);assert.equal(changed.rule.id,'support');assert.equal(changed.reason.kind,'switch');assert.equal(changed.reason.from,'purchase');
+ assert.equal(routeIntent(m,'改为询价',opts).rule.id,'price');
+ const unclear=routeIntent(m,'Instead, something else',opts);assert.equal(unclear.plan.invalid,true);assert.deepEqual(unclear.plan.fields,[]);
+ const menu=routeIntent(m,'Back to menu',opts);assert.equal(menu.plan.menu,true);
+ assert.equal(routeIntent(m,'2',{state:menu.plan.state,clock:clock+2,account}).rule.id,'support');
+});
+test('built-in guide localizes clear language cues, keeps configured labels, and remembers language in a menu',()=>{
+ const m=compileRules(validateRules([rule('price',['price']),rule('support',['technical support'])]));
+ for(const [input,lang,expected] of [['Hello','en',/Hello!/],['您好','zh',/您好/],['Hola','es',/¡Hola!/],['Bonjour','fr',/Bonjour/],['Olá','pt',/Olá/],['مرحبا','ar',/كيف يمكننا مساعدتك/]]){
+  const a=routeIntent(m,input,{first:true,clock,account});assert.equal(a.plan.menu,true);assert.equal(a.plan.state.lang,lang);assert.match(a.plan.reply,expected);assert.match(a.plan.reply,/1\. price/);
+  const retry=routeIntent(m,'99',{state:a.plan.state,clock:clock+1,account});assert.equal(retry.plan.state.lang,lang);
+ }
+ const custom=compileRules(validateRules([rule('price',['price']),rule('welcome',[],{mode:'welcome',reply:'Custom welcome'})]));
+ assert.match(routeIntent(custom,'Hola',{first:true,clock,account}).plan.reply,/Custom welcome/);
+});
