@@ -4,6 +4,32 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
 const label=r=>String(r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
+// Localize only built-in prompts. Rule labels, user-authored replies and
+// question text remain exactly as configured; no external translation.
+const copy={
+ en:['Hello! How can we help you?','Please choose an available option.','Which of these best describes what you need?','Reply with a number or tell us what you need.','Thank you for sharing the image. How can we help you?','Thank you for the product image. Would you like a quote or other product information?','Thank you for the image. Do you need technical support or product information?','Please tell us what you need.'],
+ zh:['您好！请问需要什么帮助？','请选择有效选项。','请确认您需要哪项服务？','请回复序号，或直接描述您的需求。','感谢您发送图片，请问需要什么帮助？','感谢您发送产品图片，请问需要报价还是产品资料？','感谢您发送图片，请问需要技术支持还是产品资料？','请告诉我们您的需求。'],
+ es:['¡Hola! ¿En qué podemos ayudarle?','Elija una opción disponible.','¿Cuál de estas opciones describe mejor lo que necesita?','Responda con un número o cuéntenos qué necesita.','Gracias por la imagen. ¿En qué podemos ayudarle?','Gracias por la imagen del producto. ¿Desea una cotización o información del producto?','Gracias por la imagen. ¿Necesita soporte técnico o información del producto?','Cuéntenos qué necesita.'],
+ fr:['Bonjour ! Comment pouvons-nous vous aider ?','Veuillez choisir une option disponible.','Quelle option correspond le mieux à votre besoin ?','Répondez par un numéro ou décrivez votre besoin.','Merci pour votre image. Comment pouvons-nous vous aider ?','Merci pour la photo du produit. Souhaitez-vous un devis ou des informations sur le produit ?','Merci pour votre image. Avez-vous besoin d’une assistance technique ou d’informations sur le produit ?','Dites-nous ce dont vous avez besoin.'],
+ pt:['Olá! Como podemos ajudar?','Escolha uma opção disponível.','Qual destas opções descreve melhor o que você precisa?','Responda com um número ou diga o que precisa.','Obrigado pela imagem. Como podemos ajudar?','Obrigado pela imagem do produto. Deseja uma cotação ou informações sobre o produto?','Obrigado pela imagem. Precisa de suporte técnico ou informações sobre o produto?','Diga-nos o que precisa.'],
+ ar:['مرحبًا! كيف يمكننا مساعدتك؟','يرجى اختيار خيار متاح.','أي من هذه الخيارات يصف احتياجك بشكل أفضل؟','يرجى الرد برقم أو توضيح ما تحتاجه.','شكرًا لإرسال الصورة. كيف يمكننا مساعدتك؟','شكرًا لصورة المنتج. هل تريد عرض سعر أم معلومات عن المنتج؟','شكرًا للصورة. هل تحتاج إلى دعم فني أم معلومات عن المنتج؟','يرجى توضيح ما تحتاجه.']
+};
+function language(message,previous){
+ const input=norm(message);
+ if(/\p{Script=Han}/u.test(input))return 'zh';
+ if(/\p{Script=Arabic}/u.test(input))return 'ar';
+ if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação)(?=$|[^\p{L}])/u.test(input))return 'pt';
+ if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis)(?=$|[^\p{L}])/u.test(input))return 'fr';
+ if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|por favor|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
+ if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input))return 'en';
+ return Object.hasOwn(copy,previous)?previous:'en';
+}
+function switchRequest(message){
+ const input=norm(message).replace(/[’]/g,"'");
+ if(/^(?:back to (?:the )?menu|return to (?:the )?menu|show (?:the )?menu|返回(?:业务)?目录|返回菜单|volver al menú|retour au menu|voltar ao menu)[.!?。！\s]*$/u.test(input))return {menu:true};
+ const prefix=/^(?:actually[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)|instead[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)?|(?:i )?(?:changed my mind|change my request)[,:;\s]+(?:i (?:need|want)\s+)?|(?:我)?(?:改为|改成|改问|改咨询|改一下需求[，,:：\s]*|现在想咨询|其实我想(?:问|咨询)?)[，,:：\s]*|en realidad[,\s]+(?:necesito|quiero)\s+|en fait[,\s]+(?:je veux|je voudrais)\s+|na verdade[,\s]+(?:preciso de|quero)\s+)/u;
+ const m=input.match(prefix);return m?{text:input.slice(m[0].length).trim()}:null;
+}
 function eligible(rule,clock){return !!rule&&rule.enabled!==false&&rule.menu!==false&&!special(rule)&&inSchedule(rule.schedule,clock);}
 function directory(matcher,clock,ids=null){
  const seen=new Set(),items=[];
@@ -14,20 +40,33 @@ function directory(matcher,clock,ids=null){
  }
  return items;
 }
-function guide(matcher,clock,account,retry=false,candidates=null){
+function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
  const ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?directory(matcher,clock,ids):[];
  const items=filtered.length>=2?filtered:directory(matcher,clock);if(!items.length)return null;
- const welcome=matcher.welcome(clock),intro=String(welcome?.reply||'Hello! How can we help you?').trim().slice(0,1200);
+ const words=copy[lang]||copy.en,welcome=matcher.welcome(clock),intro=String(welcome?.reply||words[0]).trim().slice(0,1200);
  const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
- const reply=[candidates?'Which of these best describes what you need?':retry?'Please choose an available option.':intro,list,'Reply with a number or tell us what you need.'].join('\n\n');
- return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
+ const reply=[candidates?words[2]:retry?words[1]:intro,list,words[3]].join('\n\n');
+ return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const continuation=current?advance(current,state,message,clock):null;
- if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation,reason:{kind:'flow'}};
  const choose=(rule,reason)=>({rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan:start(rule,clock,account),reason});
+ const lang=language(message,valid?state.lang:undefined),change=valid?switchRequest(message):null;
+ if(change?.menu){
+  const route=guide(matcher,clock,account,false,null,lang);
+  if(route)return {...route,reason:{kind:'directory'}};
+ }
+ if(continuation){
+  if(change?.text){
+   const decision=matcher.decide(change.text,clock);
+   if(decision.match&&decision.match.id!==current.id)return choose(matcher.find(decision.match.id),{kind:'switch',from:current.intent,evidence:decision.evidence});
+   // An unclear explicit switch is not a valid answer to the old question.
+   if(!decision.match)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:advance(current,state,'',clock),reason:{kind:'flow'}};
+  }
+  return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation,reason:{kind:'flow'}};
+ }
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
  if(waiting){
@@ -36,15 +75,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(entry){
    const rule=matcher.find(entry.id);
    if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule,{kind:'selection'});
-   return guide(matcher,clock,account,true);
+   return guide(matcher,clock,account,true,null,lang);
   }
-  if(n!==null)return guide(matcher,clock,account,true);
+  if(n!==null)return guide(matcher,clock,account,true,null,lang);
  }
  const decision=matcher.decide(message,clock);
  if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence});
- if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
+ if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
  if(input&&(first||waiting)){
-  const menu=guide(matcher,clock,account,waiting);
+  const menu=guide(matcher,clock,account,waiting,null,lang);
   if(menu)return {...menu,reason:{kind:'directory'}};
  }
  const fallback=matcher.match(message,{first,clock}),rule=matcher.find(fallback?.id);
@@ -55,7 +94,7 @@ function imageTextRoute(matcher,message,options){
  const {state,clock=Date.now(),account}=options,valid=state&&state.account===account&&clock<state.expires;
  if(valid&&!state.menu){
   const current=matcher.find(state.ruleId),continuation=current?advance(current,state,message,clock):null;
-  if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation};
+  if(continuation)return routeIntent(matcher,message,options);
  }
  const input=norm(message);
  if(!input)return null;
@@ -65,9 +104,9 @@ function imageTextRoute(matcher,message,options){
 }
 function routeImage(matcher,message,options,category='unknown'){
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
- const {clock=Date.now(),account}=options,items=directory(matcher,clock);
- const intro=category==='technical_issue'?'Thank you for the image. Do you need technical support or product information?':category==='product'?'Thank you for the product image. Would you like a quote or other product information?':'Thank you for sharing the image. How can we help you?';
- const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),'Reply with a number or tell us what you need.']:['Please tell us what you need.'])].join('\n\n');
- return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
+ const {clock=Date.now(),account,state}=options,items=directory(matcher,clock),lang=language(message,state?.account===account&&clock<state.expires?state.lang:undefined),words=copy[lang];
+ const intro=words[category==='technical_issue'?6:category==='product'?5:4];
+ const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
+ return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
 }
 module.exports={routeIntent,directory,imageTextRoute,routeImage};
