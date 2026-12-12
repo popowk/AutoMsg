@@ -10,12 +10,11 @@ const groups=[
  ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton'],
  ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购'],
  ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','كتالوج','catlog','catelog'],
- ['distributor','distributors','distribution','distributer','distribuidor','distributeur','经销商','经销'],
- ['dealer','dealers','reseller','resellers','revendeur','代理商'],
+ ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商'],
  ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发'],
  ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修'],
  ['repair','repairs','repairing','reparación','reparacion','réparation','维修'],
- ['not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用'],
+ ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用'],
  ['camera','cameras','caméra','cámara','camara','摄像机','摄像头'],
  ['shipping','freight','delivery cost','shipping cost','运费','运输费用'],
  ['oem','original equipment manufacturer','贴牌','代工'],
@@ -24,8 +23,8 @@ const groups=[
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{N}'’]+(?:\s+[\p{L}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|(?:do not|don't|dont) (?:need|want)|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more)\s+)?$/u;
-const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不考虑)\s*$/;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more)\s+)?$/u;
+const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑)\s*$/;
 function phrasePresent(input,term,{negation=true}={}){
  const words=wordTerm(term),hay=words?' '+input.words+' ':input.raw,needle=words?' '+lexical(term)+' ':term;
  if(!needle.trim())return false;
@@ -55,13 +54,13 @@ function compileRules(rules=[]){
    let literal=0,expanded=0;
    for(const {term,aliases} of terms){
     if(phrasePresent(input,term))literal++;
-    else if(aliases.some(t=>phrasePresent(input,t)))expanded++;
+    else if(rule.mode!=='all'&&aliases.some(t=>phrasePresent(input,t)))expanded++;
    }
    const count=literal+expanded;
    if(!count||(rule.mode==='all'&&count!==terms.length))continue;
-   // Prefer explicit matches over expansions; configured priority breaks ties
-   // within the same evidence tier, then prefer more matched configured terms.
-   hits.push({rule,tier:expanded?literal?2:1:2,count:literal||expanded});
+   // All-mode still requires every configured term literally. Alias-only
+   // candidates cannot override an explicit match, regardless of priority.
+   hits.push({rule,tier:literal?2:1,count:literal||expanded});
   }
   if(!hits.length)return {match:null,candidates:[]};
   hits.sort((a,b)=>b.tier-a.tier||b.rule.priority-a.rule.priority||b.count-a.count);
