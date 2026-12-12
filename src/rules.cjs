@@ -50,25 +50,25 @@ function compileRules(rules=[]){
   for(const {rule,terms,exclusions} of entries){
    if(!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
    if(rule.mode==='exact'){
-    if(terms.some(({term})=>input.raw===term))hits.push({rule,tier:3,count:1});
+    const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
-   let literal=0,expanded=0;
+   let literal=0,expanded=0;const evidence=[];
    for(const spec of terms){
-    if(phrasePresent(input,spec))literal++;
-    else if(rule.mode!=='all'&&spec.aliases.some(t=>phrasePresent(input,t)))expanded++;
+    if(phrasePresent(input,spec)){literal++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:spec.term,kind:'literal'});}
+    else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias){expanded++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:alias.term,kind:'alias'});}}
    }
    const count=literal+expanded;
    if(!count||(rule.mode==='all'&&count!==terms.length))continue;
    // All-mode still requires every configured term literally. Alias-only
    // candidates cannot override an explicit match, regardless of priority.
-   hits.push({rule,tier:literal?2:1,count:literal||expanded});
+   hits.push({rule,tier:literal?2:1,count:literal||expanded,evidence});
   }
   if(!hits.length)return {match:null,candidates:[]};
   hits.sort((a,b)=>(b.tier>1)-(a.tier>1)||b.rule.priority-a.rule.priority||b.tier-a.tier||b.count-a.count);
   const top=hits[0],tied=hits.filter(h=>h.tier===top.tier&&h.rule.priority===top.rule.priority&&h.count===top.count);
   if(new Set(tied.map(h=>normalize(h.rule.intent))).size>1)return {match:null,candidates:tied.map(h=>h.rule)};
-  return {match:result(top.rule),candidates:[]};
+  return {match:result(top.rule),candidates:[],evidence:top.evidence};
  }
  function direct(message,clock=Date.now()){return decide(message,clock).match;}
  function match(message,{first=false,clock=Date.now()}={}){
