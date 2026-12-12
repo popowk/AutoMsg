@@ -50,4 +50,24 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const fallback=matcher.match(message,{first,clock}),rule=matcher.find(fallback?.id);
  return rule?choose(rule):null;
 }
-module.exports={routeIntent,directory};
+// Images never supply fabricated answers to a question or start a rule by themselves.
+function imageTextRoute(matcher,message,options){
+ const {state,clock=Date.now(),account}=options,valid=state&&state.account===account&&clock<state.expires;
+ if(valid&&!state.menu){
+  const current=matcher.find(state.ruleId),continuation=current?advance(current,state,message,clock):null;
+  if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation};
+ }
+ const input=norm(message);
+ if(!input)return null;
+ if(valid&&Array.isArray(state.menu)&&( /^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
+ const decision=matcher.decide(message,clock);
+ return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
+}
+function routeImage(matcher,message,options,category='unknown'){
+ const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
+ const {clock=Date.now(),account}=options,items=directory(matcher,clock);
+ const intro=category==='technical_issue'?'Thank you for the image. Do you need technical support or product information?':category==='product'?'Thank you for the product image. Would you like a quote or other product information?':'Thank you for sharing the image. How can we help you?';
+ const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),'Reply with a number or tell us what you need.']:['Please tell us what you need.'])].join('\n\n');
+ return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
+}
+module.exports={routeIntent,directory,imageTextRoute,routeImage};
