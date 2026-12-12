@@ -35,7 +35,8 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
  function forget(id){
   const s=sessions.get(id);if(!s)return true;
   if(s.busy)return false;
-  stop(id);sessions.delete(id);return true;
+  if(s.state!=='STOPPED'||s.socket||s.timer||s.watchdog||s.transport)stop(id);
+  sessions.delete(id);return true;
  }
  function retry(id,s,epoch,code){
   s.state='RECONNECTING';const delay=code===515&&s.attempts===0?1000:Math.min(120000,2000*2**Math.min(s.attempts,6));s.attempts=Math.min(s.attempts+1,7);reconnect(id,s,epoch,delay);
