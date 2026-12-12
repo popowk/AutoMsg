@@ -27,10 +27,10 @@ async function api(path,data,params={},scope=account){
 }
 // Global settings and application health must not depend on a selected WhatsApp account.
 const globalApi=(path,data)=>api(path,data,{},'');
-const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',update:'update-save-state'};
+const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',update:'update-save-state'};
 function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');}
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');}
-for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech']])$(id).addEventListener('input',()=>configChanged(key));
+for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision']])$(id).addEventListener('input',()=>configChanged(key));
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
@@ -148,7 +148,7 @@ async function init(){
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();if(revision!==authRevision)return;
     // Independent global settings must not wait on one another.
-    const tasks=[['消息通知',loadNotification],['语音识别',loadSpeech],['更新设置',loadUpdateSettings],['局域网',loadLan]];
+    const tasks=[['消息通知',loadNotification],['语音识别',loadSpeech],['图片识别',loadVision],['更新设置',loadUpdateSettings],['局域网',loadLan]];
     const results=await Promise.allSettled(tasks.map(([,load])=>load()));
     if(revision!==authRevision)return;
     const failed=tasks.filter((_,i)=>results[i].status==='rejected').map(([name])=>name);
@@ -260,7 +260,7 @@ async function loadConversation(){
  const history=$('chat-history'),atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;history.replaceChildren();const items=[];
  for(const m of data.inbound){items.push({time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id,source:adLabel(m),body:m.body,state:m.state,error:m.error});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+messageState(m.state),kind:'outgoing'});}
  for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+messageState(m.state),kind:'outgoing'});
- for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent=a.kind==='audio'?'播放':'预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);if(a.kind==='audio'){el.prepend(element('small',m.body?'语音转文字':'语音消息','ad-source'));if(!m.body&&((m.state==='failed'&&String(m.error||'').startsWith('语音识别'))||['unsupported','expired'].includes(m.state))){const retry=button('重新识别',action(async()=>{if(retry.disabled||current!==account||revision!==accountRevision||phone!==selectedCustomer)return;retry.disabled=true;try{await api('speech-retry',{phone,id:m.id},{},current);if(current===account&&revision===accountRevision&&phone===selectedCustomer){await loadConversation();$('error').textContent='已识别，请人工处理';}}finally{retry.disabled=false;}}));el.append(retry);if(m.error)el.append(element('small',m.error,'message-time'));}}}catch{}}el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
+ for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment),link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption)el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent=a.kind==='audio'?'播放':'预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);if(a.vision?.status==='ok'){const hint=[{product:'产品图片',technical_issue:'可能涉及售后',document:'文档或参数图片',unknown:'图片'}[a.vision.category]||'图片',a.vision.model,a.vision.description].filter(Boolean).join(' · ');el.append(element('small','图片识别：'+hint,'message-time'));}else if(a.vision?.status==='failed')el.append(element('small','图片识别未成功，已按规则引导','message-time'));if(a.kind==='audio'){el.prepend(element('small',m.body?'语音转文字':'语音消息','ad-source'));if(!m.body&&((m.state==='failed'&&String(m.error||'').startsWith('语音识别'))||['unsupported','expired'].includes(m.state))){const retry=button('重新识别',action(async()=>{if(retry.disabled||current!==account||revision!==accountRevision||phone!==selectedCustomer)return;retry.disabled=true;try{await api('speech-retry',{phone,id:m.id},{},current);if(current===account&&revision===accountRevision&&phone===selectedCustomer){await loadConversation();$('error').textContent='已识别，请人工处理';}}finally{retry.disabled=false;}}));el.append(retry);if(m.error)el.append(element('small',m.error,'message-time'));}}}catch{}}el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
  if(atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;}
  $('manual-form').hidden=!data.customer.paused||!!data.customer.opted_out||archivedAccount;$('quick-select').disabled=$('manual-form').hidden;$('reply-hint').textContent=archivedAccount?'账号已停用':data.customer.opted_out?'客户已退订，需客户主动发送 START 或重新订阅。':data.customer.paused?'客户来信后 24 小时内可人工回复。':'请先人工接管。';const recovered=recoverManualResults(current,phone,[...data.outgoing,...(data.pendingOutgoing||[])]);if(recovered.length){const last=recovered[0];$('reply-hint').textContent+=' 上次发送：'+messageState(last.state)+'。相同内容再次发送将先核对原请求。';}
  const acknowledge=$('ack-manual-results'),reviewed=recovered.filter(row=>row.phone===phone&&['sent','uncertain','interrupted'].includes(row.state));
@@ -391,6 +391,31 @@ $('speech-test').onclick=action(async()=>{
 $('speech-clear').onclick=action(async()=>{
  const form=$('speech-form');if(form.inert||!confirm('清除语音识别配置并停用？'))return;form.inert=true;
  try{renderSpeech(await globalApi('speech',{clear:true}));}finally{form.inert=false;}
+});
+const visionFields={enabled:['vision-enabled','checked'],url:'vision-url',model:'vision-model',key:'vision-key',clearKey:['vision-clear-key','checked']};
+function renderVision(s){
+ putFields(visionFields,{...s,key:'',clearKey:false});
+ $('vision-status').textContent=s.enabled?'已启用 · '+s.model+(s.hasKey?' · 密钥已保存':''):s.url?'已配置 · 未启用':'未配置';
+ configSaved('vision');
+}
+async function loadVision(){
+ if(configDrafts.has('vision'))return;
+ const auth=authRevision,value=await globalApi('vision');if(auth===authRevision&&!configDrafts.has('vision'))renderVision(value);
+}
+$('vision-form').onsubmit=action(async()=>{
+ const form=$('vision-form');if(form.inert)return;
+ const payload=getFields(visionFields);form.inert=true;
+ try{renderVision(await globalApi('vision',payload));$('error').textContent='已保存';}finally{form.inert=false;}
+});
+$('vision-test').onclick=action(async()=>{
+ const form=$('vision-form');if(form.inert)return;
+ const payload=getFields(visionFields);form.inert=true;$('vision-status').textContent='正在测试识别接口…';
+ try{const result=await globalApi('vision-test',payload);$('vision-status').textContent='连接成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
+ catch(e){$('vision-status').textContent='连接失败';throw e;}finally{form.inert=false;}
+});
+$('vision-clear').onclick=action(async()=>{
+ const form=$('vision-form');if(form.inert||!confirm('清除图片识别配置并停用？'))return;form.inert=true;
+ try{renderVision(await globalApi('vision',{clear:true}));}finally{form.inert=false;}
 });
 function tab(name){
  if(name!==activePanel())resetPreview();

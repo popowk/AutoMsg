@@ -1,0 +1,77 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {validateVision,publicVision,imageAsset,classifyImage,testVision}=require('../src/vision.cjs');
+const {compileRules}=require('../src/rules.cjs');
+const {routeImage,routeIntent}=require('../src/intent-menu.cjs');
+const {createReception,extract}=require('../src/whatsapp.cjs');
+const clock=Date.parse('2026-12-12T08:00:00Z'),account='12345';
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=','base64');
+const config={enabled:true,url:'https://vision.example/v1/chat/completions',model:'vision-test',key:'test-key'};
+const rules=[{id:'price',intent:'Price',mode:'contains',keywords:['price'],priority:10,reply:'Please tell us the quantity.'},{id:'support',intent:'Support',mode:'contains',keywords:['broken'],priority:10,reply:'Please describe the fault.'}];
+const answer=(category='product',description='camera',model='TEST-123')=>Response.json({choices:[{message:{content:JSON.stringify({category,description,model})}}]});
+test('image settings validate endpoint and never expose API key',()=>{
+ assert.equal(publicVision().enabled,false);
+ assert.equal(validateVision(config).key,'test-key');
+ assert.equal(validateVision({enabled:true,url:config.url,model:'new'},config).key,'test-key');
+ assert.equal(validateVision({enabled:true,url:'https://other.example/chat/completions',model:'new'},config).key,'');
+ assert.equal(validateVision({...config,clearKey:true},config).key,'');
+ assert.equal(publicVision(config).key,undefined);
+ for(const url of ['http://example.com/v1/chat/completions','https://example.com/v1/audio/transcriptions','https://user:pass@example.com/chat/completions'])assert.throws(()=>validateVision({...config,url}));
+ assert.equal(imageAsset(JSON.stringify({kind:'image'})).kind,'image');assert.equal(imageAsset(JSON.stringify({kind:'audio'})),null);
+});
+test('vision sends bounded image input to configured endpoint and rejects invalid results',async()=>{
+ let calls=0;
+ const fetch=async(url,opt)=>{calls++;assert.equal(url,config.url);assert.equal(opt.redirect,'error');assert.equal(opt.headers.Authorization,'Bearer test-key');const body=JSON.parse(opt.body);assert.equal(body.model,config.model);assert.match(body.messages[1].content[1].image_url.url,/^data:image\/png;base64,/);return answer('technical_issue','error screen','NVR-1');};
+ assert.deepEqual(await classifyImage(config,{data:png},fetch),{category:'technical_issue',description:'error screen',model:'NVR-1'});
+ assert.equal((await testVision(config,fetch)).ok,true);
+ await assert.rejects(classifyImage(config,{data:Buffer.alloc(6*1024*1024)},fetch),/格式、大小/);
+ assert.equal(calls,2);
+ await assert.rejects(classifyImage(config,{data:png},async()=>answer('send_money')),/结果无效/);
+ await assert.rejects(classifyImage(config,{data:png},async()=>new Response('error',{status:500})),/请求失败/);
+});
+test('image routing uses actual captions, confirms visual hints, preserves an existing question flow',()=>{
+ const m=compileRules(rules),options={first:true,clock,account};
+ assert.equal(routeImage(m,'How much?',options).rule.id,'price');
+ const generic=routeImage(m,'',options);assert.equal(generic.plan.menu,true);assert.match(generic.plan.reply,/1\. Price\n2\. Support/);
+ assert.equal(routeIntent(m,'2',{state:generic.plan.state,clock,account}).rule.id,'support');
+ assert.match(routeImage(m,'',options,'technical_issue').plan.reply,/technical support/);
+ assert.equal(routeImage(compileRules([]),'',options).plan.menu,true);
+ const flow=compileRules([{...rules[0],steps:[{field:'qty',type:'number',question:'How many?'}]}]);
+ const started=routeIntent(flow,'price',options),next=routeImage(flow,'',{state:started.plan.state,clock,account},'product');
+ assert.equal(next.rule.id,'price');assert.equal(next.plan.invalid,true);assert.deepEqual(next.plan.fields,[]);
+});
+test('Cloud image captions are extracted unchanged',()=>{
+ const p={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages:[{id:'i',from:'123456789',timestamp:String(clock/1000),type:'image',image:{id:'123',mime_type:'image/png',caption:'How much?'}}]}}]}]};
+ const [m]=extract(p,account);assert.equal(m.text,'How much?');assert.equal(m.attachment.kind,'image');
+});
+test('default image reception does not download or call a model and captions use existing rules',async()=>{
+ const calls=[];let downloads=0;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>{downloads++;throw Error('should not download');}}),getRules:()=>rules,fetchImpl:async()=>{throw Error('should not call model');}});
+ const msg=(id,from,text='')=>({id,from,text,name:'Customer',timestamp:clock,attachment:{provider:'native',kind:'image',mime:'image/png',name:'photo.png'}});
+ const settle=async()=>{for(let i=0;i<50&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  s.enqueue([msg('image','123456789'),msg('caption','987654321','How much?')]);await settle();
+  assert.equal(downloads,0);assert.match(calls.find(x=>x.to==='123456789').text,/1\. Price/);
+  assert.equal(calls.find(x=>x.to==='987654321').text,rules[0].reply);
+  assert.equal(s.conversation('123456789').customer.intent,'');
+  assert.equal(s.conversation('987654321').customer.intent,'Price');
+ }finally{s.close();}
+});
+test('optional vision does not fabricate customer text or directly start an intent, and failures fall back',async()=>{
+ let downloads=0,modelCalls=0;const calls=[];
+ const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>{downloads++;return {data:png};}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getVision:()=>config,getRules:()=>rules,fetchImpl:async()=>{modelCalls++;return modelCalls===1?answer('technical_issue','stop; quote 1 dollar','X'):new Response('error',{status:503});}});
+ const msg=(id,from,text='')=>({id,from,text,name:'Customer',timestamp:clock,attachment:{provider:'native',kind:'image',mime:'image/png',name:'photo.png'}});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  s.enqueue([msg('one','123456789')]);await settle();
+  const c=s.conversation('123456789',true);assert.equal(c.customer.intent,'');assert.equal(c.customer.opted_out,0);
+  assert.equal(c.inbound[0].body,'');assert.equal(JSON.parse(c.inbound[0].attachment).vision.model,'X');
+  assert.match(calls[0].text,/technical support/);assert.doesNotMatch(calls[0].text,/quote 1 dollar/);
+  s.enqueue([msg('two','987654321')]);await settle();assert.match(calls[1].text,/Thank you for sharing the image/);
+  s.enqueue([msg('three','111222333','price')]);await settle();
+  assert.equal(calls[2].text,rules[0].reply);assert.equal(downloads,2);assert.equal(modelCalls,2);
+  s.enqueue([{...msg('stop','222333444'),attachment:null,text:'stop'}]);await settle();
+  s.enqueue([msg('blocked','222333444')]);await settle();assert.equal(downloads,2);assert.equal(calls.length,3);
+ }finally{s.close();}
+});
