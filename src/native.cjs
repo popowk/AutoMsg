@@ -62,7 +62,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
    const {state,saveCreds}=vault?createAuthStore(folder,lib,vault):await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
-   const transport=await network(id);if(closed||s.epoch!==epoch){try{transport?.close();}catch{}return;}s.transport=transport;
+   const transport=await network(id);if(closed||s.epoch!==epoch){try{transport?.close();}catch{}return;}s.transport=transport;if(transport?.closed)throw Error('代理连接已关闭');
    const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
@@ -159,14 +159,14 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};return {ok:s.state==='WORKING',state:s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
  async function send(id,phone,text,asset){
-  const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket)throw Error('扫码账号未连接');
+  const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
  async function download(id,asset){
-  const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
+  const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||s.transport?.closed||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
    const socket=s.socket,lib=s.lib,transport=s.transport;

@@ -8,15 +8,27 @@ function standardTransport(value){
  const agent=socks?new SocksProxyAgent(ws.href):new HttpsProxyAgent(ws.href);
  let dispatcher;
  try{dispatcher=new ProxyAgent(http.href);}catch(e){agent.destroy();throw e;}
- return {agent,dispatcher,fetch:(url,opts={})=>fetch(url,{...opts,dispatcher,redirect:'error'}),close:()=>{agent.destroy();void dispatcher.destroy().catch(()=>{});}};
+ const transport={agent,dispatcher,closed:false,fetch:(url,opts={})=>{
+  if(transport.closed)return Promise.reject(Error('代理连接已关闭'));
+  return fetch(url,{...opts,dispatcher,redirect:'error'});
+ },close:()=>{
+  if(transport.closed)return;transport.closed=true;
+  try{agent.destroy();}finally{void dispatcher.destroy().catch(()=>{});}
+ }};
+ return transport;
 }
 function createTransport(value){
  if(!String(value).startsWith('vless://'))return standardTransport(value);
  return require('./xray-client.cjs').startXray(value).then(bridge=>{
   let transport;
   try{transport=standardTransport(bridge.url);}catch(e){bridge.close();throw e;}
-  const close=transport.close;transport.closed=false;transport.close=()=>{if(transport.closed)return;transport.closed=true;close();bridge.close();};
-  bridge.child.once('exit',()=>transport.close());
+  const close=transport.close;transport.close=()=>{if(transport.closed)return;try{close();}finally{bridge.close();}};
+  const exited=()=>transport.close();
+  bridge.child.once('exit',exited);bridge.child.once('error',exited);
+  // The bridge can exit between startup readiness and registering listeners.
+  if(bridge.child.exitCode!==null||bridge.child.signalCode!==null){
+   transport.close();throw Error('VLESS 内核已退出');
+  }
   return transport;
  });
 }
