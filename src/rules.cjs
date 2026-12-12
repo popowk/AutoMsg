@@ -65,7 +65,7 @@ function compileRules(rules=[]){
    hits.push({rule,tier:literal?2:1,count:literal||expanded});
   }
   if(!hits.length)return {match:null,candidates:[]};
-  hits.sort((a,b)=>b.tier-a.tier||b.rule.priority-a.rule.priority||b.count-a.count);
+  hits.sort((a,b)=>(b.tier>1)-(a.tier>1)||b.rule.priority-a.rule.priority||b.tier-a.tier||b.count-a.count);
   const top=hits[0],tied=hits.filter(h=>h.tier===top.tier&&h.rule.priority===top.rule.priority&&h.count===top.count);
   if(new Set(tied.map(h=>normalize(h.rule.intent))).size>1)return {match:null,candidates:tied.map(h=>h.rule)};
   return {match:result(top.rule),candidates:[]};
