@@ -22,3 +22,9 @@ test('open rejection propagates without retaining timer or cancelling a subseque
  await assert.rejects(readNativeAttachment(()=>Promise.reject(Error('offline')),'audio/ogg','voice',50),/offline/);
  const asset=await readNativeAttachment(()=>Readable.from([Buffer.from('ok')]),'audio/ogg','voice',50);assert.equal(asset.data.toString(),'ok');
 });
+
+test('timeout never returns partial content when the engine closes its stream normally',async()=>{
+ let finish;
+ const stream={destroy(){finish();},async *[Symbol.asyncIterator](){yield Buffer.from('partial');await new Promise(resolve=>{finish=resolve;});}};
+ await assert.rejects(readNativeAttachment(()=>stream,'audio/ogg','voice',20),/下载超时/);
+});
