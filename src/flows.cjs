@@ -83,4 +83,29 @@ function advance(rule,state,body,clock){
   if(index===rule.steps.length)return {reply:rule.completion||'',mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
   return {reply:question(rule.steps[index]),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
 }
-module.exports={validateFlow,start,advance};
+// Strip only a small set of explicit request wrappers, never arbitrary
+// words or negations. The caller must independently match an intent rule.
+function purchaseAnswer(message){
+ const text=String(message??'').normalize('NFKC').trim().replace(/[?!。！？]+$/u,'').trim();
+ if(!text||text.length>240||/[\r\n]/.test(text))return null;
+ const bare=splitProductQuantity(text);
+ if(bare)return bare;
+ const prefix=/^(?:(?:please\s+)?(?:price|quote|quotation|pricing|how much)\s+(?:for|of)\s+|(?:please\s+)?(?:quote|buy|purchase|order)\s+|i\s+(?:need|want|would like)(?:\s+to\s+buy)?\s+|(?:请)?(?:报价|询价|采购|购买)\s*[:：]?\s*)/iu;
+ const suffix=/\s+(?:price|quote|quotation)(?:\s+please)?$/iu;
+ const stripped=text.replace(prefix,'').replace(suffix,'').trim();
+ return stripped!==text?splitProductQuantity(stripped):null;
+}
+// Never skip an administrator-configured attachment or a choice step.
+function startFromMessage(rule,clock,account,message){
+ const initial=start(rule,clock,account);
+ const [product,quantity]=rule?.steps||[];
+ if(!initial.state||!productField(product)||!quantityField(quantity)||rule.mediaId||product.mediaId||quantity.mediaId)return initial;
+ const pair=purchaseAnswer(message);if(!pair)return initial;
+ const plan=advance(rule,initial.state,pair.product+' '+pair.quantity+' pcs',clock);
+ if(!plan||plan.invalid||plan.fields.length!==2)return initial;
+ const reply=[rule.reply,plan.reply].filter(Boolean).join('\n\n');
+ // A combined completion may be longer than a single media caption.
+ if(reply.length>(plan.mediaId?1024:4096))return initial;
+ return {...plan,reply};
+}
+module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity};

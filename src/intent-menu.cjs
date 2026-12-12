@@ -1,5 +1,5 @@
 'use strict';
-const {start,advance}=require('./flows.cjs');
+const {start,advance,startFromMessage,splitProductQuantity}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
 const label=r=>String(r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -51,9 +51,9 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- const continuation=current?advance(current,state,message,clock):null;
- const choose=(rule,reason)=>{const plan=start(rule,clock,account);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  const lang=language(message,valid?state.lang:undefined),change=valid?switchRequest(message):null;
+ const continuation=current?advance(current,{...state,lang},message,clock):null;
+ const choose=(rule,reason,prefill='')=>{const plan=prefill?startFromMessage(rule,clock,account,prefill):start(rule,clock,account);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
   if(route)return {...route,reason:{kind:'directory'}};
@@ -65,7 +65,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    // Do not consume an explicitly changed but ambiguous request as a field.
    // A normal "actually I need ..." product answer can still be valid.
    if(change.explicit||decision.candidates.length){
-    const plan=advance(current,state,'',clock);if(plan.state)plan.state={...plan.state,lang};
+    const plan=advance(current,{...state,lang},'',clock);if(plan.state)plan.state={...plan.state,lang};
     return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan,reason:{kind:'flow'}};
    }
   }
@@ -79,17 +79,26 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
   if(entry){
    const rule=matcher.find(entry.id);
-   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule,{kind:'selection'});
+   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule,{kind:'selection'},state.purchaseDraft||'');
    return guide(matcher,clock,account,true,null,lang);
   }
-  if(n!==null)return guide(matcher,clock,account,true,null,lang);
+  if(n!==null){
+   const route=guide(matcher,clock,account,true,null,lang);
+   if(route&&state.purchaseDraft)route.plan.state.purchaseDraft=state.purchaseDraft;
+   return route;
+  }
  }
  const decision=matcher.decide(message,clock);
- if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence});
+ if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},message);
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting,null,lang);
-  if(menu)return {...menu,reason:{kind:'directory'}};
+  if(menu){
+   // Remember a strictly parsed bare pair only until the customer chooses
+   // the actual business. A new unrelated message discards the draft.
+   if(splitProductQuantity(message))menu.plan.state.purchaseDraft=String(message).normalize('NFKC').trim();
+   return {...menu,reason:{kind:'directory'}};
+  }
  }
  const fallback=matcher.match(message,{first,clock}),rule=matcher.find(fallback?.id);
  return rule?choose(rule,{kind:'fallback'}):null;

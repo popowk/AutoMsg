@@ -62,3 +62,48 @@ test('simulation and reception collect product plus quantity in one customer ans
   const c=s.summary().contacts[0];assert.equal(c.paused,1);assert.equal(c.completed,1);assert.deepEqual(JSON.parse(c.fields),turns[1].fields);
  }finally{s.close();}
 });
+
+test('initial matched requests prefill only explicit product and quantity and keep the configured greeting',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const input of ['Price for 5 MP 4 nos','How much for 16CH NVR 2 pcs?','Buy JVS-N47-AOR 12 units','5 MP 4 nos price please']){
+  const route=routeIntent(m,input,opts);
+  assert.equal(route.rule.id,'purchase',input);assert.equal(route.plan.done,true,input);
+  assert.equal(route.plan.handoff,true);assert.equal(route.plan.fields.length,2);
+  assert.equal(route.plan.reply,'Thank you.\n\nOur team will follow up.');
+ }
+ for(const input of ['Price for 4MP','Price for NVR 2-4 pcs','Price for USD 100','Price for NVR 2 pcs and DVR 4 pcs','Price for not NVR 4 pcs']){
+  const route=routeIntent(m,input,opts);assert.equal(route.plan.done,false,input);assert.deepEqual(route.plan.fields,[],input);assert.match(route.plan.reply,/Which product/);
+ }
+ const three=compileRules(validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',type:'text',question:'Which country?'}]}]));
+ const partial=routeIntent(three,'Price for 5 MP 4 nos',opts);
+ assert.equal(partial.plan.state.index,2);assert.match(partial.plan.reply,/Which country/);
+ assert.equal(routeIntent(three,'Malaysia',{state:partial.plan.state,clock,account}).plan.fields[2].value,'Malaysia');
+ const attachment=compileRules(validateRules([{...purchase,steps:[{...purchase.steps[0],mediaId:'01234567-89ab-cdef-0123-456789abcdef'},purchase.steps[1]]}]));
+ const kept=routeIntent(attachment,'Price for 5 MP 4 nos',opts);
+ assert.equal(kept.plan.state.index,0);assert.ok(kept.plan.mediaId);
+});
+test('bare product and quantity waits for directory choice, survives invalid number, and is never assigned to unrelated flows',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ const initial=routeIntent(m,'5 MP 4 nos',opts);
+ assert.equal(initial.plan.menu,true);assert.deepEqual(initial.plan.fields,[]);
+ const retry=routeIntent(m,'99',{state:initial.plan.state,clock,account});
+ const purchaseRoute=routeIntent(m,'1',{state:retry.plan.state,clock,account});
+ assert.equal(purchaseRoute.plan.done,true);assert.deepEqual(purchaseRoute.plan.fields,[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);
+ const other=routeIntent(m,'2',{state:initial.plan.state,clock,account});
+ assert.equal(other.rule.id,'support');assert.deepEqual(other.plan.fields,[]);
+ const changed=routeIntent(m,'Something else',{state:initial.plan.state,clock,account});
+ const withoutDraft=routeIntent(m,'1',{state:changed.plan.state,clock,account});
+ assert.equal(withoutDraft.plan.done,false);assert.deepEqual(withoutDraft.plan.fields,[]);
+ const later=routeIntent(m,'1',{state:initial.plan.state,clock:clock+1800001,account});assert.equal(later,null);
+});
+test('first-message prefill is persisted and does not send intermediate questions',async()=>{
+ const calls=[],phone='123456789';
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ try{
+  service.enqueue([{id:'initial-purchase',from:phone,name:'Customer',text:'Price for 5 MP 4 nos',timestamp:clock}]);
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(service.idle(),true);assert.deepEqual(calls,['Thank you.\n\nOur team will follow up.']);
+  const c=service.summary().contacts[0];assert.equal(c.completed,1);assert.equal(c.paused,1);
+  assert.deepEqual(JSON.parse(c.fields),[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);
+ }finally{service.close();}
+});
