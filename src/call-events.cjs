@@ -16,6 +16,6 @@ function callRecord(input,domain,now=Date.now()){
  const timestamp=raw>0&&raw<1e12?raw*1000:raw;
  if(!Number.isFinite(timestamp)||timestamp>now+60000||now-timestamp>300000)return null;
  const kind=input.isVideo?'video_call':'voice_call';
- return {id:'call:'+createHash('sha256').update(from+'\0'+input.id).digest('hex'),from,name:from,text:'',timestamp,phoneNumber:phoneFromJid(input.callerPn)||phoneFromJid(input.from),attachment:{kind,name:input.isVideo?'视频来电':'语音来电'}};
+ return {id:'call:'+createHash('sha256').update(input.id).digest('hex'),from,name:from,text:'',timestamp,phoneNumber:phoneFromJid(input.callerPn)||phoneFromJid(input.from),attachment:{kind,name:input.isVideo?'视频来电':'语音来电'}};
 }
 module.exports={callAsset,callRecord,notCall};
