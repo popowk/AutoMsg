@@ -23,7 +23,9 @@ async function readNativeAttachment(open,mime,name,timeoutMs=45000){
  const operation=(async()=>{
   stream=await open(controller.signal);
   if(expired){stop();throw Error('附件下载超时');}
-  return readAttachment(stream,mime,name);
+  const asset=await readAttachment(stream,mime,name);
+  if(expired)throw Error('附件下载超时');
+  return asset;
  })();
  try{return await Promise.race([operation,deadline]);}
  finally{clearTimeout(timer);}
