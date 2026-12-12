@@ -87,3 +87,28 @@ test('terminal disconnect reasons do not create reconnect loops',async()=>{
   await engine.action('12345','start');sockets.at(-1).emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:408}}}});assert.equal(timers.size,1);engine.stop('12345');assert.equal(timers.size,0);assert.equal(engine.status('12345').nextRetryAt,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('deleted native accounts release timers and cannot be revived by stale socket events',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-forget-')),sockets=[],timers=new Map(),changes=[];
+ let seq=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{},onChange:id=>changes.push(id),schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  for(let n=0;n<100;n++){
+   const id=String(10000+n);await engine.start(id);const socket=sockets.at(-1);
+   socket.emit('connection.update',{connection:'close'});assert.equal(timers.size,1);
+   const old=[...timers.values()][0];assert.equal(engine.forget(id),true);assert.equal(timers.size,0);
+   socket.emit('connection.update',{connection:'open'});old.fn();
+   assert.equal(engine.status(id).state,'STOPPED');assert.equal(timers.size,0);
+  }
+  const count=changes.length;engine.close();assert.equal(changes.length,count);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('cannot forget a native session while its work remains active',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-forget-busy-'));let release;
+ const engine=createNative({root,load:()=>new Promise(r=>{release=r;}),onMessage:()=>{}});
+ try{
+  const pending=engine.start('12345');assert.equal(engine.forget('12345'),false);
+  engine.stop('12345');release({});await pending;assert.equal(engine.forget('12345'),true);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
