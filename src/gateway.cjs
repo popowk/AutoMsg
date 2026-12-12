@@ -34,17 +34,17 @@ async function call(g,path,options={},fetchImpl=globalThis.fetch){
 }
 async function status(g,fetchImpl){
  const r=await call(g,'/api/sessions/'+encodeURIComponent(g.session),{},fetchImpl);
- if(!r.ok)return {ok:false,status:r.status,state:'unavailable'};
+ if(!r.ok){await discardBody(r);return {ok:false,status:r.status,state:'unavailable'};}
  const d=await r.json();return {ok:d.status==='WORKING',state:String(d.status||'unknown'),name:String(d.me?.pushName||''),number:String(d.me?.id||'')};
 }
 async function action(g,command,callback,fetchImpl){
  const name=encodeURIComponent(g.session);
  if(command==='create'){
   const r=await call(g,'/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:g.session,start:true,config:{webhooks:[{url:callback,events:['message'],hmac:{key:g.secret}}]}})},fetchImpl);
-  return {ok:r.ok,status:r.status};
+  await discardBody(r);return {ok:r.ok,status:r.status};
  }
  if(!['start','restart','stop','logout'].includes(command))throw Error('操作无效');
- const r=await call(g,'/api/sessions/'+name+'/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},fetchImpl);return {ok:r.ok,status:r.status};
+ const r=await call(g,'/api/sessions/'+name+'/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},fetchImpl);await discardBody(r);return {ok:r.ok,status:r.status};
 }
 async function qr(g,fetchImpl){
  const r=await call(g,'/api/'+encodeURIComponent(g.session)+'/auth/qr',{headers:{Accept:'image/png'}},fetchImpl);
@@ -57,7 +57,7 @@ async function send(g,phone,text,fetchImpl,asset=null){
  const endpoint=asset?{image:'sendImage',video:'sendVideo',document:'sendFile'}[asset.kind]:'sendText';if(!endpoint)throw Error('不支持的素材类型');
  const payload=asset?{session:g.session,chatId,caption:text,file:{mimetype:asset.mime,filename:asset.name,data:Buffer.from(asset.data).toString('base64')},...(asset.kind==='video'?{convert:false}: {})}:{session:g.session,chatId,text};
  const r=await call(g,'/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:asset?90000:15000},fetchImpl);
- if(!r.ok)return {ok:false,status:r.status};
+ if(!r.ok){await discardBody(r);return {ok:false,status:r.status};}
  const d=await r.json();return {ok:true,id:typeof d.id==='string'?d.id:typeof d.id?._serialized==='string'?d.id._serialized:''};
 }
 async function download(g,asset,fetchImpl){
