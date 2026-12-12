@@ -70,7 +70,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function armNotification(){
     clearTimeout(notificationTimer);notificationTimer=null;
     if(closed||isDraining())return;
-    const next=statement(db,"SELECT MIN(next_at) AS due FROM notifications WHERE state='retry_wait' AND next_at>?").get(now()).due;
+    const next=statement(db,"SELECT MIN(n.next_at) AS due FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='retry_wait' AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END)").get(getSpeech()?.enabled?1:0).due;
     if(next===null)return;
     notificationTimer=setTimeout(()=>{notificationTimer=null;void notify().catch(()=>console.error('AutoMsg notification worker failed'));},Math.max(1,Math.min(2147483647,next-now())));
     notificationTimer.unref?.();
