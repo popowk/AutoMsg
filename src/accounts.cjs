@@ -176,7 +176,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   function cleanup(){
     for(const a of list()){
-      try{const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');if(!services.has(a.phone)&&!fs.existsSync(file))continue;const s=service(a.phone);if(!s.idle())continue;s.utilities.clean();if(a.archived){s.close();services.delete(a.phone);releaseTransport(a.phone);}}catch{console.error('AutoMsg log cleanup failed');}
+      try{const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');if(!services.has(a.phone)&&!fs.existsSync(file))continue;const s=service(a.phone);if(!s.idle())continue;s.utilities.clean();s.maintain();if(a.archived){s.close();services.delete(a.phone);releaseTransport(a.phone);}}catch{console.error('AutoMsg log cleanup failed');}
     }
   }
   function setDraining(value){const previous=draining;draining=!!value;if(previous&&!draining)for(const [phone,s] of services){if(!find(phone)?.archived)s.recover();}}
