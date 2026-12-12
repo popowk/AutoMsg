@@ -129,6 +129,8 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
      for(const [i,source] of sources.entries()){try{fs.lstatSync(source);}catch(e){if(e.code==='ENOENT')continue;throw e;}const dest=path.join(trash,String(i));fs.renameSync(source,dest);moved.push([source,dest]);}
      save({...getConfig(),accounts:list().filter(x=>x.phone!==phone)});
     }catch(e){for(const [source,dest] of moved.reverse())fs.renameSync(dest,source);fs.rmSync(trash,{recursive:true,force:true});throw e;}
+    // Only forget after the account deletion is durably committed.
+    native.forget(phone);monitor.forget(phone);readyAccounts.delete(phone);onChange(phone);
     let cleanupPending=false;try{fs.rmSync(trash,{recursive:true,force:true});}catch{cleanupPending=true;}
     return {ok:true,cleanupPending};
   }
@@ -240,6 +242,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>draining?Promise.resolve():monitor.tick(),check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>draining?Promise.resolve():monitor.tick(),check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};
