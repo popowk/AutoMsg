@@ -517,19 +517,21 @@ function armPoll(immediate=false){
  clearTimeout(pollTimer);pollTimer=null;const task=pollTask();if(!task||pollRunning)return;
  pollTimer=setTimeout(async()=>{pollTimer=null;const next=pollTask();if(!next)return;pollRunning=true;try{await next[1]();}catch{}finally{pollRunning=false;armPoll();}},immediate?0:task[0]);
 }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleRefresh();armPoll(true);});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(events&&!live&&!heartbeatTimer)connectEvents();scheduleRefresh();}armPoll(true);});
 function connectEvents(){
  disconnectEvents();if($('dashboard').hidden||accountLoadFailed)return;
  const stream=new EventSource('/api/events?'+new URLSearchParams({account,overview:'1'}));events=stream;
- // Server heartbeats arrive every 15 seconds. A half-open stream may never emit an error.
+ // Cover initial handshakes, browser-managed reconnects and half-open streams.
+ // Heartbeats arrive every 15 seconds; a silent connection gets replaced.
  const resetHeartbeat=()=>{if(events!==stream)return;clearTimeout(heartbeatTimer);heartbeatTimer=setTimeout(()=>{
   if(events!==stream)return;connectEvents();$('live-status').textContent='重连中 · 定时补偿';scheduleRefresh();armPoll();
  },45000);};
+ resetHeartbeat();
  stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;resetHeartbeat();$('live-status').textContent='实时连接';scheduleRefresh();armPoll();});
  stream.addEventListener('heartbeat',()=>{if(events!==stream||!live)return;resetHeartbeat();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
  stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});
- stream.onerror=()=>{if(events!==stream)return;clearTimeout(heartbeatTimer);heartbeatTimer=null;live=false;void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
+ stream.onerror=()=>{if(events!==stream)return;live=false;if(!heartbeatTimer)resetHeartbeat();void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
 }
 let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,updateWatchTimer;
 function renderUpdate(version,update){
