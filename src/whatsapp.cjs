@@ -206,7 +206,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),intent=call.name;
     const set=(state,reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
     if(!c||!s?.enabled||s.archived||c.paused||c.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>120000){set('call_received');return;}
-    const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND received<=? AND "+notCall).get(m.phone,m.received).last;
+    const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND received<=? AND (body<>'' OR attachment<>'') AND "+notCall).get(m.phone,m.received).last;
     if(!last||now()-last>=86400000){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
