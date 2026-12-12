@@ -261,11 +261,11 @@ let diagnosticsRequest=0;
 async function loadDiagnostics(){const current=snapshot(),request=++diagnosticsRequest,r=await api('diagnostics',undefined,{},current.account);if(!isCurrent(current)||request!==diagnosticsRequest)return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
 $('refresh-logs').onclick=action(loadDiagnostics);
 // Keep an outstanding request ID across transient browser/network failures and account switches.
-const manualRequests=new Map(),manualPendingIds=new Set(),manualStorageKey='automsg.pendingManualIds.v1';
+const manualRequests=new Map(),manualReviewed=new Map(),manualPendingIds=new Set(),manualStorageKey='automsg.pendingManualIds.v1';
 try{const saved=JSON.parse(sessionStorage.getItem(manualStorageKey)||'[]');if(Array.isArray(saved))for(const id of saved.slice(0,64))if(typeof id==='string'&&/^[a-f0-9]{32}$/.test(id))manualPendingIds.add(id);}catch{}
 function persistManualIds(){try{sessionStorage.setItem(manualStorageKey,JSON.stringify([...manualPendingIds]));}catch{}}
-function clearManualRequests(){manualRequests.clear();manualPendingIds.clear();persistManualIds();}
-function forgetManualRequest(key,id){if(manualRequests.get(key)===id)manualRequests.delete(key);manualPendingIds.delete(id);persistManualIds();}
+function clearManualRequests(){manualRequests.clear();manualReviewed.clear();manualPendingIds.clear();persistManualIds();}
+function forgetManualRequest(key,id){if(manualRequests.get(key)===id)manualRequests.delete(key);manualReviewed.delete(id);manualPendingIds.delete(id);persistManualIds();}
 function manualRequest(scope,phone,text,mediaId){
  const key=JSON.stringify([scope,phone,text,mediaId]);let id=manualRequests.get(key);
  if(!id){if(manualPendingIds.size>=64)throw Error('待确认发送已达上限，请打开对应客户会话核对发送状态，再确认已核对的记录。');id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');manualRequests.set(key,id);manualPendingIds.add(id);persistManualIds();}
@@ -280,17 +280,21 @@ function acknowledgeManualResults(scope,phone,rows){
  for(const row of rows){
   if(!manualPendingIds.has(row.id)||row.phone!==phone||!['sent','uncertain','interrupted'].includes(row.state))continue;
   const key=manualResultKey(scope,phone,row);
-  if(manualRequests.get(key)!==row.id)continue;
+  if(manualRequests.get(key)!==row.id&&manualReviewed.get(row.id)!==key)continue;
   forgetManualRequest(key,row.id);count++;
  }
  return count;
 }
 function recoverManualResults(scope,phone,outgoing){
- const recovered=[];
+ const recovered=[],seen=new Set();
  for(const row of outgoing){
-  if(!manualPendingIds.has(row.id)||row.phone!==phone)continue;
+  if(seen.has(row.id)||!manualPendingIds.has(row.id)||row.phone!==phone)continue;
+  seen.add(row.id);
   const key=manualResultKey(scope,phone,row);
+  // A known local request or reviewed row cannot move between accounts or customers.
+  const known=manualReviewed.get(row.id)||[...manualRequests].find(([,id])=>id===row.id)?.[0];if(known&&known!==key)continue;
   if(row.state==='failed'){forgetManualRequest(key,row.id);continue;}
+  manualReviewed.set(row.id,key);
   if(!manualRequests.has(key))manualRequests.set(key,row.id);
   recovered.push(row);
  }
