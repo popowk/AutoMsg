@@ -565,9 +565,15 @@ async function watchUpdate(){
   if(a.bootId)bootIdentity=a.bootId;
   if(!applyingAtStart&&updateApplying)return;
   renderUpdate(a.version,a.update);
- }catch{}finally{updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=setTimeout(watchUpdate,updateApplying?350:8000);}
+ }catch{}finally{
+  updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=null;
+  if(document.visibilityState!=='hidden'||updateApplying)updateWatchTimer=setTimeout(watchUpdate,updateApplying?350:8000);
+ }
 }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void watchUpdate();});
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible')void watchUpdate();
+ else if(!updateApplying){clearTimeout(updateWatchTimer);updateWatchTimer=null;}
+});
 function startUpdateWatch(){clearTimeout(updateWatchTimer);void watchUpdate();}
 const confirmInstall=action(async()=>{
  if(!pendingUpdate||updateApplying||$('apply-update').disabled)return;
@@ -577,7 +583,8 @@ const confirmInstall=action(async()=>{
  try{
   const r=await api('update-apply',{version:requested},{},'');
   if(!r.ok)throw Error(r.error||'无法安装更新');
-  dirty=false;profileDirty=false;$('manual-text').value='';$('manual-media').value='';
+  // Acceptance only starts draining; the host may abandon installation if busy.
+  // Keep drafts until a successful restart actually reloads the page.
   renderUpdate('',{applying:true,version:requested,state:'正在安装更新'});
   startUpdateWatch();
  }finally{$('apply-update').disabled=false;$('apply-update-top').disabled=false;}
