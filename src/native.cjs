@@ -107,7 +107,8 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
    });
    socket.ev.on('call',events=>{
     if(!current()||s.state!=='WORKING'||!Array.isArray(events))return;
-    const rows=events.filter(e=>e?.status==='offer').map(e=>callRecord(e,'s.whatsapp.net',now())).filter(Boolean);
+    const own=String(socket.user?.id||'').split('@')[0].split(':')[0];
+    const rows=events.filter(e=>e?.status==='offer'&&(!own||String(e.from||'').split('@')[0].split(':')[0]!==own)).map(e=>callRecord(e,'s.whatsapp.net',now())).filter(Boolean);
     if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg call reception failed');}
    });
    socket.ev.on('messages.upsert',event=>{
