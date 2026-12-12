@@ -676,10 +676,22 @@ async function previewFile(url,name){
 }
 $('preview-close').onclick=resetPreview;
 $('preview-dialog').oncancel=e=>{e.preventDefault();resetPreview();};
+let backupWrite=null;
+async function mutateBackup(scope,path,payload,refresh){
+ if(backupWrite||!isCurrent(scope)||!scope.account)return;
+ const job={scope};backupWrite=job;
+ const root=$('backup-list'),create=$('create-backup');root.inert=true;create.disabled=true;
+ try{
+  const result=await api(path,payload,{},scope.account);
+  if(isCurrent(scope))await refresh(result);
+ }finally{
+  if(backupWrite===job){backupWrite=null;root.inert=false;create.disabled=false;}
+ }
+}
 async function loadBackups(preloaded){
  const current=snapshot(),result=preloaded??await api('backups');if(!isCurrent(current))return;
  const root=$('backup-list');root.replaceChildren();
- for(const b of result.items){entry(root,[element('span',beijingTime(b.created)+' · '+(b.size/1048576).toFixed(2)+' MB'),button('合并恢复',action(async()=>{if(!confirm('合并缺失历史、资料、素材及规则？当前记录不覆盖，新增规则默认停用。'))return;const r=await api('backup-restore',{id:b.id});await loadAccount();$('error').textContent='恢复 '+r.restored+' 条记录，新增 '+r.addedRules+' 条停用规则';}),{disabled:!archivedAccount}),button('删除备份',action(async()=>{if(!confirm('删除该备份？'))return;await api('backup-delete',{id:b.id});await loadBackups();}))]);}
+ for(const b of result.items){entry(root,[element('span',beijingTime(b.created)+' · '+(b.size/1048576).toFixed(2)+' MB'),button('合并恢复',action(async()=>{if(!confirm('合并缺失历史、资料、素材及规则？当前记录不覆盖，新增规则默认停用。'))return;await mutateBackup(current,'backup-restore',{id:b.id},async r=>{await loadAccount();if(account===current.account)$('error').textContent='恢复 '+r.restored+' 条记录，新增 '+r.addedRules+' 条停用规则';});}),{disabled:!archivedAccount}),button('删除备份',action(async()=>{if(!confirm('删除该备份？'))return;await mutateBackup(current,'backup-delete',{id:b.id},()=>loadBackups());}))]);}
  if(!result.items.length)root.textContent='暂无备份';
 }
 $('archive-account').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;const archived=!archivedAccount;if(!confirm(archived?'停用后停止接收与自动回复，保留历史资料。':'启用账号？自动回复仍需手动开启。'))return;await api('archive',{archived});await loadAccounts();await loadAccount();});
@@ -730,7 +742,7 @@ $('migration-import').onclick=action(async()=>{
   $('error').textContent='迁移完成：'+result.inserted+' 条记录，'+result.addedRules+' 条停用规则。请恢复账号后重新扫码。';
  }finally{password.fill(0);button.disabled=false;}
 });
-$('create-backup').onclick=action(async()=>{await api('backup',{});await loadBackups();});
+$('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
 action(async()=>{try{await init();}finally{startUpdateWatch();}})();
