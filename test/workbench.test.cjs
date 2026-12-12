@@ -99,3 +99,22 @@ test('compact conversation cache avoids repeat SQL reads and invalidates after w
   assert.equal(wb.conversation('12345',true).customer.name,'A');
  }finally{raw.close();}
 });
+
+test('direct manual send takes over atomically and duplicate recovery never pauses a resumed customer',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[],id='1234567890abcdef',rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['buy'],priority:1,reply:'Which model?'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ try{
+  s.enqueue([{id:'m1',from:phone,name:'Customer',text:'hello',timestamp:clock}]);
+  for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  await assert.rejects(s.manualReply(phone,'Hello',id,'missing',true),/素材不存在/);
+  assert.equal(s.conversation(phone).customer.paused,0);
+  const sent=await s.manualReply(phone,'Hello',id,'',true);assert.equal(sent.state,'sent');
+  assert.equal(s.conversation(phone).customer.paused,1);
+  const before=calls.length;s.enqueue([{id:'m2',from:phone,name:'Customer',text:'buy',timestamp:clock}]);
+  for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,before);assert.equal(s.conversation(phone).inbound.find(x=>x.id==='m2').state,'paused');
+  s.pause(phone,false);
+  assert.equal((await s.manualReply(phone,'Hello',id,'',true)).state,'sent');
+  assert.equal(s.conversation(phone).customer.paused,0);assert.equal(calls.length,before);
+ }finally{s.close();}
+});
