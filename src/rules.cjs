@@ -6,10 +6,10 @@ function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().t
 // Intent aliases expand only keywords the administrator has actually configured.
 // Keep the vocabulary narrow: no generic product-to-intent assumptions.
 const groups=[
- ['price','prices','pricing','how much','precio','precios','prix','价格','多少钱','كم السعر','prcie','pirce'],
+ ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce'],
  ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton'],
  ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购'],
- ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','كتالوج','catlog','catelog'],
+ ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog'],
  ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商'],
  ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发'],
  ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修'],
