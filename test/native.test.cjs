@@ -130,3 +130,37 @@ test('native handshake watchdog reconnects silent sockets but never interrupts Q
   engine.stop('12345');assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('network address change and offline recovery reconnect working sessions without direct fallback',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-network-change-')),timers=new Map(),sockets=[];
+ let seq=0,clock=1800000000000,address='192.168.1.10',ended=0,transports=0,closedTransports=0,release;
+ const networkInterfaces=()=>address?{en0:[{family:'IPv4',internal:false,address}]}:{};
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:options=>{const ev=new EventEmitter();sockets.push({ev,options});return {ev,end(){ended++;},sendMessage:()=>new Promise(r=>{release=r;})};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces,network:async()=>{transports++;return {agent:{proxy:true},dispatcher:{proxy:true},close(){closedTransports++;}};},onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const fire=async delay=>{const [id,t]=timers.entries().next().value;timers.delete(id);assert.equal(t.delay,delay);clock+=delay;t.fn();await new Promise(r=>setImmediate(r));};
+ try{
+  await engine.start('12345');sockets[0].ev.emit('connection.update',{connection:'open'});
+  engine.checkNetwork();assert.equal(ended,0);
+  const sending=engine.send('12345','123456789','hello');address='192.168.1.11';engine.checkNetwork();assert.equal(ended,0);
+  release({key:{id:'out'}});await sending;engine.checkNetwork();
+  assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(ended,1);assert.equal(closedTransports,1);
+  await fire(1000);assert.equal(transports,2);assert.equal(sockets[1].options.agent.proxy,true);sockets[1].ev.emit('connection.update',{connection:'open'});
+  address='';engine.checkNetwork();assert.equal(engine.status('12345').ok,true);
+  address='192.168.1.11';engine.checkNetwork();assert.equal(engine.status('12345').state,'RECONNECTING');await fire(1000);sockets[2].ev.emit('connection.update',{connection:'open'});
+  engine.checkNetwork();assert.equal(timers.size,0);engine.stop('12345');address='192.168.1.12';engine.checkNetwork();assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('network recovery shortens backoff but never restarts terminal or pairing states',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-network-backoff-')),timers=new Map(),sockets=[];
+ let seq=0,address='10.0.0.1',clock=1800000000000;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{},networkInterfaces:()=>({eth:[{family:4,address,internal:false}]}),now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await engine.start('12345');sockets[0].emit('connection.update',{connection:'close'});assert.equal(engine.status('12345').nextRetryAt,clock+2000);
+  address='10.0.0.2';engine.checkNetwork();assert.equal(engine.status('12345').nextRetryAt,clock+1000);assert.equal(timers.size,1);
+  engine.stop('12345');await engine.start('12345');sockets[1].emit('connection.update',{qr:'pair'});
+  address='10.0.0.3';engine.checkNetwork();assert.equal(engine.status('12345').state,'SCAN_QR_CODE');assert.equal(timers.size,0);
+  sockets[1].emit('connection.update',{connection:'close',lastDisconnect:{error:{output:{statusCode:401}}}});
+  address='10.0.0.4';engine.checkNetwork();assert.equal(engine.status('12345').state,'LOGGED_OUT');assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
