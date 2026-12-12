@@ -722,33 +722,53 @@ $('delete-account-form').onsubmit=async e=>{
   $('error').textContent=r.cleanupPending?'账号已删除，但本地暂存文件清理失败，请检查应用数据目录':'账号已删除';
  }catch(err){$('delete-result').textContent=err.message;}finally{submit.disabled=false;$('delete-cancel').disabled=false;}
 };
-$('portable-export').onclick=action(async()=>{
- const current=account,password=$('portable-password').value;if(password.length<8)throw Error('备份密码至少 8 个字符');
- const r=await fetch('/api/portable-export?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
- if(!r.ok)throw Error((await r.json()).error||'导出失败');downloadBlob('AutoMsg-'+beijingTime(Date.now()).slice(0,10)+'.amsg',await r.blob());$('portable-password').value='';
-});
-$('portable-import').onclick=action(async()=>{
- const current=account,file=$('portable-file').files[0],password=new TextEncoder().encode($('portable-password').value);
- if(!archivedAccount||!file||file.size>64*1024*1024||password.length<8||password.length>1024)throw Error('请选择空白停用账号、有效备份文件及密码');
- if(!confirm('确认备份来自同一 WhatsApp 账号？仅导入空白停用账号，所有恢复规则默认停用。'))return;
- const header=new Uint8Array(2);new DataView(header.buffer).setUint16(0,password.length);
- const r=await fetch('/api/portable-import?'+new URLSearchParams({account:current}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob([header,password,file])});
- const result=await r.json();if(!r.ok)throw Error(result.error||'导入失败');$('portable-password').value='';$('portable-file').value='';if(account===current)await loadAccount();$('error').textContent='导入 '+result.inserted+' 条记录，新增 '+result.addedRules+' 条停用规则';
-});
-$('migration-import').onclick=action(async()=>{
- const file=$('migration-file').files[0],password=new TextEncoder().encode($('migration-password').value);
- if(!file||file.size>64*1024*1024||password.length<8||password.length>1024)throw Error('请选择有效备份文件及密码');
- if((dirty||profileDirty)&&!confirm('未保存的修改将丢失，继续？'))return;
- if(!confirm('新建停用账号并导入历史资料？不会迁移登录凭据或自动回复历史消息。'))return;
- const button=$('migration-import');button.disabled=true;
+let portableWork=false;
+async function withPortableWork(task){
+ if(portableWork)return;
+ portableWork=true;
+ const controls=['portable-export','portable-import','migration-import'].map($);
+ for(const control of controls)control.disabled=true;
+ try{await task();}finally{portableWork=false;for(const control of controls)control.disabled=false;}
+}
+async function portableRequest(path,body,scope='',binary=true){
+ const signal=AbortSignal.timeout(180000);
+ let response,value;
  try{
-  const header=new Uint8Array(2);new DataView(header.buffer).setUint16(0,password.length);
-  const response=await fetch('/api/portable-import-new',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Blob([header,password,file])});
-  const result=await response.json();if(!response.ok)throw Error(result.error||'迁移失败');
-  $('migration-password').value='';$('migration-file').value='';account=result.phone;await loadAccounts();await loadAccount();
-  $('error').textContent='迁移完成：'+result.inserted+' 条记录，'+result.addedRules+' 条停用规则。请恢复账号后重新扫码。';
- }finally{password.fill(0);button.disabled=false;}
-});
+  response=await fetch('/api/'+path+'?'+new URLSearchParams(scope?{account:scope}:{}),{method:'POST',headers:{'Content-Type':binary?'application/octet-stream':'application/json'},body,signal});
+  value=response.ok&&path==='portable-export'?await response.blob():await response.json();
+ }catch{throw Error(signal.aborted?'备份操作超时，结果未确认，请核对后再试':'连接或响应异常，备份操作结果未确认，请核对后再试');}
+ if(!response.ok)throw Error(value?.error||'备份操作失败（HTTP '+response.status+'）');
+ if(path!=='portable-export'&&(!value||typeof value!=='object'||!Number.isInteger(value.inserted)||!Number.isInteger(value.addedRules)||(path==='portable-import-new'&&typeof value.phone!=='string')))throw Error('备份响应异常，结果未确认，请核对后再试');
+ return value;
+}
+function portableBody(file,password){
+ const header=new Uint8Array(2);new DataView(header.buffer).setUint16(0,password.length);
+ return new Blob([header,password,file]);
+}
+$('portable-export').onclick=action(()=>withPortableWork(async()=>{
+ const current=snapshot(),input=$('portable-password'),password=input.value;if(!current.account||password.length<8)throw Error('请选择账号并输入至少 8 个字符的备份密码');
+ const blob=await portableRequest('portable-export',JSON.stringify({password}),current.account,false);
+ downloadBlob('AutoMsg-'+beijingTime(Date.now()).slice(0,10)+'.amsg',blob);
+ if(isCurrent(current)&&input.value===password)input.value='';
+}));
+async function importPortable(createNew){
+ const current=snapshot(),input=$(createNew?'migration-file':'portable-file'),secret=$(createNew?'migration-password':'portable-password'),file=input.files[0],original=secret.value,password=new TextEncoder().encode(original);
+ try{
+  if(!file||file.size>64*1024*1024||password.length<8||password.length>1024||(!createNew&&(!current.account||!archivedAccount)))throw Error(createNew?'请选择有效备份文件及密码':'请选择空白停用账号、有效备份文件及密码');
+  if(!createNew&&hasUnsavedWork())throw Error('请先保存当前修改，再导入备份');
+  if(!confirm(createNew?'新建停用账号并导入历史资料？不会迁移登录凭据或自动回复历史消息。':'确认备份来自同一 WhatsApp 账号？仅导入空白停用账号，所有恢复规则默认停用。'))return;
+  const result=await portableRequest(createNew?'portable-import-new':'portable-import',portableBody(file,password),createNew?'':current.account);
+  if(isCurrent(current)){
+   if(secret.value===original)secret.value='';
+   if(input.files[0]===file)input.value='';
+   if(createNew){if(!hasUnsavedWork()){account=result.phone;await loadAccounts();await loadAccount();}else await loadAccounts();}
+   else if(!hasUnsavedWork())await loadAccount();
+  }else if(createNew)await loadAccounts();
+  $('error').textContent=(createNew?'迁移完成：':'导入 ')+result.inserted+' 条记录，新增 '+result.addedRules+' 条停用规则'+(createNew?'。请在账号管理中选择迁移账号并重新扫码。':'');
+ }finally{password.fill(0);}
+}
+$('portable-import').onclick=action(()=>withPortableWork(()=>importPortable(false)));
+$('migration-import').onclick=action(()=>withPortableWork(()=>importPortable(true)));
 $('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
