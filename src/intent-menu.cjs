@@ -13,11 +13,12 @@ function directory(matcher,clock){
  }
  return items;
 }
-function guide(matcher,clock,account,retry=false){
- const items=directory(matcher,clock);if(!items.length)return null;
+function guide(matcher,clock,account,retry=false,candidates=null){
+ const all=directory(matcher,clock),ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?all.filter(x=>ids.has(x.id)):all;
+ const items=ids&&filtered.length>=2?filtered:all;if(!items.length)return null;
  const welcome=matcher.welcome(clock),intro=String(welcome?.reply||'Hello! How can we help you?').trim().slice(0,1200);
  const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
- const reply=[retry?'Please choose an available option.':intro,list,'Reply with a number or tell us what you need.'].join('\n\n');
+ const reply=[candidates?'Which of these best describes what you need?':retry?'Please choose an available option.':intro,list,'Reply with a number or tell us what you need.'].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account}={}){
@@ -38,8 +39,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
   if(n!==null)return guide(matcher,clock,account,true);
  }
- const direct=matcher.direct(message,clock);
- if(direct)return choose(matcher.find(direct.id));
+ const decision=matcher.decide(message,clock);
+ if(decision.match)return choose(matcher.find(decision.match.id));
+ if(decision.candidates.length)return guide(matcher,clock,account,false,decision.candidates);
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting);
   if(menu)return menu;
