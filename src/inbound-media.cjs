@@ -2,6 +2,14 @@
 const MAX=16*1024*1024;
 const kinds=new Set(['image','video','audio','document','sticker']);
 const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/wav','audio/x-wav','audio/webm','application/pdf','application/octet-stream']);
+// Some adapters put user-authored captions only in the attachment envelope.
+// Never interpret attachment names, descriptions or call metadata as text.
+function captionText(body,raw){
+ const text=typeof body==='string'?body:'';
+ let a=raw;try{if(typeof raw==='string')a=JSON.parse(raw);}catch{return text;}
+ if(!a||typeof a!=='object'||!(['image','video'].includes(a.kind)||/^(?:image|video)\//i.test(a.mime||'')))return text;
+ return (text.trim()||(typeof a.caption==='string'?a.caption.trim():'')).slice(0,8192);
+}
 async function discardBody(response){try{await response?.body?.cancel?.();}catch{}}
 async function readAttachment(stream,mime,name){
  let size=0;const chunks=[];
@@ -47,4 +55,4 @@ async function download(settings,asset,fetchImpl=globalThis.fetch){
  if(Number(response.headers.get('content-length'))>MAX){await discardBody(response);throw Error('附件过大');}
  return readAttachment(response.body,meta.mime_type||asset.mime,asset.name);
 }
-module.exports={MAX,metadata,download,readAttachment,readNativeAttachment,discardBody};
+module.exports={MAX,metadata,download,readAttachment,readNativeAttachment,discardBody,captionText};
