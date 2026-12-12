@@ -209,19 +209,20 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const options={state,first,clock:now(),account:s?.phone};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):routeIntent(rules,m.body,options);
-        const {rule,match,plan}=route||{};
+        const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!plan.menu&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
-        if(!plan.menu)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+        if(!plan.menu&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
         const commitPlan=()=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
           if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
-          if(rule.steps?.length)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
+          if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+          if(rule.steps?.length||switching)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.handoff)pauseContact.run(1,m.phone);
         };
@@ -239,9 +240,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
-          else if(plan.menu||rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'');
-        }catch{if(plan.menu||rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
+        }catch{if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
