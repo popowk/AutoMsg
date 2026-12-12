@@ -154,7 +154,7 @@ test('automatic update policy defaults on, preserves authenticated browser work 
 });
 test('automatic installation waits without draining while browser or message work is active',()=>{
  const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8').replace(/\r\n/g,'\n');
- const a=source.indexOf(' function queueAutomatic(){'),b=source.indexOf(' async function check(){',a);assert.ok(a>=0&&b>a);
+ const a=source.indexOf(' function queueAutomatic(delay=30000){'),b=source.indexOf(' async function check(){',a);assert.ok(a>=0&&b>a);
  const code=source.slice(a,b);
  const h=new Function(`
   let autoTimer=null,updatesStarted=true,stopped=false,staged={version:'0.1.99'},restartTimer=null,busy=false,allowed=false,called=0,id=0;
@@ -163,8 +163,8 @@ test('automatic installation waits without draining while browser or message wor
   ${code}
   return {queueAutomatic,allow:()=>allowed=true,setBusy:v=>busy=v,count:()=>called,timers,fire:()=>{const [token,t]=timers.entries().next().value;timers.delete(token);t.fn();},stop:()=>stopped=true};
  `)();
- h.queueAutomatic();h.queueAutomatic();assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,30000);
- h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
+ h.queueAutomatic();h.queueAutomatic(2000);assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,2000);
+ h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,30000);
  h.allow();h.setBusy(true);h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
  h.setBusy(false);h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
  h.queueAutomatic();h.stop();h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);

@@ -43,9 +43,12 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
  function boot(){
   // A previous launch exited before confirming that the local service started.
   if(state.trial)rejectBoot(state.trial);
-  if(state.pending&&!load(state.pending)){clear(state.pending);state.pending=null;state.approved=null;save();}
-  if(state.active&&!load(state.active)){clear(state.active);state.active=null;save();}
-  const p=(!manual||state.approved===state.pending?load(state.pending):null)||load(state.active);
+  // Verify each candidate only once per boot. The verified package object
+  // remains local to this synchronous operation; no trusted mutable cache.
+  const pending=load(state.pending),active=load(state.active);
+  if(state.pending&&!pending){clear(state.pending);state.pending=null;state.approved=null;save();}
+  if(state.active&&!active){clear(state.active);state.active=null;save();}
+  const p=(!manual||state.approved===state.pending?pending:null)||active;
   if(!p)return {version:installed,dir:null,trial:false};
   const trial=p.version===state.pending;
   const dir=path.join(root,'runtime-'+p.version);
@@ -92,14 +95,18 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   if(!record)return fullRequired();
   if(!/^sha256:[0-9a-f]{64}$/.test(record.digest||''))throw Error('GitHub release checksum unavailable');
   const direct='https://github.com/'+REPO+'/releases/download/'+latest.tag+'/'+asset,mirror=proxyURL(proxy);
-  const choices=mirror?[direct,mirror+direct]:[direct];let bytes,lastError;
+  // An explicitly configured mirror is preferred, not a slow fallback.
+  // Direct GitHub remains available when the mirror is unavailable.
+  const choices=mirror?[mirror+direct,direct]:[direct];let bytes,p,lastError;
   for(const url of choices){try{
    const response=await fetchImpl(url,{signal:AbortSignal.timeout(30000)});
-   const candidate=await bounded(response);if(candidate.length!==record.size||digest(candidate)!==record.digest)throw Error('Update checksum or size mismatch');
+   const candidate=await bounded(response);if(candidate.length!==record.size)throw Error('Update checksum or size mismatch');
+   // verify() hashes before parsing. Once the checksum proves these are
+   // the official bytes, an ABI mismatch cannot be fixed by another mirror.
+   try{p=verify(candidate,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return fullRequired();throw e;}
    bytes=candidate;break;
   }catch(e){lastError=e;}}
   if(!bytes)throw lastError||Error('Download failed');
-  let p;try{p=verify(bytes,trust,record.digest);}catch(e){if(e.message==='Incompatible hot update')return fullRequired();throw e;}
   if(p.version!==latest.v||p.channel!==latest.channel||compare(p.version,current)<=0)throw Error('Update version/channel mismatch');
   atomic(bundle(p.version),bytes);const previous=state.pending;state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;save();
   if(previous&&previous!==p.version){clear(previous);save();}

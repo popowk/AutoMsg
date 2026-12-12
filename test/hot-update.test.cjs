@@ -26,13 +26,13 @@ test('stage, rollback failed trial, activate new version and reject corrupted ca
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
-test('HTTPS mirror fallback retains GitHub digest validation',async()=>{
+test('configured HTTPS mirror is preferred and retains GitHub digest validation',async()=>{
  const {proxyURL}=require('../src/proxy.cjs');
  assert.equal(proxyURL('https://mirror.example/proxy'),'https://mirror.example/proxy/');
  for(const url of ['http://mirror.example','https://127.0.0.1','https://user:pass@mirror.example','https://mirror.example/?x=1'])assert.throws(()=>proxyURL(url));
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-mirror-'));const bytes=pack('0.1.2');let calls=[];
- const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('network');return new Response(bytes);};
- try{const h=createHot({root,trust,installed:'0.1.1',fetchImpl});assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.match(calls[2],/^https:\/\/mirror\.example\/https:\/\/github\.com\/popowk\/AutoMsg/);}finally{fs.rmSync(root,{recursive:true,force:true});}
+ const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('direct should not be needed');return new Response(bytes);};
+ try{const h=createHot({root,trust,installed:'0.1.1',fetchImpl});assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.equal(calls.length,2);assert.match(calls[1],/^https:\/\/mirror\.example\/https:\/\/github\.com\/popowk\/AutoMsg/);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('activated runtime startup rejection restores packaged runtime without redownloading failed version',async()=>{
@@ -146,5 +146,23 @@ test('manual installer lookup and hot download share one metadata request and re
   assert.equal((await manual).state,'available');assert.equal((await update).state,'staged');assert.equal(downloads,1);
   offline=true;assert.equal((await checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows)).state,'error');assert.equal(metadata,2);
   offline=false;const retry=checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows);await Promise.resolve();assert.equal(metadata,3);release();assert.equal((await retry).state,'available');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('bad configured mirror falls back to GitHub and validates the official checksum',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-mirror-fallback-')),bytes=pack(),urls=[];
+ const readRows=async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}];
+ try{
+  const h=createHot({root,trust,installed:'0.1.1',readRows,fetchImpl:async url=>{urls.push(url);return new Response(url.startsWith('https://mirror.example/')?Buffer.alloc(bytes.length,65):bytes);}});
+  assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');
+  assert.equal(urls.length,2);assert.match(urls[0],/^https:\/\/mirror\.example\//);assert.match(urls[1],/^https:\/\/github\.com\//);
+  assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.equal(urls.length,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('verified incompatible package requires a full update without redundant mirror download',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-incompatible-')),bytes=Buffer.from(JSON.stringify({...JSON.parse(pack()),abi:'new-abi'}));let downloads=0;
+ try{
+  const h=createHot({root,trust,installed:'0.1.1',readRows:async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}],fetchImpl:async()=>{downloads++;return new Response(bytes);}});
+  assert.deepEqual(await h.check('0.1.1','preview','https://mirror.example/'),{state:'full_required',version:'0.1.2'});assert.equal(downloads,1);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
