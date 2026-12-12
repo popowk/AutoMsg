@@ -57,3 +57,24 @@ test('DingTalk sends one notification for duplicate inbound messages and marks b
   assert.equal(calls,1);assert.equal(service.summary().messages[0].notification_state,'failed');
  }finally{service.close();}
 });
+
+test('webhook identifies resolved international numbers, source, media type and human account name',()=>{
+ const m={account:'9812345',accountName:'海外销售',name:'Customer',phone:'lid:12345678',phone_number:'60123456789',id:'m',body:'',attachment:JSON.stringify({kind:'image',raw:'private image locator'}),referral:'',customer_referral:JSON.stringify({type:'ad',sourceId:'ad1',clickId:'private click id'}),received:1800000000000};
+ const p=payload(m,'json');assert.equal(p.account_id,m.account);assert.equal(p.account_name,m.accountName);
+ assert.equal(p.customer_id,m.phone);assert.equal(p.customer_phone,m.phone_number);assert.equal(p.customer_country,'马来西亚');assert.equal(p.customer_calling_code,'+60');assert.equal(p.customer_source,'ad');assert.equal(p.message_source,'unknown');assert.equal(p.message_type,'image');
+ assert.doesNotMatch(JSON.stringify(p),/private image locator|private click id/);
+ const text=payload(m,'dingtalk').text.content;
+ for(const value of ['海外销售','+60123456789','马来西亚','广告客户','[图片]'])assert.ok(text.includes(value));
+ const unknown={...m,phone_number:'',customer_referral:''};assert.equal(payload(unknown,'json').customer_phone,'');assert.equal(payload(unknown,'json').customer_country,'');assert.match(payload(unknown,'feishu').content.text,/号码：未知/);
+ const voice={...m,body:'hello',attachment:JSON.stringify({kind:'audio'})};assert.match(payload(voice,'feishu').content.text,/\[语音\] hello/);
+});
+test('real notification worker joins resolved contact number and first referral without waiting for image AI',async()=>{
+ const calls=[],clock=1800000000000;
+ const s=createReception({file:':memory:',now:()=>clock,account:'9812345',getAccountName:()=>'销售账号',getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>({enabled:true,url:'https://example.test/webhook',format:'json'}),fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true};}});
+ try{
+  const from='lid:12345678',msg={from,name:'Customer',timestamp:clock,phoneNumber:'60123456789'};
+  s.enqueue([{...msg,id:'first',text:'Hello',referral:{type:'ad',sourceId:'ad1'}},{...msg,id:'image',phoneNumber:'',text:'',attachment:{kind:'image',mime:'image/png'}}]);
+  for(let i=0;i<30&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,2);assert.equal(calls[1].customer_phone,'60123456789');assert.equal(calls[1].customer_country,'马来西亚');assert.equal(calls[1].customer_source,'ad');assert.equal(calls[1].message_source,'unknown');assert.equal(calls[1].account_name,'销售账号');assert.equal(calls[1].message_type,'image');
+ }finally{s.close();}
+});

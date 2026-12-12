@@ -38,7 +38,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getVision=()=>null,account='',backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getVision=()=>null,account='',getAccountName=()=>account,backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
@@ -66,13 +66,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     try{
       for(;;){
         if(closed||isDraining())break;
-        const m=statement(db,"SELECT m.* FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='pending' AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(getSpeech()?.enabled?1:0);
+        const m=statement(db,"SELECT m.*,c.phone_number,c.referral AS customer_referral FROM notifications n JOIN messages m ON m.id=n.message_id LEFT JOIN contacts c ON c.phone=m.phone WHERE n.state='pending' AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(getSpeech()?.enabled?1:0);
         if(!m)break;
         const settings=getNotification();
         const mark=(state,error='')=>{statement(db,'UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         mark('sending');
-        try{await sendNotification(settings,{...m,account},fetchImpl);mark('sent');}
+        try{await sendNotification(settings,{...m,account,accountName:getAccountName()},fetchImpl);mark('sent');}
         catch(e){mark('failed',/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知发送失败');}
       }
     }finally{notifying=false;finish();}
