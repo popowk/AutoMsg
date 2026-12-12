@@ -64,7 +64,7 @@ function createRequestTracker(now=Date.now){
  }
  return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',networkInterfaces=os.networkInterfaces,lanPort=8765}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -216,7 +216,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
-      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget);return ok(result);}
+      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}
       if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics')return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy});
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());

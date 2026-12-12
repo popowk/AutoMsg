@@ -18,11 +18,26 @@ function selectRelease(rows,current,channel,platform,arch=process.arch,target='e
  const latest=list[0];if(!latest)return {state:'no_release'};
  return {state:cmp(latest.v,installed)>0?'available':'current',version:latest.version,preview:latest.v.preview,asset:latest.name,url:'https://github.com/'+repo+'/releases/tag/'+latest.tag};
 }
-async function checkRelease(current,channel,platform=process.platform,fetchImpl=globalThis.fetch,arch=process.arch,target='electron'){
- try{
+function createReleaseReader(fetchImpl=globalThis.fetch){
+ let pending=null;
+ async function read(){
   const r=await fetchImpl('https://api.github.com/repos/'+repo+'/releases?per_page=20',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(10000),redirect:'error'});
-  if(!r.ok)return {state:'error',status:r.status};
-  return selectRelease(await r.json(),current,channel,platform,arch,target);
- }catch{return {state:'error'};}
+  const limit=2*1024*1024;
+  if(!r.ok||!r.body||Number(r.headers?.get('content-length'))>limit){
+   try{await r.body?.cancel?.();}catch{}
+   const error=Error(!r.ok?'Release HTTP '+r.status:!r.body?'Release response missing':'Release too large');if(!r.ok)error.status=r.status;throw error;
+  }
+  const chunks=[];let size=0;
+  for await(const chunk of r.body){size+=chunk.length;if(size>limit)throw Error('Release too large');chunks.push(Buffer.from(chunk));}
+  const rows=JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
+  if(!Array.isArray(rows))throw Error('Invalid release list');
+  return rows;
+ }
+ return ()=>pending||=(Promise.resolve().then(read).finally(()=>{pending=null;}));
 }
-module.exports={selectRelease,checkRelease};
+async function checkRelease(current,channel,platform=process.platform,fetchImpl=globalThis.fetch,arch=process.arch,target='electron',readRows=createReleaseReader(fetchImpl)){
+ try{
+  return selectRelease(await readRows(),current,channel,platform,arch,target);
+ }catch(e){return {state:'error',...(e.status?{status:e.status}:{})};}
+}
+module.exports={selectRelease,checkRelease,createReleaseReader};

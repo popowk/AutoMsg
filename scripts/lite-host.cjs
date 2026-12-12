@@ -5,6 +5,7 @@ const {createServer}=require('../src/server.cjs');
 const {nativeLoader}=require('../src/engine-loader.cjs');
 const {createTransport}=require('../src/proxy-transport.cjs');
 const {createHot}=require('../src/hot-update.cjs');
+const {createReleaseReader}=require('../src/releases.cjs');
 const installed=require('../package.json').version;
 function keyVault(key){
  if(!Buffer.isBuffer(key)||key.length!==32)throw Error('需要 32 字节加密密钥');
@@ -45,6 +46,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
+ const readReleaseRows=createReleaseReader(fetchImpl);
  const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,staged,busy=false,stopped=false;
  let update={state:trust?'初始化':'开发模式'};
  const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);restartTimer=null;};
@@ -92,12 +94,12 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
   key=providedKey?Buffer.from(providedKey):readKey(keyFile,root);
   if(key.length!==32)throw Error('需要 32 字节加密密钥');
   await nativeLoader();
-  if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true});
+  if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true,readRows:readReleaseRows});
   for(;;){
    boot=hot?.boot()||{version:installed,dir:null,trial:false};
    try{
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;

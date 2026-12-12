@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8').replace(/\r\n/g,'\n');
 const extract=(from,to)=>{const a=source.indexOf(from),b=source.indexOf(to,a);assert.ok(a>=0&&b>a);return source.slice(a,b);};
 
 test('global settings requests ignore the selected account even after it changes',async()=>{
@@ -32,4 +32,35 @@ test('application update watcher starts even if initialization fails',async()=>{
  let starts=0;const run=new Function('init','startUpdateWatch','action','return '+line);
  await assert.rejects(run(async()=>{throw Error('initial network failure');},()=>starts++,fn=>fn),/initial network failure/);
  assert.equal(starts,1);
+});
+
+test('independent startup settings are loaded together and failures identify only the failed settings',async()=>{
+ const code=extract('    const tasks=[[','  }\n}');
+ const calls=[],finished=[];
+ const run=new Function('calls','finished',`
+  let revision=1,authRevision=1;
+  const load=name=>()=>{calls.push(name);return new Promise((resolve,reject)=>finished.push({resolve,reject}));};
+  const loadNotification=load('notify'),loadSpeech=load('speech'),loadUpdateSettings=load('update'),loadLan=load('lan');
+  return (async()=>{${code}})();
+ `);
+ const task=run(calls,finished);assert.deepEqual(calls,['notify','speech','update','lan']);
+ finished[0].reject(Error('offline'));for(const f of finished.slice(1))f.resolve();
+ await assert.rejects(task,/部分设置读取失败：消息通知。/);
+});
+test('backup mutations cannot be duplicated or refresh an unrelated account',async()=>{
+ const code=extract('let backupWrite=null;','async function loadBackups('),calls=[],controls={'backup-list':{},'create-backup':{}};
+ const setup=new Function('calls','controls',`
+  let current={account:'A',revision:1},finish;
+  const isCurrent=s=>s.account===current.account&&s.revision===current.revision,$=id=>controls[id];
+  const api=(path,data,params,scope)=>{calls.push({path,scope});return new Promise(r=>finish=r);};
+  ${code}
+  return {mutateBackup,resolve:v=>finish(v),switchAccount:()=>{current={account:'B',revision:2};}};
+ `);
+ const h=setup(calls,controls),scope={account:'A',revision:1};let refreshed=0;
+ const first=h.mutateBackup(scope,'backup',{},()=>refreshed++);
+ await h.mutateBackup(scope,'backup',{},()=>refreshed++);
+ assert.equal(calls.length,1);assert.equal(controls['backup-list'].inert,true);
+ h.switchAccount();h.resolve({ok:true});await first;
+ assert.equal(refreshed,0);assert.equal(controls['create-backup'].disabled,false);
+ await h.mutateBackup(scope,'backup',{},()=>refreshed++);assert.equal(calls.length,1);
 });
