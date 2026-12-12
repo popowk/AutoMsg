@@ -25,3 +25,11 @@ test('release reconciliation dispatches only missing main builds, not a loop on 
  assert.match(y,/do not duplicate or endlessly retry a failed build/);assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
  assert.doesNotMatch(y,/contents: write|git push|gh pr merge/);
 });
+
+test('only the strict verified merge workflow handles successful PR builds',()=>{
+ assert.equal(fs.existsSync(path.join(__dirname,'../.github/workflows/merge.yml')),false);
+ const y=read('merge-verified.yml');
+ assert.match(y,/secrets\.AUTOMSG_RELEASE_TOKEN \|\| github\.token/);
+ assert.match(y,/if \[\[ "\$USE_PAT" != true \]\]; then/);
+ assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
+});

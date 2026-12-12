@@ -126,3 +126,10 @@ test('ambiguous delivery failure never triggers automatic replay',async()=>{
   assert.equal(calls,1);
  }finally{s.close();}
 });
+
+test('voice recognition status does not confuse a reply delivery failure with a transcription failure',()=>{
+ const msg={name:'Customer',phone:'123456789',id:'voice',body:'',attachment:JSON.stringify({kind:'audio'}),state:'failed',received:1800000000000};
+ assert.equal(payload({...msg,error:'语音识别失败：服务暂不可用'},'json').recognition_status,'failed');
+ assert.equal(payload({...msg,error:'HTTP 503'},'json').recognition_status,'unrecognized');
+ assert.equal(payload({...msg,body:'Price please',error:'HTTP 503'},'json').recognition_status,'recognized');
+});

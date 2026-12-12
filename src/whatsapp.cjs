@@ -10,7 +10,7 @@ const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download}=require('./inbound-media.cjs');
-const {audioAsset,transcribe,withSpeechSlot}=require('./speech.cjs');
+const {audioAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
@@ -135,13 +135,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);
     return download(settings,asset,fetchImpl);
   }
-  function recognizeVoice(asset,s,speech){
-    const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived;
+  function recognizeVoice(asset,s,speech,phone){
+    const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
     return withSpeechSlot(async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await downloadAsset(asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribe(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl);
+      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed});
     });
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
@@ -204,10 +204,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     return (async()=>{
       let text;
       try{
-        text=await recognizeVoice(asset,s,speech);
-      }catch{
+        text=await recognizeVoice(asset,s,speech,m.phone);
+      }catch(error){
         if(closed||isDraining())return;
-        update.run('failed','','','','语音识别失败，请查看语音或人工回复',m.id);onChange();return;
+        if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
+        if(pendingStop(db,m.phone)||statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(m.phone)?.opted_out)return processMessage(m,getSettings());
+        const reason=[429,502,503,504].includes(error?.status)?'服务暂不可用':error?.status===401||error?.status===403?'请检查接口密钥或权限':'请查看语音或人工回复';
+        update.run('failed','','','','语音识别失败：'+reason,m.id);onChange();return;
       }
       // Persist text and its reply eligibility together. A configuration
       // change must remain effective even if a hot update is draining.
