@@ -50,7 +50,15 @@ function signedURL(settings,now=Date.now()){
 }
 async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
  const response=await fetchImpl(signedURL(settings),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload(message,settings.format)),redirect:'error',signal:AbortSignal.timeout(8000)});
- if(!response.ok){try{await response.body?.cancel?.();}catch{}throw Error('HTTP '+response.status);}
+ if(!response.ok){
+  const err=Error('HTTP '+response.status);err.status=response.status;
+  if(response.status===429){
+   const raw=String(response.headers?.get('retry-after')||'').trim();
+   const value=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
+   err.retryAfterMs=Number.isFinite(value)?Math.max(0,value):0;
+  }
+  try{await response.body?.cancel?.();}catch{}throw err;
+ }
  if(settings.format==='feishu'){const value=await response.json();if((value.code??value.StatusCode)!==0)throw Error('飞书返回错误');}
  else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0')throw Error('钉钉返回错误');}
  else try{await response.body?.cancel?.();}catch{}
