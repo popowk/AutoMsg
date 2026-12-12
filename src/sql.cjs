@@ -1,4 +1,5 @@
 'use strict';
+const fs=require('node:fs');
 // Cache only fixed SQL text per live connection. Never cache rows or bind values.
 const caches=new WeakMap();
 function statement(db,sql){
@@ -29,4 +30,16 @@ function columns(db,table,schema='main'){
 }
 // Match the exact ECMAScript String.trim() whitespace set used by the reception worker.
 function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body,char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}
-module.exports={statement,cachedQuery,transaction,columns,pendingStop};
+// SQLite already checkpoints automatically. Only truncate an unusually large
+// retained WAL during idle maintenance; never delete history or run VACUUM.
+function maintainWal(db,file,threshold=8*1024*1024){
+ if(db.isTransaction||typeof file!=='string'||!file||file===':memory:')return false;
+ let size;try{size=fs.statSync(file+'-wal').size;}catch(e){if(e.code==='ENOENT')return false;throw e;}
+ if(size<threshold)return false;
+ // PASSIVE never waits for readers. TRUNCATE is attempted only if all frames
+ // were checkpointed, and may still decline if an external reader holds a lock.
+ const row=db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+ if(!row||row.busy!==0||row.log!==row.checkpointed||row.log<0)return false;
+ return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy===0;
+}
+module.exports={statement,cachedQuery,transaction,columns,pendingStop,maintainWal};
