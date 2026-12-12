@@ -14,6 +14,7 @@ const groups=[
  ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发'],
  ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修'],
  ['repair','repairs','repairing','reparación','reparacion','réparation','维修'],
+ ['support','technical support','customer support','technical assistance','售后','技术支持'],
  ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用'],
  ['camera','cameras','caméra','cámara','camara','摄像机','摄像头'],
  ['shipping','freight','delivery cost','shipping cost','运费','运输费用'],
@@ -23,10 +24,11 @@ const groups=[
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{N}'’]+(?:\s+[\p{L}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more)\s+)?$/u;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
 const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑)\s*$/;
-function phrasePresent(input,term,{negation=true}={}){
- const words=wordTerm(term),hay=words?' '+input.words+' ':input.raw,needle=words?' '+lexical(term)+' ':term;
+function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
+function phrasePresent(input,{words,needle},negation=true){
+ const hay=words?input.words:input.raw;
  if(!needle.trim())return false;
  let at=-1;
  while((at=hay.indexOf(needle,at+1))!==-1){
@@ -39,22 +41,22 @@ function compileRules(rules=[]){
  const byId=new Map(rules.map(r=>[r.id,r])),ordered=rules.filter(r=>r.enabled!==false).sort((a,b)=>b.priority-a.priority);
  const result=r=>({id:r.id,intent:r.intent,reply:r.reply,level:r.level||'normal'});
  const entries=ordered.filter(r=>!['fallback','welcome'].includes(r.mode)).map(rule=>({
-  rule,terms:[...new Set(rule.keywords.map(normalize).filter(Boolean))].map(term=>({term,aliases:(aliasByTerm.get(term)||[]).filter(t=>t!==term)})),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean)
+  rule,terms:[...new Set(rule.keywords.map(normalize).filter(Boolean))].map(term=>({...termSpec(term),aliases:(aliasByTerm.get(term)||[]).filter(t=>t!==term).map(termSpec)})),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean).map(termSpec)
  }));
  const welcomes=ordered.filter(r=>r.mode==='welcome'),fallbacks=ordered.filter(r=>r.mode==='fallback');
  function decide(message,clock=Date.now()){
-  const input={raw:normalize(message),words:lexical(message)};
+  const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const hits=[];
   for(const {rule,terms,exclusions} of entries){
-   if(!terms.length||exclusions.some(t=>input.raw.includes(t)||phrasePresent(input,t,{negation:false}))||!inSchedule(rule.schedule,clock))continue;
+   if(!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
    if(rule.mode==='exact'){
     if(terms.some(({term})=>input.raw===term))hits.push({rule,tier:3,count:1});
     continue;
    }
    let literal=0,expanded=0;
-   for(const {term,aliases} of terms){
-    if(phrasePresent(input,term))literal++;
-    else if(rule.mode!=='all'&&aliases.some(t=>phrasePresent(input,t)))expanded++;
+   for(const spec of terms){
+    if(phrasePresent(input,spec))literal++;
+    else if(rule.mode!=='all'&&spec.aliases.some(t=>phrasePresent(input,t)))expanded++;
    }
    const count=literal+expanded;
    if(!count||(rule.mode==='all'&&count!==terms.length))continue;
