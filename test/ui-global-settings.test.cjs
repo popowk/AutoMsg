@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8').replace(/\r\n/g,'\n');
 const extract=(from,to)=>{const a=source.indexOf(from),b=source.indexOf(to,a);assert.ok(a>=0&&b>a);return source.slice(a,b);};
 
 test('global settings requests ignore the selected account even after it changes',async()=>{
