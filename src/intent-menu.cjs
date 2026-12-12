@@ -5,17 +5,18 @@ const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
 const label=r=>String(r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
 function eligible(rule,clock){return !!rule&&rule.enabled!==false&&rule.menu!==false&&!special(rule)&&inSchedule(rule.schedule,clock);}
-function directory(matcher,clock){
+function directory(matcher,clock,ids=null){
  const seen=new Set(),items=[];
  for(const rule of matcher.menu(clock)){
+  if(ids&&!ids.has(rule.id))continue;
   const name=label(rule),key=norm(name);if(!key||seen.has(key))continue;
   seen.add(key);items.push({id:rule.id,label:name});if(items.length===20)break;
  }
  return items;
 }
 function guide(matcher,clock,account,retry=false,candidates=null){
- const all=directory(matcher,clock),ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?all.filter(x=>ids.has(x.id)):all;
- const items=ids&&filtered.length>=2?filtered:all;if(!items.length)return null;
+ const ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?directory(matcher,clock,ids):[];
+ const items=filtered.length>=2?filtered:directory(matcher,clock);if(!items.length)return null;
  const welcome=matcher.welcome(clock),intro=String(welcome?.reply||'Hello! How can we help you?').trim().slice(0,1200);
  const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
  const reply=[candidates?'Which of these best describes what you need?':retry?'Please choose an available option.':intro,list,'Reply with a number or tell us what you need.'].join('\n\n');
