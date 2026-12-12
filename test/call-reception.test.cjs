@@ -78,3 +78,28 @@ test('Cloud video caption is retained for intent matching and notification text'
  const [m]=cloudExtract(p,account);assert.equal(m.text,'Need a price');assert.equal(m.attachment.kind,'video');
  assert.equal(payload({...m,phone:m.from,body:m.text,received:clock},'json').message,'Need a price');
 });
+
+test('attachment-only video captions reach local rules and notifications before any media download',async()=>{
+ const sent=[],notifications=[],rules=[{id:'p',intent:'Price',priority:1,mode:'contains',keywords:['price'],reply:'Which model?'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeDownload:async()=>{throw Error('unexpected media download');},nativeSend:async(to,text)=>{sent.push({to,text});return {ok:true,id:'out'+sent.length};}}),getRules:()=>rules,getNotification:()=>({enabled:true,url:'https://notify.example/hook',format:'json'}),fetchImpl:async(url,opt)=>{notifications.push(JSON.parse(opt.body));return {ok:true};}});
+ try{
+  s.enqueue([{id:'v1',from:phone,name:'Customer',text:'  ',timestamp:clock,attachment:{kind:'video',mime:'video/mp4',caption:'  Need a price  ',name:'video.mp4'}},{id:'v2',from:'987654321',name:'Other',text:'price',timestamp:clock,attachment:{kind:'video',caption:'unrelated'}}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(sent.length,2);
+  assert.equal(s.conversation(phone,true).inbound[0].body,'Need a price');
+  assert.equal(sent.find(x=>x.to===phone).text,'Which model?');
+  assert.equal(notifications.find(x=>x.message_id==='v1').message,'Need a price');
+  assert.equal(s.conversation('987654321',true).inbound[0].body,'price');
+ }finally{s.close();}
+});
+test('caption normalization accepts only actual image and video captions',()=>{
+ const {captionText}=require('../src/inbound-media.cjs');
+ assert.equal(captionText('',JSON.stringify({mime:'video/mp4',caption:' price '})),'price');
+ assert.equal(captionText('existing',{kind:'image',caption:'other'}),'existing');
+ assert.equal(captionText('',{kind:'document',caption:'price',name:'price.pdf'}),'');
+ assert.equal(captionText('',{kind:'video_call',caption:'price'}),'');
+ assert.equal(captionText('',{kind:'video',name:'price.mp4',description:'price'}),'');
+ assert.equal(captionText('',{kind:'video',caption:123}),'');
+ assert.equal(captionText('original','invalid json'),'original');
+ assert.equal(captionText('',{kind:'video',caption:'a'.repeat(9000)}).length,8192);
+});

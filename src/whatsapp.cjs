@@ -9,7 +9,7 @@ const {imageAsset,classifyImage,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
-const {metadata,download}=require('./inbound-media.cjs');
+const {metadata,download,captionText}=require('./inbound-media.cjs');
 const {audioAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution}=require('./customer-attribution.cjs');
@@ -116,7 +116,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       for(const m of items){
         const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
-        if(insert.run(m.id,m.from,name,m.text,m.timestamp,m.attachment?JSON.stringify(m.attachment):'',meta).changes){
+        if(insert.run(m.id,m.from,name,captionText(m.text,m.attachment),m.timestamp,m.attachment?JSON.stringify(m.attachment):'',meta).changes){
           added++;contact.run(m.from,name,m.timestamp,phone,meta);if(notificationEnabled)queueNotification.run(m.id);
         }else if(phone||meta){
           // Replay may contain metadata that was absent on the first delivery.
@@ -167,12 +167,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   }
   function processIncoming(m,s){
     const call=callAsset(m.attachment);if(call)return processCall(m,s,call);
+    // Also normalize pending records saved by older versions.
+    const caption=captionText(m.body,m.attachment);
+    if(caption!==m.body){
+      statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption,m.id);
+      m={...m,body:caption};
+    }
     const image=imageAsset(m.attachment);
     if(image){
-      // Recover captions from adapters that store them separately.
-      const caption=String(m.body||image.caption||'').trim();
-      if(caption!==m.body)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
-      m={...m,body:caption.slice(0,8192)};
       const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
       const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
       // A recent successful image directory already asks what the customer

@@ -133,3 +133,11 @@ test('voice recognition status does not confuse a reply delivery failure with a 
  assert.equal(payload({...msg,error:'HTTP 503'},'json').recognition_status,'unrecognized');
  assert.equal(payload({...msg,body:'Price please',error:'HTTP 503'},'json').recognition_status,'recognized');
 });
+
+test('webhook preserves original visual captions even for old unnormalized messages',()=>{
+ const m={name:'Customer',phone:'123456789',id:'caption',body:'',received:1800000000000,attachment:JSON.stringify({kind:'video',caption:'Need a price'})};
+ assert.equal(payload(m,'json').message,'Need a price');
+ assert.match(payload(m,'dingtalk').text.content,/Need a price/);
+ assert.match(payload(m,'feishu').content.text,/Need a price/);
+ assert.equal(payload({...m,body:'Existing text'},'json').message,'Existing text');
+});
