@@ -163,3 +163,19 @@ test('overview requests coalesce within one account revision and obsolete comple
  assert.equal(h.calls.length,3);assert.equal(h.calls[2].scope.account,'B');
  h.calls[1].resolve();await old;assert.equal(h.refreshes(),1);h.calls[2].resolve();await current;assert.equal(h.refreshes(),1);
 });
+
+test('manual recovery deduplicates repeated rows and reconciles distinct reviewed IDs for identical text',()=>{
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
+ const a='a'.repeat(32),b='b'.repeat(32),other='c'.repeat(32),storage=new Map([['automsg.pendingManualIds.v1',JSON.stringify([a,b,other])]]);
+ const h=new Function('sessionStorage',`
+  const $=()=>({}),action=fn=>fn;
+  ${code}
+  return {recoverManualResults,acknowledgeManualResults,manualPendingIds};
+ `)({getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)});
+ const rows=[{id:a,phone:'12345',body:'same',state:'sent'},{id:b,phone:'12345',body:'same',state:'uncertain'},{id:other,phone:'12345',body:'pending',state:'sending'}];
+ assert.equal(h.recoverManualResults('A','12345',[...rows,...rows]).length,3);
+ assert.equal(h.recoverManualResults('B','12345',rows).length,0);
+ assert.equal(h.acknowledgeManualResults('B','12345',rows),0);
+ assert.equal(h.acknowledgeManualResults('A','12345',rows),2);
+ assert.deepEqual([...h.manualPendingIds],[other]);
+});
