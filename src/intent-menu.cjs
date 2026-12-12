@@ -26,8 +26,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const continuation=current?advance(current,state,message,clock):null;
- if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation};
- const choose=rule=>({rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan:start(rule,clock,account)});
+ if(continuation)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation,reason:{kind:'flow'}};
+ const choose=(rule,reason)=>({rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan:start(rule,clock,account),reason});
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
  if(waiting){
@@ -35,20 +35,20 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
   if(entry){
    const rule=matcher.find(entry.id);
-   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule);
+   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule,{kind:'selection'});
    return guide(matcher,clock,account,true);
   }
   if(n!==null)return guide(matcher,clock,account,true);
  }
  const decision=matcher.decide(message,clock);
- if(decision.match)return choose(matcher.find(decision.match.id));
- if(decision.candidates.length)return guide(matcher,clock,account,false,decision.candidates);
+ if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence});
+ if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting);
-  if(menu)return menu;
+  if(menu)return {...menu,reason:{kind:'directory'}};
  }
  const fallback=matcher.match(message,{first,clock}),rule=matcher.find(fallback?.id);
- return rule?choose(rule):null;
+ return rule?choose(rule,{kind:'fallback'}):null;
 }
 // Images never supply fabricated answers to a question or start a rule by themselves.
 function imageTextRoute(matcher,message,options){
