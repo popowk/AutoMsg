@@ -49,9 +49,29 @@ test('closed VLESS bridge reconnects even without a socket close event',async()=
  const run=async delay=>{assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;assert.equal(t.delay,delay);timers.delete(id);t.fn();await new Promise(r=>setImmediate(r));};
  try{
   await n.action('12345','start');sockets[0].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'WORKING');
-  transports[0].closed=true;await run(5000);assert.equal(sockets[0].ended,1);assert.equal(n.status('12345').state,'RECONNECTING');
+  transports[0].closed=true;assert.equal(n.status('12345').ok,false);assert.equal(n.status('12345').state,'RECONNECTING');await assert.rejects(n.send('12345','123456789','hello'),/未连接/);await assert.rejects(n.download('12345',{raw:'{}'}),/附件不可用/);await run(5000);assert.equal(sockets[0].ended,1);assert.equal(n.status('12345').state,'RECONNECTING');
   sockets[0].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'RECONNECTING');
   await run(2000);assert.equal(transports.length,2);sockets[1].ev.emit('connection.update',{connection:'open'});assert.equal(n.status('12345').state,'WORKING');
   n.stop('12345');assert.equal(transports[1].closed,true);assert.equal(timers.size,0);
+ }finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('HTTP and SOCKS transports expose an idempotent closed state and reject use after disposal',async()=>{
+ const {createTransport}=require('../src/proxy-transport.cjs');
+ for(const url of ['http://127.0.0.1:7890/','socks5://127.0.0.1:1080']){
+  const transport=await createTransport(url);
+  assert.equal(transport.closed,false);
+  transport.close();transport.close();
+  assert.equal(transport.closed,true);
+  await assert.rejects(transport.fetch('https://example.invalid/'),/代理连接已关闭/);
+ }
+});
+test('a proxy that closes during initialization never creates a socket',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-proxy-dead-start-'));let created=0,closed=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{created++;return {ev:new EventEmitter(),end(){}};}};
+ const n=createNative({root,load:async()=>lib,network:()=>({closed:true,close(){closed++;}}),onMessage:()=>{}});
+ try{
+  await assert.rejects(n.action('12345','start'),/代理连接已关闭/);
+  assert.equal(n.status('12345').state,'FAILED');assert.equal(created,0);assert.equal(closed,1);assert.equal(n.canConfigure('12345'),true);
  }finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
 });

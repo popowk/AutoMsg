@@ -28,7 +28,14 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   async function accountFetch(phone,url,opts){
     const host=new URL(url).hostname,a=find(phone);
-    if(a?.kind!=='gateway'&&['graph.facebook.com','lookaside.fbsbx.com'].includes(host)&&a?.networkProxy)return (await transport(phone)).fetch(url,{...opts,redirect:'error'});
+    if(a?.kind!=='gateway'&&['graph.facebook.com','lookaside.fbsbx.com'].includes(host)&&a?.networkProxy){
+      const t=await transport(phone);
+      // Never send a request through an obsolete or closed transport after
+      // the asynchronous factory resolves. Do not retry outbound requests.
+      const current=find(phone);
+      if(!current||current.archived||current.networkProxy!==a.networkProxy||transports.get(phone)?.value!==t||t?.closed)throw Error('代理连接已变更或关闭');
+      return t.fetch(url,{...opts,redirect:'error'});
+    }
     return (fetchImpl||globalThis.fetch)(url,opts);
   }
   const profiles=()=>getConfig().proxyProfiles||[];
