@@ -6,6 +6,7 @@ function createMonitor({list,fetchImpl,now=Date.now,emit=()=>{}}){
  const get=id=>entries.get(id)||{state:'unknown',attempts:0,next:0};
  function reset(id){cancelled.add(id);entries.delete(id);generations.set(id,(generations.get(id)||0)+1);}
  function activate(id){cancelled.delete(id);}
+ function forget(id){if(inflight.has(id))return false;entries.delete(id);cancelled.delete(id);generations.delete(id);return true;}
  async function check(a){
   if(closed||inflight.has(a.phone)||cancelled.has(a.phone))return;
   inflight.add(a.phone);
@@ -29,6 +30,6 @@ function createMonitor({list,fetchImpl,now=Date.now,emit=()=>{}}){
   if(closed||running)return;running=true;
   try{const rows=list().filter(a=>a.kind==='gateway');if(!rows.length)return;const batch=Array.from({length:Math.min(rows.length,4)},(_,i)=>rows[(offset+i)%rows.length]);offset=(offset+batch.length)%rows.length;await Promise.all(batch.map(check));}finally{running=false;}
  }
- return {tick,get,reset,activate,idle:id=>id===undefined?!running&&inflight.size===0:!inflight.has(id),close:()=>{closed=true;entries.clear();}};
+ return {tick,get,reset,activate,forget,idle:id=>id===undefined?!running&&inflight.size===0:!inflight.has(id),close:()=>{closed=true;entries.clear();cancelled.clear();generations.clear();}};
 }
 module.exports={createMonitor};
