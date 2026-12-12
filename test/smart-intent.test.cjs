@@ -6,13 +6,14 @@ const rule=(id,keywords,extra={})=>({id,intent:id,keywords,reply:'Reply '+id,pri
 const rules=validateRules([rule('询价',['price']),rule('报价',['quotation']),rule('目录',['catalog']),rule('代理',['distributor']),rule('售后',['broken']),rule('问候',['hi']),rule('物流',['shipping'])]);
 const matcher=compileRules(rules),clock=Date.now(),account='sales';
 test('configured business keywords recognize common phrasing, languages and known spelling errors',()=>{
- const samples=[['How much for 4 cameras?','询价'],['What is your best PRCIE?','询价'],['¿Cuál es el precio?','询价'],['多少钱一台？','询价'],['كم السعر؟','询价'],['RFQ please','报价'],['Send your catalogue please','目录'],['catlog please','目录'],['Can I become a dealer?','代理'],['My camera does not work','售后'],['shipping please','物流']];
+ const samples=[['How much for 4 cameras?','询价'],['What is your best PRCIE?','询价'],['¿Cuál es el precio?','询价'],['多少钱一台？','询价'],['发一下目录','目录'],['كم السعر؟','询价'],['RFQ please','报价'],['Send your catalogue please','目录'],['catlog please','目录'],['Can I become a dealer?','代理'],['My camera does not work','售后'],['shipping please','物流']];
  for(const [input,intent] of samples)assert.equal(matcher.direct(input)?.intent,intent,input);
  assert.equal(matcher.direct('this thing')?.intent,undefined);
  assert.equal(matcher.direct('priceless')?.intent,undefined);
  assert.equal(matcher.direct('shipping')?.intent,'物流');
  assert.equal(compileRules([rule('hi',['hi'])]).direct('shipping'),null);
  assert.equal(compileRules([rule('custom',['custom'])]).direct('how much'),null);
+ assert.equal(compileRules([rule('quote',['询价'])]).direct('how much')?.id,'quote');
 });
 test('explicit refusals suppress only the rejected intent',()=>{
  for(const [input,intent] of [["I don't need a catalogue, how much?",'询价'],['Not interested in your catalog, price please','询价'],['不要目录，我想问价格','询价'],['No quiero catálogo, precio por favor','询价'],['I am not a dealer, send catalog','目录']])assert.equal(matcher.direct(input)?.intent,intent,input);
