@@ -145,13 +145,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(caption!==m.body)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
       m={...m,body:caption.slice(0,8192)};
       const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
+      const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
       // A recent successful image directory already asks what the customer
       // needs. More captionless images need no additional AI or reply.
-      if(!caption&&s?.enabled&&!s.archived&&customer&&!customer.paused&&!customer.opted_out&&!pendingStop(db,m.phone)&&m.received&&m.received<=now()+60000&&now()-m.received<86400000){
+      if(!caption&&(!state||Array.isArray(state.menu))&&s?.enabled&&!s.archived&&customer&&!customer.paused&&!customer.opted_out&&!pendingStop(db,m.phone)&&m.received&&m.received<=now()+60000&&now()-m.received<86400000){
         const recent=statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sent' AND intent='业务目录' AND received>=? AND received<=? AND CASE WHEN json_valid(attachment) THEN (json_extract(attachment,'$.kind')='image' OR lower(COALESCE(json_extract(attachment,'$.mime'),'')) LIKE 'image/%') ELSE 0 END LIMIT 1").get(m.phone,m.received-60000,m.received);
         if(recent){update.run('cooldown','业务目录','','','已发送图片引导',m.id);onChange();return;}
       }
-      const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
       const options={state,clock:now(),account:s?.phone};
       if(!vision?.enabled||image.vision||!s?.enabled||s.archived||!customer||customer.paused||customer.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>=86400000||imageTextRoute(matcher(),m.body,options)||/^(stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/i.test(m.body))return processMessage(m,s);
       return (async()=>{
@@ -249,10 +249,11 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const preamble=m=>(!m.attachment&&/^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|bonjour|你好|您好)[!！.。?？\s]*$/iu.test(m.body.trim()))||(!m.body.trim()&&!!imageAsset(m.attachment));
   function armBurst(){
     clearTimeout(burstTimer);burstTimer=null;
-    if(closed||isDraining()||!burstWaits.size)return;
-    const future=[...burstWaits.values()].filter(due=>due>Date.now());
-    if(!future.length)return;
-    burstTimer=setTimeout(()=>{burstTimer=null;void drain().catch(()=>console.error('AutoMsg burst worker failed'));},Math.max(1,Math.min(...future)-Date.now()));
+    if(closed||isDraining()||!burstWaits.size||active.size>=limit)return;
+    const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())return;
+    for(const phone of burstWaits.keys())if(!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' LIMIT 1").get(phone))burstWaits.delete(phone);
+    if(!burstWaits.size)return;
+    burstTimer=setTimeout(()=>{burstTimer=null;void drain().catch(()=>console.error('AutoMsg burst worker failed'));},Math.max(1,Math.min(...burstWaits.values())-Date.now()));
     burstTimer.unref?.();
   }
   function groupPreamble(m,s){
