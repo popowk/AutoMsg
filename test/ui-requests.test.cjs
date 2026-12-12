@@ -45,7 +45,7 @@ test('older conversation request cannot render after a later request starts for 
 
 test('manual retry reuses request identity across lost responses and account switches',async()=>{
  const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
- const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},error:{textContent:''}},button={disabled:false};
+ const requests=[],controls={'manual-text':{value:'Hi'},'manual-media':{value:''},'manual-form':{querySelector:()=>button},'manual-reconcile':{},error:{textContent:''}},button={disabled:false};
  let n=0;
  const setup=new Function('controls','requests','random',`
   let account='A',selectedCustomer='12345',accountRevision=1;
