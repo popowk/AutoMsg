@@ -7,6 +7,9 @@ const special=r=>['welcome','fallback'].includes(r.mode);
 // Localize only built-in prompts. Rule labels, user-authored replies and
 // question text remain exactly as configured; no external translation.
 const copy={
+ ms:["Helo! Bagaimanakah kami boleh membantu anda?","Sila pilih pilihan yang tersedia.","Antara pilihan ini, yang manakah paling sesuai dengan keperluan anda?","Balas dengan nombor atau nyatakan keperluan anda.","Terima kasih atas gambar tersebut. Bagaimanakah kami boleh membantu?","Terima kasih atas gambar produk. Adakah anda memerlukan sebut harga atau maklumat produk?","Terima kasih atas gambar tersebut. Adakah anda memerlukan sokongan teknikal atau maklumat produk?","Sila nyatakan keperluan anda."],
+ id:["Halo! Apa yang bisa kami bantu?","Silakan pilih opsi yang tersedia.","Opsi mana yang paling sesuai dengan kebutuhan Anda?","Balas dengan nomor atau jelaskan kebutuhan Anda.","Terima kasih atas gambarnya. Apa yang bisa kami bantu?","Terima kasih atas foto produk. Apakah Anda memerlukan penawaran harga atau informasi produk?","Terima kasih atas gambarnya. Apakah Anda memerlukan dukungan teknis atau informasi produk?","Silakan jelaskan kebutuhan Anda."],
+ vi:["Xin chào! Chúng tôi có thể giúp gì cho bạn?","Vui lòng chọn một lựa chọn có sẵn.","Lựa chọn nào phù hợp nhất với nhu cầu của bạn?","Hãy trả lời bằng số hoặc mô tả nhu cầu của bạn.","Cảm ơn bạn đã gửi hình ảnh. Chúng tôi có thể giúp gì cho bạn?","Cảm ơn bạn đã gửi ảnh sản phẩm. Bạn cần báo giá hay thông tin sản phẩm?","Cảm ơn bạn đã gửi hình ảnh. Bạn cần hỗ trợ kỹ thuật hay thông tin sản phẩm?","Vui lòng mô tả nhu cầu của bạn."],
  en:['Hello! How can we help you?','Please choose an available option.','Which of these best describes what you need?','Reply with a number or tell us what you need.','Thank you for sharing the image. How can we help you?','Thank you for the product image. Would you like a quote or other product information?','Thank you for the image. Do you need technical support or product information?','Please tell us what you need.'],
  zh:['您好！请问需要什么帮助？','请选择有效选项。','请确认您需要哪项服务？','请回复序号，或直接描述您的需求。','感谢您发送图片，请问需要什么帮助？','感谢您发送产品图片，请问需要报价还是产品资料？','感谢您发送图片，请问需要技术支持还是产品资料？','请告诉我们您的需求。'],
  es:['¡Hola! ¿En qué podemos ayudarle?','Elija una opción disponible.','¿Cuál de estas opciones describe mejor lo que necesita?','Responda con un número o cuéntenos qué necesita.','Gracias por la imagen. ¿En qué podemos ayudarle?','Gracias por la imagen del producto. ¿Desea una cotización o información del producto?','Gracias por la imagen. ¿Necesita soporte técnico o información del producto?','Cuéntenos qué necesita.'],
@@ -18,15 +21,21 @@ function language(message,previous){
  const input=norm(message);
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
- if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação)(?=$|[^\p{L}])/u.test(input))return 'pt';
- if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis)(?=$|[^\p{L}])/u.test(input))return 'fr';
+ // Malay and Indonesian share many words; prefer distinctive cues and
+ // retain the prior language on ambiguous shared vocabulary.
+ if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng)(?=$|[^\p{L}])/u.test(input))return 'vi';
+ if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej)(?=$|[^\p{L}])/u.test(input))return 'ms';
+ if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara)(?=$|[^\p{L}])/u.test(input))return 'id';
+ if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
+ if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico)(?=$|[^\p{L}])/u.test(input))return 'pt';
+ if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique)(?=$|[^\p{L}])/u.test(input))return 'fr';
  if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input))return 'en';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
- if(/^(?:back to (?:the )?menu|return to (?:the )?menu|show (?:the )?menu|返回(?:业务)?目录|返回菜单|volver al menú|retour au menu|voltar ao menu)[.!?。！\s]*$/u.test(input))return {menu:true};
+ if(/^(?:back to (?:the )?menu|return to (?:the )?menu|show (?:the )?menu|返回(?:业务)?目录|返回菜单|volver al menú|retour au menu|voltar ao menu|kembali ke menu|trở về menu|quay lại menu)[.!?。！\s]*$/u.test(input))return {menu:true};
  const prefix=/^(?:actually[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)|instead[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)?|(?:i )?(?:changed my mind|change my request)[,:;\s]+(?:i (?:need|want)\s+)?|(?:我)?(?:改为|改成|改问|改咨询|改一下需求[，,:：\s]*|现在想咨询|其实我想(?:问|咨询)?)[，,:：\s]*|en realidad[,\s]+(?:necesito|quiero)\s+|en fait[,\s]+(?:je veux|je voudrais)\s+|na verdade[,\s]+(?:preciso de|quero)\s+)/u;
  const m=input.match(prefix);return m?{text:input.slice(m[0].length).trim(),explicit:/^(?:instead|(?:i )?chang(?:ed my mind|e my request)|(?:我)?改)/u.test(input)}:null;
 }
@@ -124,6 +133,9 @@ function routeImage(matcher,message,options,category='unknown'){
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
 }
 const mediaCopy={
+ ms:["Terima kasih atas mesej suara anda. Sila nyatakan keperluan anda dalam teks.","Terima kasih atas video tersebut. Sila nyatakan keperluan anda dalam teks.","Terima kasih kerana menghubungi kami. Sila hantar mesej tentang keperluan anda."],
+ id:["Terima kasih atas pesan suara Anda. Silakan jelaskan kebutuhan Anda melalui teks.","Terima kasih atas videonya. Silakan jelaskan kebutuhan Anda melalui teks.","Terima kasih telah menelepon. Silakan kirim pesan mengenai kebutuhan Anda."],
+ vi:["Cảm ơn bạn đã gửi tin nhắn thoại. Vui lòng mô tả nhu cầu bằng văn bản.","Cảm ơn bạn đã gửi video. Vui lòng mô tả nhu cầu bằng văn bản.","Cảm ơn bạn đã gọi. Vui lòng gửi tin nhắn mô tả nhu cầu của bạn."],
  en:['Thank you for your voice message. Please describe your request in text so we can help.','Thank you for the video. Please describe what you need in text.','Thank you for calling. Please send your request in a message so our team can assist.'],
  zh:['感谢您的语音留言，请用文字描述您的需求，方便我们为您服务。','感谢您发送视频，请用文字说明您的需求。','感谢您的来电，请发送文字说明需求，我们会为您服务。'],
  es:['Gracias por su mensaje de voz. Describa su solicitud por escrito.','Gracias por el video. Describa su necesidad por escrito.','Gracias por llamar. Envíenos su solicitud por mensaje.'],
