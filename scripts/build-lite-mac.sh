@@ -25,6 +25,7 @@ cp -L "$(command -v node)" "$resources/node"
 node scripts/xray-release.cjs "$resources"
 node scripts/lite-dependencies.cjs "$resources/app"
 (cd "$resources/app" && npm ci --omit=dev --no-audit --no-fund --prefer-offline)
+node scripts/trim-lite.cjs "$resources/app"
 version="$(node -p 'require("./package.json").version')"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
