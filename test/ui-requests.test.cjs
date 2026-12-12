@@ -123,13 +123,19 @@ test('silent SSE connection is replaced after missed heartbeats and old streams 
   ${connect}
   return {connectEvents,disconnectEvents,streams,timers,status,live:()=>live,counts:()=>({refreshes,polls}),fire:()=>{const [id,t]=[...timers.entries()][0];timers.delete(id);t.fn();}};
  `);
- const h=setup();h.connectEvents();const first=h.streams[0];first.emit('ready');assert.equal(h.live(),true);assert.equal(h.timers.size,1);
- const oldTimer=[...h.timers.keys()][0];first.emit('heartbeat');assert.equal(h.timers.size,1);assert.ok(!h.timers.has(oldTimer));assert.equal([...h.timers.values()][0].ms,45000);
- h.fire();assert.equal(first.closed,true);assert.equal(h.streams.length,2);assert.equal(h.live(),false);assert.match(h.status.textContent,/定时补偿/);
- assert.deepEqual(h.counts(),{refreshes:2,polls:2});
- first.emit('ready');first.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,0);
- const second=h.streams[1];second.emit('ready');assert.equal(h.live(),true);second.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,0);second.emit('ready');assert.equal(h.timers.size,1);
- h.disconnectEvents();assert.equal(second.closed,true);assert.equal(h.timers.size,0);second.emit('heartbeat');assert.equal(h.timers.size,0);
+ const h=setup();h.connectEvents();const first=h.streams[0];assert.equal(h.timers.size,1);
+ // A handshake that never receives ready must not remain stuck forever.
+ h.fire();assert.equal(first.closed,true);assert.equal(h.streams.length,2);assert.equal(h.live(),false);assert.equal(h.timers.size,1);
+ const second=h.streams[1];second.emit('ready');assert.equal(h.live(),true);assert.equal(h.timers.size,1);
+ const oldTimer=[...h.timers.keys()][0];second.emit('heartbeat');assert.equal(h.timers.size,1);assert.ok(!h.timers.has(oldTimer));assert.equal([...h.timers.values()][0].ms,45000);
+ h.fire();assert.equal(second.closed,true);assert.equal(h.streams.length,3);assert.equal(h.live(),false);assert.match(h.status.textContent,/定时补偿/);
+ assert.deepEqual(h.counts(),{refreshes:3,polls:3});
+ first.emit('ready');first.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,1);
+ const third=h.streams[2];third.emit('ready');assert.equal(h.live(),true);third.onerror();assert.equal(h.live(),false);assert.equal(h.timers.size,1);
+ const deadline=[...h.timers.keys()][0];third.onerror();third.onerror();assert.equal([...h.timers.keys()][0],deadline);
+ h.fire();assert.equal(third.closed,true);assert.equal(h.streams.length,4);
+ const fourth=h.streams[3];fourth.emit('ready');assert.equal(h.live(),true);assert.equal(h.timers.size,1);
+ h.disconnectEvents();assert.equal(fourth.closed,true);assert.equal(h.timers.size,0);fourth.emit('heartbeat');assert.equal(h.timers.size,0);
 });
 
 test('manual acknowledgement releases only reviewed terminal requests for the current customer',()=>{
