@@ -73,6 +73,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   let config=migrate(readConfig(stored,vault));
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
+  const hasSession=()=>[...sessions.values()].some(expires=>expires>Date.now());
+  const autoUpdate=()=>updateTarget==='lite'&&config.autoUpdate!==false;
   let settingUp = false;
   async function verifyPassword(req,res,password,limitedMessage){
     const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');json(res,429,{error:limitedMessage});return false;}
@@ -213,8 +215,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }
       }
       if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,url.searchParams.get('overview')==='1');
-      if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||''});
-      if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy}=await body(req);if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy});return ok({ok:true});}
+      if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||'',automatic:autoUpdate()});
+      if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy,automatic}=await body(req);if(automatic!==undefined&&typeof automatic!=='boolean')return json(res,400,{error:'无效自动更新设置'});if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}
       if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
@@ -389,7 +391,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
   server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};

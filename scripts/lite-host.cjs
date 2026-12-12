@@ -47,9 +47,9 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
  const readReleaseRows=createReleaseReader(fetchImpl);
- const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,staged,busy=false,stopped=false;
+ const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
  let update={state:trust?'初始化':'开发模式'};
- const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);restartTimer=null;};
+ const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);clearTimeout(autoTimer);restartTimer=null;autoTimer=null;};
  const close=()=>closing||=(async()=>{
   stopped=true;cancelTimers();
   service.setDraining(true);
@@ -57,6 +57,19 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
   const closed=new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));
   service.stopEvents();await closed;key.fill(0);release();
  })();
+ function queueAutomatic(){
+  clearTimeout(autoTimer);autoTimer=null;
+  if(!updatesStarted||stopped||!staged||restartTimer)return;
+  autoTimer=setTimeout(()=>{
+   autoTimer=null;
+   if(stopped||!staged||restartTimer)return;
+   if(!busy&&service.canAutoRestart?.()){
+    const result=apply(staged.version);
+    if(result.ok)return;
+   }
+   queueAutomatic();
+  },30000);autoTimer.unref?.();
+ }
  async function check(){
   if(!hot||stopped||busy||restartTimer)return update;
   busy=true;update={state:'检查中'};
@@ -65,19 +78,20 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    if(stopped)return update;
    if(result.state==='staged'){
     staged=result;
-    update={state:'热更新已下载，等待确认',version:result.version,canApply:true};
+    update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
    }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
-  finally{busy=false;}
+  finally{busy=false;queueAutomatic();}
   return update;
  }
  function apply(v){
   if(!hot||stopped||busy||restartTimer||!staged||staged.version!==v)return {ok:false,error:'没有可确认的热更新'};
   if(staged.channel==='preview'&&service.getChannel()==='stable'){hot.cancelPending();staged=null;update={state:'已切换正式版渠道'};return {ok:false,error:'更新渠道已变更'};}
+  clearTimeout(autoTimer);autoTimer=null;
   service.setDraining(true);
   update={state:'正在安装更新',version:v,applying:true};
   const deadline=Date.now()+20000;
-  const retry=()=>{clearInterval(restartTimer);restartTimer=null;service.setDraining(false);update={state:'仍有消息或请求处理中，请稍后重试',version:v,canApply:true};};
+  const retry=()=>{clearInterval(restartTimer);restartTimer=null;service.setDraining(false);update={state:'仍有消息或请求处理中，请稍后重试',version:v,canApply:true};queueAutomatic();};
   restartTimer=setInterval(()=>{
    if(stopped)return;
    if(Date.now()>=deadline){retry();return;}
@@ -106,7 +120,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
     const health=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});
     if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Lite health check failed');
     hot?.healthy();
-    return {url,service,version:boot.version,close,check,apply,startUpdates:()=>{if(hot&&!timer&&!stopped){void check();timer=setInterval(check,15*60*1000);}}};
+    return {url,service,version:boot.version,close,check,apply,startUpdates:()=>{if(hot&&!timer&&!stopped){updatesStarted=true;void check();timer=setInterval(check,15*60*1000);queueAutomatic();}}};
    }catch(e){
     if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));service=null;}
     if(!boot.dir||!hot.rejectBoot(boot.version))throw e;
