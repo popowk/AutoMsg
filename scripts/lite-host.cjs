@@ -57,7 +57,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
   const closed=new Promise((resolve,reject)=>service.server.close(e=>e?reject(e):resolve()));
   service.stopEvents();await closed;key.fill(0);release();
  })();
- function queueAutomatic(){
+ function queueAutomatic(delay=30000){
   clearTimeout(autoTimer);autoTimer=null;
   if(!updatesStarted||stopped||!staged||restartTimer)return;
   autoTimer=setTimeout(()=>{
@@ -68,7 +68,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
     if(result.ok)return;
    }
    queueAutomatic();
-  },30000);autoTimer.unref?.();
+  },delay);autoTimer.unref?.();
  }
  async function check(){
   if(!hot||stopped||busy||restartTimer)return update;
@@ -81,7 +81,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
     update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
    }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
-  finally{busy=false;queueAutomatic();}
+  finally{busy=false;queueAutomatic(staged?2000:30000);}
   return update;
  }
  function apply(v){
