@@ -71,3 +71,21 @@ test('pending opt-out filter matches JavaScript trim semantics',()=>{
   db.exec('DELETE FROM messages');insert.run('please stop');assert.equal(pendingStop(db,'123456789'),false);
  }finally{db.close();}
 });
+
+test('first-contact burst prioritizes an explicit follow-up while retaining separate message rows',async()=>{
+ const clock=Date.now(),calls=[],rules=[{id:'p',intent:'询价',mode:'contains',keywords:['price'],priority:1,reply:'Quantity?'}];
+ const service=createReception({file:':memory:',now:()=>clock,burstDelayMs:30,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const msg={from:'123456789',name:'Customer',timestamp:clock};
+ try{
+  service.enqueue([{...msg,id:'a',text:'Hello'}]);
+  assert.equal(calls.length,0);
+  service.enqueue([{...msg,id:'b',text:'',attachment:{kind:'image',mime:'image/jpeg'}},{...msg,id:'c',text:'price please'}]);
+  for(let i=0;i<100&&service.summary().messages.some(m=>m.state==='pending'||m.state==='sending');i++)await new Promise(r=>setTimeout(r,5));
+  const rows=service.summary().messages;
+  assert.equal(rows.length,3);
+  assert.equal(rows.find(m=>m.id==='a').state,'grouped');
+  assert.equal(rows.find(m=>m.id==='b').state,'grouped');
+  assert.equal(rows.find(m=>m.id==='c').state,'sent');
+  assert.equal(calls.length,1);
+ }finally{service.close();}
+});
