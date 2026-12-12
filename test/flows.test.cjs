@@ -20,3 +20,13 @@ test('flow reception collects answers and pauses after completion',async()=>{
  }
  assert.equal(replies.length,3);assert.equal(replies[2],'Thank you');const c=service.summary().contacts[0];assert.equal(c.level,'high');assert.equal(c.paused,1);assert.equal(c.completed,1);assert.equal(JSON.parse(c.fields)[1].value,'100');service.close();
 });
+
+test('quantity steps accept clear unit expressions without guessing specifications or ranges',()=>{
+ const r=rules[0],a=start(r,1000,'12345'),b=advance(r,a.state,'1',2000);
+ for(const [input,value] of [['4 pcs','4'],['10 nos.','10'],['500 units','500'],['Quantity: 1,200','1200'],['４台','4'],['Qty 7 sets','7']]){
+  const result=advance(r,b.state,input,3000);assert.equal(result.done,true,input);assert.equal(result.fields[1].value,value,input);
+ }
+ for(const input of ['4MP','NVR-16','10-20 pcs','10.5 units','0 pcs','1,2','4 pcs and 6 pcs','USD 100','-5']){
+  const result=advance(r,b.state,input,3000);assert.equal(result.invalid,true,input);
+ }
+});
