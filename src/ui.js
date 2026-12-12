@@ -263,12 +263,34 @@ $('refresh-logs').onclick=action(loadDiagnostics);
 // Keep an outstanding request ID across transient browser/network failures and account switches.
 const manualRequests=new Map(),manualReviewed=new Map(),manualPendingIds=new Set(),manualStorageKey='automsg.pendingManualIds.v1';
 try{const saved=JSON.parse(sessionStorage.getItem(manualStorageKey)||'[]');if(Array.isArray(saved))for(const id of saved.slice(0,64))if(typeof id==='string'&&/^[a-f0-9]{32}$/.test(id))manualPendingIds.add(id);}catch{}
-function persistManualIds(){try{sessionStorage.setItem(manualStorageKey,JSON.stringify([...manualPendingIds]));}catch{}}
+function updateManualRecoveryControl(){const control=$('manual-reconcile');if(control){control.hidden=manualPendingIds.size===0;control.textContent='核对待确认发送 ('+manualPendingIds.size+')';}}
+function persistManualIds(){try{sessionStorage.setItem(manualStorageKey,JSON.stringify([...manualPendingIds]));}catch{}updateManualRecoveryControl();}
+updateManualRecoveryControl();
+function releaseMissingManualIds(requested,released){
+ const allowed=new Set(requested);let count=0;
+ if(!Array.isArray(released))throw Error('发送核对响应异常');
+ for(const id of new Set(released)){
+  if(!allowed.has(id)||!manualPendingIds.has(id))continue;
+  const key=[...manualRequests].find(([,value])=>value===id)?.[0];
+  forgetManualRequest(key,id);count++;
+ }
+ return count;
+}
+$('manual-reconcile').onclick=action(async()=>{
+ const control=$('manual-reconcile');if(control.disabled||!manualPendingIds.size)return;
+ if(!confirm('核对所有账号的待确认发送编号。数据库中不存在的旧请求将被取消，已记录的发送仍保留。此操作不会发送消息。继续？'))return;
+ const ids=[...manualPendingIds];control.disabled=true;
+ try{
+  const result=await globalApi('manual-reconcile',{ids});
+  const count=releaseMissingManualIds(ids,result.released);
+  $('error').textContent='已解除 '+count+' 条未记录请求；已记录的发送仍需在对应客户会话核对。';
+ }finally{control.disabled=false;updateManualRecoveryControl();}
+});
 function clearManualRequests(){manualRequests.clear();manualReviewed.clear();manualPendingIds.clear();persistManualIds();}
 function forgetManualRequest(key,id){if(manualRequests.get(key)===id)manualRequests.delete(key);manualReviewed.delete(id);manualPendingIds.delete(id);persistManualIds();}
 function manualRequest(scope,phone,text,mediaId){
  const key=JSON.stringify([scope,phone,text,mediaId]);let id=manualRequests.get(key);
- if(!id){if(manualPendingIds.size>=64)throw Error('待确认发送已达上限，请打开对应客户会话核对发送状态，再确认已核对的记录。');id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');manualRequests.set(key,id);manualPendingIds.add(id);persistManualIds();}
+ if(!id){if(manualPendingIds.size>=64)throw Error('待确认发送已达上限，请点击“核对待确认发送”，并在对应客户会话核对已有记录。');id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');manualRequests.set(key,id);manualPendingIds.add(id);persistManualIds();}
  return {key,id};
 }
 function manualResultKey(scope,phone,row){
