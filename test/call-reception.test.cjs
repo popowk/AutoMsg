@@ -71,3 +71,10 @@ test('video captions enter normal rules and uncaptioned videos request text with
   assert.match(sent.find(x=>x.to===phone).text,/video/);assert.equal(sent.find(x=>x.to==='987654321').text,'Quantity?');
  }finally{s.close();}
 });
+
+test('Cloud video caption is retained for intent matching and notification text',()=>{
+ const {extract:cloudExtract}=require('../src/whatsapp.cjs');
+ const p={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages:[{id:'video',from:phone,timestamp:String(clock/1000),type:'video',video:{id:'123',mime_type:'video/mp4',caption:'Need a price'}}]}}]}]};
+ const [m]=cloudExtract(p,account);assert.equal(m.text,'Need a price');assert.equal(m.attachment.kind,'video');
+ assert.equal(payload({...m,phone:m.from,body:m.text,received:clock},'json').message,'Need a price');
+});

@@ -78,3 +78,51 @@ test('real notification worker joins resolved contact number and first referral 
   assert.equal(calls.length,2);assert.equal(calls[1].customer_phone,'60123456789');assert.equal(calls[1].customer_country,'马来西亚');assert.equal(calls[1].customer_source,'ad');assert.equal(calls[1].message_source,'unknown');assert.equal(calls[1].account_name,'销售账号');assert.equal(calls[1].message_type,'image');
  }finally{s.close();}
 });
+
+test('HTTP 429 retry is persisted, does not block newer messages, and respects the retry deadline',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-notify-')),file=path.join(root,'messages.sqlite');
+ let time=1800000000000,service;const calls=[];
+ const cfg={enabled:true,url:'https://example.test/webhook',format:'json'};
+ const create=()=>createReception({file,now:()=>time,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async(url,opt)=>{
+  const id=JSON.parse(opt.body).message_id;calls.push(id);
+  if(id==='limited'&&calls.filter(x=>x===id).length===1)return {ok:false,status:429,headers:new Headers({'retry-after':'10'})};
+  return {ok:true};
+ }});
+ const settle=async()=>{for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(service.idle(),true);};
+ const state=id=>service.summary().messages.find(m=>m.id===id).notification_state;
+ try{
+  service=create();const msg={from:'123456789',name:'Customer',text:'Hi',timestamp:time};
+  service.enqueue([{...msg,id:'limited'},{...msg,id:'next'}]);await settle();
+  assert.deepEqual(calls,['limited','next']);assert.equal(state('limited'),'retry_wait');assert.equal(state('next'),'sent');
+  service.close();service=create();time+=9999;service.recover();await settle();assert.equal(calls.length,2);
+  time++;service.recover();await settle();assert.deepEqual(calls,['limited','next','limited']);assert.equal(state('limited'),'sent');
+  service.recover();await settle();assert.equal(calls.length,3);
+ }finally{service?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('rate-limited notifications do not retry indefinitely or switch to a changed webhook',async()=>{
+ let time=1800000000000,calls=0,cfg={enabled:true,url:'https://example.test/webhook',format:'json'};
+ const s=createReception({file:':memory:',now:()=>time,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async()=>{calls++;return {ok:false,status:429};}});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ const msg={from:'123456789',name:'Customer',text:'Hi',timestamp:time};
+ const state=id=>s.summary().messages.find(m=>m.id===id).notification_state;
+ try{
+  s.enqueue([{...msg,id:'max'}]);await settle();
+  for(const delay of [5000,15000,45000]){time+=delay;s.recover();await settle();}
+  assert.equal(calls,4);assert.equal(state('max'),'failed');
+  s.enqueue([{...msg,id:'changed',timestamp:time}]);await settle();assert.equal(state('changed'),'retry_wait');
+  cfg={...cfg,url:'https://other.example/webhook'};time+=5000;s.recover();await settle();
+  assert.equal(calls,5);assert.equal(state('changed'),'failed');
+ }finally{s.close();}
+});
+test('ambiguous delivery failure never triggers automatic replay',async()=>{
+ let time=1800000000000,calls=0;
+ const s=createReception({file:':memory:',now:()=>time,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>({enabled:true,url:'https://example.test/webhook',format:'json'}),fetchImpl:async()=>{calls++;throw Error('timeout');}});
+ try{
+  s.enqueue([{id:'timeout',from:'123456789',name:'Customer',text:'Hi',timestamp:time}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.summary().messages[0].notification_state,'failed');time+=60000;s.recover();
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(calls,1);
+ }finally{s.close();}
+});
