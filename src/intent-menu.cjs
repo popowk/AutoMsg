@@ -20,7 +20,7 @@ function language(message,previous){
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação)(?=$|[^\p{L}])/u.test(input))return 'pt';
  if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis)(?=$|[^\p{L}])/u.test(input))return 'fr';
- if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|por favor|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
+ if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input))return 'en';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
@@ -28,7 +28,7 @@ function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
  if(/^(?:back to (?:the )?menu|return to (?:the )?menu|show (?:the )?menu|返回(?:业务)?目录|返回菜单|volver al menú|retour au menu|voltar ao menu)[.!?。！\s]*$/u.test(input))return {menu:true};
  const prefix=/^(?:actually[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)|instead[,\s]+(?:i (?:need|want|would like)(?: to)?\s+)?|(?:i )?(?:changed my mind|change my request)[,:;\s]+(?:i (?:need|want)\s+)?|(?:我)?(?:改为|改成|改问|改咨询|改一下需求[，,:：\s]*|现在想咨询|其实我想(?:问|咨询)?)[，,:：\s]*|en realidad[,\s]+(?:necesito|quiero)\s+|en fait[,\s]+(?:je veux|je voudrais)\s+|na verdade[,\s]+(?:preciso de|quero)\s+)/u;
- const m=input.match(prefix);return m?{text:input.slice(m[0].length).trim()}:null;
+ const m=input.match(prefix);return m?{text:input.slice(m[0].length).trim(),explicit:/^(?:instead|(?:i )?chang(?:ed my mind|e my request)|(?:我)?改)/u.test(input)}:null;
 }
 function eligible(rule,clock){return !!rule&&rule.enabled!==false&&rule.menu!==false&&!special(rule)&&inSchedule(rule.schedule,clock);}
 function directory(matcher,clock,ids=null){
@@ -52,7 +52,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const continuation=current?advance(current,state,message,clock):null;
- const choose=(rule,reason)=>({rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan:start(rule,clock,account),reason});
+ const choose=(rule,reason)=>{const plan=start(rule,clock,account);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  const lang=language(message,valid?state.lang:undefined),change=valid?switchRequest(message):null;
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
@@ -62,9 +62,14 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(change?.text){
    const decision=matcher.decide(change.text,clock);
    if(decision.match&&decision.match.id!==current.id)return choose(matcher.find(decision.match.id),{kind:'switch',from:current.intent,evidence:decision.evidence});
-   // An unclear explicit switch is not a valid answer to the old question.
-   if(!decision.match)return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:advance(current,state,'',clock),reason:{kind:'flow'}};
+   // Do not consume an explicitly changed but ambiguous request as a field.
+   // A normal "actually I need ..." product answer can still be valid.
+   if(change.explicit||decision.candidates.length){
+    const plan=advance(current,state,'',clock);if(plan.state)plan.state={...plan.state,lang};
+    return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan,reason:{kind:'flow'}};
+   }
   }
+  if(continuation.state)continuation.state={...continuation.state,lang};
   return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation,reason:{kind:'flow'}};
  }
  const input=norm(message);
@@ -98,7 +103,7 @@ function imageTextRoute(matcher,message,options){
  }
  const input=norm(message);
  if(!input)return null;
- if(valid&&Array.isArray(state.menu)&&( /^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
+ if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);
  return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
 }
