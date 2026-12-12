@@ -90,3 +90,12 @@ test('account switches protect local form edits and disable stale workspaces aft
  assert.match(js,/if\(await choose\(a.phone\)\)\{tab\('inbox'\)/);
  assert.match(css,/\.account-load-error:not\(\[hidden\]\)\+#dashboard\{display:none\}/);
 });
+
+test('customer detail exposes recorded intent evidence and collected answers using safe text rendering',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ assert.match(html,/id="collected-fields"[^>]*hidden/);
+ assert.match(js,/renderCollectedFields\(data\.customer\)/);
+ assert.match(js,/element\('dt',field\.field\),element\('dd',field\.value\)/);
+ assert.match(js,/conversationDecision\(m\.decision_trace\)/);
+ assert.match(css,/\.decision-trace\{/);
+});

@@ -107,3 +107,30 @@ test('first-message prefill is persisted and does not send intermediate question
   assert.deepEqual(JSON.parse(c.fields),[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);
  }finally{service.close();}
 });
+
+test('real reception exposes persisted decision evidence and collected fields without replaying or inventing history',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-trace-')),file=path.join(root,'messages.sqlite'),phone='123456789',calls=[];
+ const make=()=>createReception({file,now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ let service=make();
+ try{
+  for(const [i,text] of ['How much for 5 MP 4 nos?'].entries())service.enqueue([{id:'trace'+i,from:phone,name:'Customer',text,timestamp:clock}]);
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(service.idle(),true);
+  const row=service.conversation(phone,true),trace=JSON.parse(row.inbound[0].decision_trace);
+  assert.equal(trace.kind,'match');assert.equal(trace.intent,'Purchase');assert.deepEqual(trace.evidence,[{kind:'alias',keyword:'price',matched:'how much'}]);
+  assert.deepEqual(JSON.parse(row.customer.fields),[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);assert.equal(row.customer.completed,1);
+  service.close();service=make();service.recover();
+  assert.deepEqual(JSON.parse(service.conversation(phone,true).inbound[0].decision_trace),trace);assert.equal(calls.length,1);
+ }finally{service.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('directory and unmatched decisions remain distinct from real customer intent',async()=>{
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:account}),getRules:()=>rules});
+ try{
+  s.enqueue([{id:'hello-trace',from:'123456789',name:'Customer',text:'Hello',timestamp:clock}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  const row=s.conversation('123456789',true);
+  assert.equal(row.customer.intent,'');assert.equal(JSON.parse(row.inbound[0].decision_trace).kind,'directory');
+  assert.deepEqual(JSON.parse(row.customer.fields),[]);
+ }finally{s.close();}
+});

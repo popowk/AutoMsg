@@ -57,6 +57,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const media=createMedia(db,now);
   const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
+  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='decision_trace'))db.exec("ALTER TABLE messages ADD COLUMN decision_trace TEXT NOT NULL DEFAULT ''");
+  const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
   const utilities=createUtilities(db,now);
   const backups=backupRoot?createBackups(db,{root:backupRoot,account,now}):null;
   let running=false,notifying=false,closed=false,dbClosed=false,compiled,ruleSource;
@@ -263,6 +265,16 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const options={state,first,clock:now(),account:s?.phone};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
+        // Record the actual local decision, not a guessed confidence or a
+        // successful-delivery claim. Never include raw attachment locators.
+        const reason=route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
+        if(reason){
+          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120)};
+          if(reason.from)trace.from=String(reason.from).slice(0,120);
+          if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
+          if(Array.isArray(reason.candidates))trace.candidates=reason.candidates.slice(0,20).map(x=>String(x).slice(0,100));
+          saveDecision.run(JSON.stringify(trace),m.id);
+        }
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!plan.menu&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'');return;
