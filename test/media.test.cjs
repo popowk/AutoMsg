@@ -68,3 +68,24 @@ test('manual recovery finds older request IDs without expanding history or cross
   const before=calls;assert.equal((await s.manualReply(phone,'old message',id)).state,'sent');assert.equal(calls,before);
  }finally{s.close();}
 });
+
+test('unused Cloud API and WAHA response streams are cancelled without retrying',async()=>{
+ const {deliver,messagePayload}=require('../src/media.cjs'),gateway=require('../src/gateway.cjs');
+ const settings={phone:'12345',version:'v25.0',token:'test'},g={port:3000,session:'default',key:'test'};
+ let cancelled=0,calls=0;
+ function respond(status){
+  return async(url,options)=>{
+   calls++;assert.equal(options.redirect,'error');
+   return new Response(new ReadableStream({cancel(){cancelled++;}}),{status});
+  };
+ }
+ const phone='123456789',asset={data:Buffer.from('%PDF-1.4'),kind:'document',mime:'application/pdf',name:'catalog.pdf'};
+ assert.deepEqual(await deliver({settings,phone,text:'hello',fetchImpl:respond(503)}),{ok:false,status:503});
+ await assert.rejects(messagePayload({settings,phone,text:'catalog',asset,fetchImpl:respond(400)}),/素材上传失败 HTTP 400/);
+ assert.deepEqual(await gateway.status(g,respond(503)),{ok:false,status:503,state:'unavailable'});
+ assert.deepEqual(await gateway.send(g,phone,'hello',respond(429)),{ok:false,status:429});
+ assert.deepEqual(await gateway.action(g,'create','http://127.0.0.1:8765',respond(201)),{ok:true,status:201});
+ assert.deepEqual(await gateway.action(g,'restart','',respond(200)),{ok:true,status:200});
+ assert.deepEqual(await gateway.action(g,'stop','',respond(502)),{ok:false,status:502});
+ assert.equal(cancelled,7);assert.equal(calls,7);
+});
