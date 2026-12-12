@@ -114,4 +114,19 @@ function routeImage(matcher,message,options,category='unknown'){
  const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={routeIntent,directory,imageTextRoute,routeImage};
+const mediaCopy={
+ en:['Thank you for your voice message. Please describe your request in text so we can help.','Thank you for the video. Please describe what you need in text.','Thank you for calling. Please send your request in a message so our team can assist.'],
+ zh:['感谢您的语音留言，请用文字描述您的需求，方便我们为您服务。','感谢您发送视频，请用文字说明您的需求。','感谢您的来电，请发送文字说明需求，我们会为您服务。'],
+ es:['Gracias por su mensaje de voz. Describa su solicitud por escrito.','Gracias por el video. Describa su necesidad por escrito.','Gracias por llamar. Envíenos su solicitud por mensaje.'],
+ fr:['Merci pour votre message vocal. Décrivez votre demande par écrit.','Merci pour la vidéo. Décrivez votre besoin par écrit.','Merci pour votre appel. Envoyez-nous votre demande par message.'],
+ pt:['Obrigado pela mensagem de voz. Descreva seu pedido por escrito.','Obrigado pelo vídeo. Descreva sua necessidade por escrito.','Obrigado pela ligação. Envie seu pedido por mensagem.'],
+ ar:['شكرًا على رسالتك الصوتية. يرجى توضيح طلبك كتابةً.','شكرًا على الفيديو. يرجى توضيح احتياجك كتابةً.','شكرًا لاتصالك. يرجى إرسال طلبك في رسالة.']
+};
+function callReply(lang){return (mediaCopy[lang]||mediaCopy.en)[2];}
+function routeMedia(matcher,{state=null,clock=Date.now(),account},kind){
+ const valid=state&&state.account===account&&clock<state.expires,lang=valid?language('',state.lang):'en',words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
+ // No transcript: ask for text but do not advance, clear or fill an active flow.
+ const reply=words[kind==='audio'?0:1];
+ return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
+}
+module.exports={routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};

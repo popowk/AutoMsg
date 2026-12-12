@@ -51,7 +51,7 @@ test('recognition failure does not run intent rules or send an automatic reply',
  const {s,calls}=setup({transcript:null});try{s.enqueue([message]);await settle(s);const m=s.conversation(phone).inbound[0];assert.equal(m.state,'failed');assert.equal(m.body,'');assert.ok(m.attachment);assert.equal(calls.replies.length,0);}finally{s.close();}
 });
 test('disabled recognition never uploads audio; a recognized voice opt-out never receives a reply',async()=>{
- const disabled=setup({speech:()=>null});try{disabled.s.enqueue([message]);await settle(disabled.s);assert.equal(disabled.calls.recognition,0);assert.equal(disabled.s.conversation(phone).inbound[0].state,'unsupported');}finally{disabled.s.close();}
+ const disabled=setup({speech:()=>null});try{disabled.s.enqueue([message]);await settle(disabled.s);assert.equal(disabled.calls.recognition,0);assert.equal(disabled.s.conversation(phone).inbound[0].state,'sent');assert.match(disabled.calls.replies[0].text,/describe your request in text/);}finally{disabled.s.close();}
  const stop=setup({transcript:'STOP'});try{stop.s.enqueue([message]);await settle(stop.s);assert.equal(stop.calls.replies.length,0);assert.equal(stop.s.conversation(phone).customer.opted_out,1);}finally{stop.s.close();}
 });
 test('a configuration change during audio download prevents upload to the previous endpoint',async()=>{
@@ -130,5 +130,15 @@ test('unchanged speech configuration preserves pending transcript across update 
   draining=true;finish(Response.json({text:'Price list'}));await settle(s);
   const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'pending');assert.equal(calls.replies.length,0);
   draining=false;s.recover();await settle(s);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);assert.equal(s.conversation(phone).inbound[0].state,'sent');
+ }finally{s.close();}
+});
+
+test('manual transcription after text guidance preserves original reply and never sends again',async()=>{
+ let current=null;const {s,calls}=setup({speech:()=>current});
+ try{
+  s.enqueue([message]);await settle(s);
+  const original=s.conversation(phone).inbound[0];assert.equal(original.state,'sent');assert.equal(original.intent,'语音引导');assert.equal(calls.recognition,0);
+  current=cfg;await s.retryVoice(phone,message.id);await settle(s);
+  const row=s.conversation(phone).inbound[0];assert.equal(row.body,'Price list');assert.equal(row.state,'sent');assert.equal(row.reply,original.reply);assert.equal(calls.replies.length,1);assert.equal(calls.recognition,1);
  }finally{s.close();}
 });

@@ -24,19 +24,19 @@ function sourceType(raw){
 function messageType(message){
  let a;try{a=typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment;}catch{}
  if(a){
-  if(['image','audio','video','document','sticker'].includes(a.kind))return a.kind;
+  if(['image','audio','video','document','sticker','voice_call','video_call'].includes(a.kind))return a.kind;
   const mime=String(a.mime||'').toLowerCase();
   for(const type of ['image','audio','video'])if(mime.startsWith(type+'/'))return type;
   return 'attachment';
  }
  return message.body?'text':'unknown';
 }
-const typeLabel={image:'图片',audio:'语音',video:'视频',document:'文件',sticker:'表情',attachment:'附件',text:'文字',unknown:'非文本消息'};
+const typeLabel={voice_call:'语音来电',video_call:'视频来电',image:'图片',audio:'语音',video:'视频',document:'文件',sticker:'表情',attachment:'附件',text:'文字',unknown:'非文本消息'};
 function payload(message,format){
  const routing=String(message.phone||''),phone=digits(message.phone_number)||digits(routing)||(/^\d{5,30}$/.test(routing)?routing:''),info=country(phone),kind=messageType(message);
- const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:message.name,customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,message:message.body,received_at:message.received?new Date(new Date(message.received).getTime()+8*3600000).toISOString().replace('Z','+08:00'):null};
+ const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:message.name,customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'?(message.body?'recognized':message.state==='failed'?'failed':'unrecognized'):undefined,message:message.body,received_at:message.received?new Date(new Date(message.received).getTime()+8*3600000).toISOString().replace('Z','+08:00'):null};
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
- const text=[message.test?'AutoMsg · 通知测试':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:''))].join('\n');
+ const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:kind==='audio'&&data.recognition_status==='failed'?' · 识别失败，请人工查看':''))].join('\n');
  if(format==='dingtalk'){
   let content=text;while(Buffer.byteLength(content,'utf8')>19000)content=content.slice(0,Math.floor(content.length*0.9));return {msgtype:'text',text:{content},at:{isAtAll:false}};
  }

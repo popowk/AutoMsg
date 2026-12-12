@@ -1,5 +1,6 @@
 'use strict';
 const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
+const {notCall,callAsset}=require('./call-events.cjs');
 const {deliver}=require('./media.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {attribution,ensureAttributionColumns}=require('./customer-attribution.cjs');
@@ -22,7 +23,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   const outgoing=statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200').all(phone);
-  return {customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category,status:a.vision.status,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...((a?.kind==='audio'||/^audio\//i.test(a?.mime||''))?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
+  return {customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category,status:a.vision.status,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
  }
  // Cache one compact conversation per account connection, not full attachment envelopes.
  // Pending reply lookups stay separate and are scoped to the requested customer.
@@ -111,7 +112,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   if(c.opted_out||pendingStop(db,phone))throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');if(s.kind==='native'&&s.nativeReady&&!s.nativeReady())throw Error('扫码账号未连接');
   if(!c.paused&&takeover!==true)throw Error('请先人工接管');
-  const last=statement(db,'SELECT MAX(received) AS last FROM messages WHERE phone=?').get(phone).last;
+  const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND (body<>'' OR attachment<>'') AND "+notCall).get(phone).last;
   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
   if(phone.startsWith('lid:')&&!['gateway','native'].includes(s.kind))throw Error('无效客户地址');

@@ -4,6 +4,7 @@ const {createAuthStore}=require('./auth-store.cjs');
 const {MAX,readNativeAttachment}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
+const {callRecord}=require('./call-events.cjs');
 const jid=id=>toJid(id,'s.whatsapp.net');
 function parse(msg,lib){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
@@ -15,10 +16,12 @@ function parse(msg,lib){
  const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
  const type=types.find(t=>content[t]),item=type?content[type]:null;
  const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
+ // Call stubs can accompany the separate call event; do not enqueue them as messages.
+ const stub=lib?.proto?.WebMessageInfo?.StubType?.[msg.messageStubType];if(!item&&!text&&typeof stub==='string'&&/CALL/.test(stub))return null;
  let attachment;
  if(item&&!viewOnce&&Number(item.fileLength||0)<=MAX){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
-  if(raw.length<=256*1024)attachment={provider:'native',raw,...(type==='audioMessage'?{kind:'audio'}:type==='imageMessage'?{kind:'image'}:{}),mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
+  if(raw.length<=256*1024)attachment={provider:'native',raw,kind:type.slice(0,-7),mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
@@ -103,6 +106,12 @@ function createNative({root,load,vault,network=()=>null,onMessage,onChange=()=>{
       else retry(id,s,retryEpoch,code);
     }
     onChange(id);
+   });
+   socket.ev.on('call',events=>{
+    if(!current()||s.state!=='WORKING'||!Array.isArray(events))return;
+    const own=String(socket.user?.id||'').split('@')[0].split(':')[0];
+    const rows=events.filter(e=>e?.status==='offer'&&(!own||String(e.from||'').split('@')[0].split(':')[0]!==own)).map(e=>callRecord(e,'s.whatsapp.net',now())).filter(Boolean);
+    if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg call reception failed');}
    });
    socket.ev.on('messages.upsert',event=>{
     if(closed||s.epoch!==epoch||event.type!=='notify')return;
