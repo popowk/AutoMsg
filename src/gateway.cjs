@@ -1,6 +1,7 @@
 'use strict';
 const {phoneFromJid,referral,nativeReferral}=require('./customer-attribution.cjs');
 const crypto=require('node:crypto');
+const {callRecord}=require('./call-events.cjs');
 const {MAX,readAttachment,discardBody}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 function validate(input,old={}){
@@ -22,10 +23,11 @@ function mediaPath(value){
 const direct=id=>toJid(id,'c.us');
 function extract(event,session){
  const p=event?.payload;
+ if(event?.session===session&&event.event==='call.received'){const row=callRecord(p,'c.us');return row?[row]:[];}
  if(event?.session!==session||event.event!=='message'||p?.fromMe!==false||typeof p.id!=='string'||(!p.hasMedia&&typeof p.body!=='string'))return [];
  const sender=fromJid(p.from,'c.us');if(!sender||!Number.isFinite(Number(p.timestamp)))return [];
  const file=p.hasMedia?mediaPath(p.media?.url):'',body=String(p.body||'');
- const attachment=file?{provider:'gateway',path:file,...(['audio','ptt','voice'].includes(p.type)?{kind:'audio'}:p.type==='image'?{kind:'image'}:{}),mime:String(p.media?.mimetype||'application/octet-stream').slice(0,100),name:String(p.media?.filename||'attachment').slice(0,120),caption:body.slice(0,4096)}:null;
+ const attachment=file?{provider:'gateway',path:file,...(['audio','ptt','voice'].includes(p.type)?{kind:'audio'}:['image','video','document','sticker'].includes(p.type)?{kind:p.type}:{}),mime:String(p.media?.mimetype||'application/octet-stream').slice(0,100),name:String(p.media?.filename||'attachment').slice(0,120),caption:body.slice(0,4096)}:null;
  return [{id:p.id.slice(0,256),from:sender,name:String(p._data?.notifyName||sender).slice(0,200),text:body.slice(0,8192),timestamp:Number(p.timestamp)*1000,phoneNumber:phoneFromJid(p.from),referral:referral(p.referral||p._data?.referral)||nativeReferral(p._data?.message),...(attachment?{attachment}:{})}];
 }
 async function call(g,path,options={},fetchImpl=globalThis.fetch){
@@ -40,7 +42,7 @@ async function status(g,fetchImpl){
 async function action(g,command,callback,fetchImpl){
  const name=encodeURIComponent(g.session);
  if(command==='create'){
-  const r=await call(g,'/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:g.session,start:true,config:{webhooks:[{url:callback,events:['message'],hmac:{key:g.secret}}]}})},fetchImpl);
+  const r=await call(g,'/api/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:g.session,start:true,config:{webhooks:[{url:callback,events:['message','call.received'],hmac:{key:g.secret}}]}})},fetchImpl);
   await discardBody(r);return {ok:r.ok,status:r.status};
  }
  if(!['start','restart','stop','logout'].includes(command))throw Error('操作无效');
