@@ -23,7 +23,7 @@ test('reconnect waits for inflight send, ignores old socket events and clears it
   first.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'RECONNECTING');
   assert.equal(runTimer(),2000);assert.equal(timers.size,1);assert.equal(sockets.length,1);
   resolveSend({key:{id:'out'}});await sending;assert.equal(runTimer(),250);await tick();
-  assert.equal(sockets.length,2);assert.equal(timers.size,0);sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'WORKING');
+  assert.equal(sockets.length,2);assert.equal(timers.size,1);sockets[1].emit('connection.update',{connection:'open'});assert.equal(timers.size,0);assert.equal(engine.status('12345').state,'WORKING');
   engine.stop('12345');assert.equal(engine.canConfigure('12345'),true);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -110,5 +110,23 @@ test('cannot forget a native session while its work remains active',async()=>{
  try{
   const pending=engine.start('12345');assert.equal(engine.forget('12345'),false);
   engine.stop('12345');release({});await pending;assert.equal(engine.forget('12345'),true);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('native handshake watchdog reconnects silent sockets but never interrupts QR pairing',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-handshake-')),sockets=[],timers=new Map();
+ let seq=0,ended=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){ended++;}};}};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const fire=delay=>{assert.equal(timers.size,1);const [id,task]=timers.entries().next().value;assert.equal(task.delay,delay);timers.delete(id);task.fn();return task.fn;};
+ try{
+  await engine.start('12345');assert.equal(engine.status('12345').state,'STARTING');
+  const old=fire(60000);assert.equal(ended,1);assert.equal(engine.status('12345').state,'RECONNECTING');
+  fire(2000);await new Promise(r=>setImmediate(r));assert.equal(sockets.length,2);assert.equal(timers.size,1);
+  old();sockets[0].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'STARTING');assert.equal(timers.size,1);
+  sockets[1].emit('connection.update',{qr:'pair'});assert.equal(engine.status('12345').state,'SCAN_QR_CODE');assert.equal(timers.size,0);
+  sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').state,'WORKING');assert.equal(timers.size,0);
+  engine.stop('12345');await engine.start('12345');assert.equal(timers.size,1);
+  engine.stop('12345');assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
