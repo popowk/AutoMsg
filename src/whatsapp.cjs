@@ -38,7 +38,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getVision=()=>null,account='',getAccountName=()=>account,backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getVision=()=>null,account='',getAccountName=()=>account,backupRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,isDraining=()=>false}){
   const db=new DatabaseSync(file);
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
@@ -56,6 +56,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const utilities=createUtilities(db,now);
   const backups=backupRoot?createBackups(db,{root:backupRoot,account,now}):null;
   let running=false,notifying=false,closed=false,dbClosed=false,compiled,ruleSource;
+  const burstWaits=new Map();let burstTimer=null;
   const active=new Set(),limit=Math.max(1,Math.min(3,Number.isInteger(parallel)?parallel:3));
   function matcher(){const rules=getRules();if(rules!==ruleSource||!compiled){ruleSource=rules;compiled=compileRules(rules);}return compiled;}
   db.exec("CREATE INDEX IF NOT EXISTS messages_pending_order ON messages(received) WHERE state='pending'; DROP INDEX IF EXISTS messages_pending; CREATE INDEX IF NOT EXISTS messages_received ON messages(received); CREATE INDEX IF NOT EXISTS messages_cooldown ON messages(phone,received) WHERE state IN ('sent','sending','uncertain'); CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(message_id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS contacts_updated ON contacts(updated DESC,phone)");
@@ -144,6 +145,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(caption!==m.body)statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(caption.slice(0,8192),m.id);
       m={...m,body:caption.slice(0,8192)};
       const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
+      // A recent successful image directory already asks what the customer
+      // needs. More captionless images need no additional AI or reply.
+      if(!caption&&s?.enabled&&!s.archived&&customer&&!customer.paused&&!customer.opted_out&&!pendingStop(db,m.phone)&&m.received&&m.received<=now()+60000&&now()-m.received<86400000){
+        const recent=statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sent' AND intent='业务目录' AND received>=? AND received<=? AND CASE WHEN json_valid(attachment) THEN (json_extract(attachment,'$.kind')='image' OR lower(COALESCE(json_extract(attachment,'$.mime'),'')) LIKE 'image/%') ELSE 0 END LIMIT 1").get(m.phone,m.received-60000,m.received);
+        if(recent){update.run('cooldown','业务目录','','','已发送图片引导',m.id);onChange();return;}
+      }
       const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
       const options={state,clock:now(),account:s?.phone};
       if(!vision?.enabled||image.vision||!s?.enabled||s.archived||!customer||customer.paused||customer.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>=86400000||imageTextRoute(matcher(),m.body,options)||/^(stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/i.test(m.body))return processMessage(m,s);
@@ -199,7 +206,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
-        const first=!statement(db,'SELECT 1 FROM messages WHERE phone=? AND (received<? OR (received=? AND rowid<?)) LIMIT 1').get(m.phone,m.received,m.received,m.seq);
+        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const options={state,first,clock:now(),account:s?.phone};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{};
@@ -237,16 +244,48 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         }catch{if(plan.menu||rule.steps?.length){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
         })();
   }
+  // Only first-contact greetings or bare images may wait briefly. Explicit
+  // requests, ongoing flows and opt-out commands retain normal processing.
+  const preamble=m=>(!m.attachment&&/^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|bonjour|你好|您好)[!！.。?？\s]*$/iu.test(m.body.trim()))||(!m.body.trim()&&!!imageAsset(m.attachment));
+  function armBurst(){
+    clearTimeout(burstTimer);burstTimer=null;
+    if(closed||isDraining()||!burstWaits.size)return;
+    const future=[...burstWaits.values()].filter(due=>due>Date.now());
+    if(!future.length)return;
+    burstTimer=setTimeout(()=>{burstTimer=null;void drain().catch(()=>console.error('AutoMsg burst worker failed'));},Math.max(1,Math.min(...future)-Date.now()));
+    burstTimer.unref?.();
+  }
+  function groupPreamble(m,s){
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||!preamble(m)||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
+    if(!customer||customer.paused||customer.opted_out||matcher().direct(m.body,now()))return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    if(!m.received||Math.abs(now()-m.received)>3000)return false;
+    const prefix=[m],following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8").all(m.phone,m.received,m.received,m.seq,m.received+3000);
+    for(const next of following){
+      const text=next.body.trim();
+      if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&matcher().direct(text,now())){
+        transaction(db,()=>{for(const row of prefix)update.run('grouped','','','','连续来信，已优先处理后续明确需求',row.id);});
+        burstWaits.delete(m.phone);onChange();return true;
+      }
+      if(!preamble(next))break;
+      prefix.push(next);
+    }
+    if(burstWaits.has(m.phone))return false;
+    if(burstWaits.size>=1000)return false;
+    burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
+  }
   async function drain(){
     if(running||closed||isDraining())return;running=true;
     try{
       while(!closed&&!isDraining()&&active.size<limit){
         const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
         const excluded=[...active];while(excluded.length<3)excluded.push('');
-        const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) ORDER BY received,rowid LIMIT 1").get(...excluded);
+        const held=[...burstWaits].filter(([phone,due])=>due>Date.now()&&!pendingStop(db,phone)).map(([phone])=>phone);
+        const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) AND phone NOT IN (SELECT value FROM json_each(?)) ORDER BY received,rowid LIMIT 1").get(...excluded,JSON.stringify(held));
         if(!m)break;
         let task;
-        try{task=processIncoming(m,s);}
+        try{if(groupPreamble(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
           if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
@@ -260,13 +299,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           }).finally(()=>{active.delete(m.phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}).catch(()=>console.error('AutoMsg reception completion failed'));
         }
       }
-    }finally{running=false;finish();}
+    }finally{running=false;armBurst();finish();}
   }
   const inboxCounts=cachedQuery(db,()=>statement(db,'SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all());
   const recentMessages=()=>statement(db,"SELECT m.*,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC LIMIT 200").all().map(attribution);
   // List previews never need the stored attachment locator or native message envelope.
   const previewRows=cachedQuery(db,()=>statement(db,"SELECT m.id,m.phone,m.name,m.received,m.state,substr(m.body,1,240) AS body,substr(m.reply,1,240) AS reply,CASE WHEN m.attachment<>'' THEN 1 ELSE 0 END AS attachment,m.referral,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC,m.rowid DESC LIMIT 200").all().map(attribution));
   const recentPreviews=()=>structuredClone(previewRows());
-  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{void drain().catch(()=>{});void notify().catch(()=>{});},backups,idle:()=>!running&&!active.size&&!notifying&&!workbench.active(),maintain:()=>!closed&&!running&&!active.size&&!notifying&&!workbench.active()&&maintainWal(db,file),media,utilities,downloadAttachment:async(id)=>{const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');return downloadAsset(JSON.parse(row.attachment),getSettings());},conversation:workbench.conversation,search:workbench.search,unreadCount:workbench.unreadCount,markRead:(phone,ids)=>{const n=workbench.markRead(phone,ids);if(n)onChange();return n;},stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;finish();}};
+  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{void drain().catch(()=>{});void notify().catch(()=>{});},backups,idle:()=>!running&&!active.size&&!notifying&&!workbench.active(),maintain:()=>!closed&&!running&&!active.size&&!notifying&&!workbench.active()&&maintainWal(db,file),media,utilities,downloadAttachment:async(id)=>{const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);if(!row?.attachment)throw Error('附件不存在');return downloadAsset(JSON.parse(row.attachment),getSettings());},conversation:workbench.conversation,search:workbench.search,unreadCount:workbench.unreadCount,markRead:(phone,ids)=>{const n=workbench.markRead(phone,ids);if(n)onChange();return n;},stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}pauseContact.run(paused?1:0,phone);clearFlow.run(phone);onChange();},close:()=>{closed=true;clearTimeout(burstTimer);burstWaits.clear();finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
