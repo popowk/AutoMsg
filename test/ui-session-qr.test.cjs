@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8').replace(/\r\n/g,'\n');
 const extract=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
 test('superseded QR responses cannot restore a hidden or old-account image',async()=>{
  const code=extract('function clearQR(){','function resetPreview(){');
@@ -24,7 +24,7 @@ test('superseded QR responses cannot restore a hidden or old-account image',asyn
  const d=h.showQR();h.switchAccount();h.requests[3].resolve(reply());await d;assert.equal(h.image.hidden,true);assert.deepEqual(h.revoked,['1']);
 });
 test('health watcher returns to login only on confirmed session expiry and ignores stale auth probes',async()=>{
- const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void watchUpdate();});");
+ const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{\n if(document.visibilityState==='visible')void watchUpdate();");
  const h=new Function(`
  let updateWatchBusy=false,updateApplying=false,authRevision=0,bootIdentity='boot',updateWatchTimer,reloads=0,requests=[],marker='',renders=0;
  const document={visibilityState:'visible'},dashboard={hidden:false},$=()=>dashboard,AbortSignal={timeout:()=>null};
@@ -36,4 +36,31 @@ test('health watcher returns to login only on confirmed session expiry and ignor
  const stale=h.watchUpdate();h.newAuth();h.requests[0]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await stale;assert.equal(h.stats().reloads,0);
  const valid=h.watchUpdate();h.requests[1]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await valid;assert.equal(h.stats().reloads,1);assert.equal(h.stats().marker,'1');
  h.hide();const loggedOut=h.watchUpdate();h.requests[2]({ok:true,json:async()=>({authenticated:false,bootId:'boot'})});await loggedOut;assert.equal(h.stats().reloads,1);assert.equal(h.stats().renders,1);
+});
+
+test('hidden idle page stops health polling but an installing update keeps watching',async()=>{
+ const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{\n if(document.visibilityState==='visible')void watchUpdate();");
+ const h=new Function(`
+  let updateWatchBusy=false,updateApplying=false,authRevision=0,bootIdentity='boot',updateWatchTimer,requests=0,timers=[];
+  const document={visibilityState:'hidden'},$=()=>({hidden:false}),AbortSignal={timeout:()=>null};
+  const fetch=async()=>{requests++;return {ok:true,json:async()=>({authenticated:true,bootId:'boot',update:{applying:updateApplying}})};};
+  const hasUnsavedWork=()=>false,renderUpdate=()=>{},setTimeout=(fn,ms)=>{timers.push(ms);return timers.length;},clearTimeout=()=>{};
+  ${code}
+  return {watchUpdate,install:()=>updateApplying=true,show:()=>document.visibilityState='visible',finish:()=>updateApplying=false,stats:()=>({requests,timers})};
+ `)();
+ await h.watchUpdate();assert.deepEqual(h.stats(),{requests:0,timers:[]});
+ h.install();await h.watchUpdate();assert.deepEqual(h.stats(),{requests:1,timers:[350]});
+ h.finish();h.show();await h.watchUpdate();assert.deepEqual(h.stats(),{requests:2,timers:[350,8000]});
+});
+test('update acceptance does not clear edits or reply drafts before restart',async()=>{
+ const code=extract('const confirmInstall=action(async()=>{',"$('apply-update').onclick=confirmInstall;");
+ const h=new Function(`
+  let pendingUpdate='0.1.99',updateApplying=false,dirty=true,profileDirty=true,watch=0;
+  const controls={'apply-update':{disabled:false},'apply-update-top':{disabled:false},'manual-text':{value:'draft'},'manual-media':{value:'asset'}};
+  const $=id=>controls[id],action=fn=>fn,confirm=()=>true,hasUnsavedWork=()=>dirty||profileDirty;
+  const api=async()=>({ok:true}),renderUpdate=()=>{updateApplying=true;},startUpdateWatch=()=>watch++;
+  ${code}
+  return {confirmInstall,stats:()=>({dirty,profileDirty,text:controls['manual-text'].value,media:controls['manual-media'].value,watch,disabled:controls['apply-update'].disabled})};
+ `)();
+ await h.confirmInstall();assert.deepEqual(h.stats(),{dirty:true,profileDirty:true,text:'draft',media:'asset',watch:1,disabled:false});
 });
