@@ -31,7 +31,13 @@ function question(step){
 function answer(step,body){
   const v=String(body).trim();
   if(!v||v.length>2000)return null;
-  if(step.type==='number')return /^\d{1,12}$/.test(v)&&Number(v)>0?String(Number(v)):null;
+  if(step.type==='number'){
+    // Accept a single positive integer with an optional common quantity unit.
+    // Never extract arbitrary digits from model names, prices, ranges or specs.
+    const n=normalize(v).match(/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)?$/u);
+    const value=n?Number(n[1].replace(/,/g,'')):0;
+    return Number.isSafeInteger(value)&&value>0?String(value):null;
+  }
   if(step.type==='choice'){
     if(/^\d{1,2}$/.test(v)&&step.choices[Number(v)-1])return step.choices[Number(v)-1];
     return step.choices.find(c=>normalize(c)===normalize(v))??null;
