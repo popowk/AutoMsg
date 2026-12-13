@@ -240,3 +240,16 @@ test('unchanged collected customer fields do not rebuild their DOM',()=>{
  render({fields:'[]'});render({fields:'[]'});assert.equal(redraws,1);
  render({fields:'[]',completed:1});assert.equal(redraws,2);
 });
+
+test('chat history patches only changed bubbles and drops rows from previous conversations',()=>{
+ const code=extract('function patchChatHistory(history,scope,items,render){','async function loadConversation(){');
+ const patch=new Function(code+';return patchChatHistory;')();
+ const children=[],history={replaceChildren(){children.splice(0);},get firstElementChild(){return children[0]||null;},insertBefore(node,cursor){node.remove();const i=cursor===null?children.length:children.indexOf(cursor);children.splice(i,0,node);}};
+ let renders=0;
+ const render=item=>({text:item.text,get nextElementSibling(){return children[children.indexOf(this)+1]||null;},remove(){const i=children.indexOf(this);if(i>=0)children.splice(i,1);},sequence:++renders});
+ const a={key:'in:1',text:'hello'},b={key:'auto:1',text:'sending'},c={key:'in:2',text:'price'};
+ patch(history,'A',[a,b],render);const original=children[0];assert.equal(renders,2);
+ patch(history,'A',[a,{...b,text:'sent'},c],render);assert.equal(renders,4);assert.equal(children[0],original);assert.deepEqual(children.map(n=>n.text),['hello','sent','price']);
+ patch(history,'A',[c,a],render);assert.equal(renders,4);assert.deepEqual(children.map(n=>n.text),['price','hello']);
+ patch(history,'B',[a],render);assert.equal(renders,5);assert.notEqual(children[0],original);
+});
