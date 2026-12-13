@@ -5,7 +5,7 @@ const {compileRules}=require('./rules.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
-const {imageAsset,classifyImage,withVisionSlot}=require('./vision.cjs');
+const {imageAsset,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
@@ -203,7 +203,23 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       })();
     }
     const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?speechAsset(m.attachment,speech):null;
-    if(!asset)return processMessage(m,s);
+    if(!asset){
+      const video=!caption?videoAsset(m.attachment):null,vision=getVision();
+      if(!video||video.vision||!vision?.enabled||!vision.video||!s?.enabled||s.archived||!m.received||m.received>now()+60000||now()-m.received>=86400000)return processMessage(m,s);
+      const allowed=()=>!closed&&!isDraining()&&getVision()===vision&&getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
+      if(!allowed())return processMessage(m,s);
+      // Prefer actual captions or speech transcripts. Visual hints are
+      // stored separately and never fed into the local intent matcher.
+      return (async()=>{
+        let analysis={category:'unknown',model:'',description:'',status:'failed'};
+        try{analysis=await withVisionSlot(async()=>{if(!allowed())throw Error('识别已取消');const media=await downloadAsset(video,s);if(!allowed())throw Error('识别已取消');return {...await classifyVideo(vision,media,fetchImpl),status:'ok'};});}catch{}
+        if(closed)return;
+        if(!allowed())analysis={category:'unknown',model:'',description:'',status:'skipped'};
+        const attachment=JSON.stringify({...video,vision:analysis});
+        statement(db,"UPDATE messages SET attachment=? WHERE id=? AND state='pending'").run(attachment,m.id);onChange();
+        if(!isDraining())return processMessage({...m,attachment},getSettings());
+      })();
+    }
     const customer=statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(customer?.opted_out||pendingStop(db,m.phone))return processMessage(m,s);
     if(!m.received||m.received>now()+60000||now()-m.received>=86400000){update.run('expired','','','','',m.id);onChange();return;}
