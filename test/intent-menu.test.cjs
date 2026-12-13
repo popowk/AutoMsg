@@ -189,3 +189,37 @@ test('queued initial purchase fragments keep original messages and send one repl
   service.enqueue(messages);assert.equal(calls.length,1);
  }finally{service.close();}
 });
+
+test('explicit product-only purchase requests ask for quantity, not product',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const [input,product] of [['Price for NVR','NVR'],['Buy JVS-N47-AOR','JVS-N47-AOR'],['Price for 5 MP camera','5 MP camera']]){
+  const r=routeIntent(m,input,opts);
+  assert.equal(r.plan.state.index,1,input);assert.deepEqual(r.plan.fields,[{field:'Product',value:product}]);
+  assert.match(r.plan.reply,/How many/);assert.doesNotMatch(r.plan.reply,/Which product/);
+ }
+ for(const input of ['Price for 4MP','Price for 16CH','Price for 4G','Price for USD 100','Price for not NVR','Price for NVR or DVR']){
+  const r=routeIntent(m,input,opts);assert.equal(r.plan.state.index,0,input);assert.deepEqual(r.plan.fields,[],input);
+ }
+});
+test('separate explicit product and count fragments are recognized without guessing ranges',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const text of ['Price\nNVR\n4','Price\nNVR\nQty: 4','Buy JVS-N47-AOR\nQuantity: 4']){
+  const r=routeIntent(m,text,opts);assert.equal(r.plan.done,true,text);assert.equal(r.plan.fields[1].value,'4');
+ }
+ for(const text of ['Price\n4MP\n4','Price\nNVR\n4-8','Price\nNVR\nUSD 4']){
+  const r=routeIntent(m,text,opts);assert.equal(r.plan.done,false,text);
+ }
+});
+test('separately delivered product and count within one hold window produce one reply',async()=>{
+ const calls=[],phone='123456789';
+ const service=createReception({file:':memory:',now:()=>clock,burstDelayMs:50,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ try{
+  const msg=(id,text)=>({id,from:phone,name:'Customer',text,timestamp:clock});
+  service.enqueue([msg('partial1','Price'),msg('partial2','NVR')]);
+  assert.equal(calls.length,0);
+  service.enqueue([msg('partial3','Qty: 4')]);
+  for(let i=0;i<50&&(!calls.length||!service.idle());i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(calls,['Thank you.\n\nOur team will follow up.']);
+  assert.deepEqual(JSON.parse(service.conversation(phone).customer.fields),[{field:'Product',value:'NVR'},{field:'Quantity',value:'4'}]);
+ }finally{service.close();}
+});
