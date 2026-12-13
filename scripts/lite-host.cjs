@@ -135,7 +135,15 @@ async function selfTest(){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-test-')),root=path.join(temp,'data'),keyFile=path.join(temp,'key');let host;
  try{
   fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600});
-  await nativeLoader();
+  const engine=await nativeLoader();
+  // Exercise the actual packaged QR encoder and proxy dependencies without
+  // contacting WhatsApp or any external proxy during a build.
+  if(!engine.useMultiFileAuthState||!(engine.default||engine.makeWASocket)||!engine.downloadMediaMessage)throw Error('Lite native engine self-test failed');
+  const qr=await engine.qr('AutoMsg Lite self-test');
+  if(!Buffer.isBuffer(qr)||qr.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Lite QR self-test failed');
+  for(const url of ['http://127.0.0.1:7890/','socks5://127.0.0.1:1080']){
+   const transport=await createTransport(url);try{if(!transport.agent||!transport.dispatcher||transport.closed)throw Error('Lite proxy self-test failed');}finally{transport.close();}
+  }
   host=await start({root,keyFile,port:0});
   const res=await fetch(host.url+'/api/auth',{signal:AbortSignal.timeout(5000)});
   if(!res.ok||typeof (await res.json()).configured!=='boolean')throw Error('Lite health check failed');
