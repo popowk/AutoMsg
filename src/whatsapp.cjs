@@ -10,7 +10,7 @@ const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText}=require('./inbound-media.cjs');
-const {audioAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
+const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
@@ -73,7 +73,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function armNotification(){
     clearTimeout(notificationTimer);notificationTimer=null;
     if(closed||isDraining())return;
-    const next=statement(db,"SELECT MIN(n.next_at) AS due FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='retry_wait' AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END)").get(getSpeech()?.enabled?1:0).due;
+    const next=statement(db,"SELECT MIN(n.next_at) AS due FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state='retry_wait' AND NOT (m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN ((? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%')) OR (? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='video' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'video/mp4%'))) ELSE 0 END)").get(getSpeech()?.enabled?1:0,getSpeech()?.enabled&&getSpeech()?.video?1:0).due;
     if(next===null)return;
     notificationTimer=setTimeout(()=>{notificationTimer=null;void notify().catch(()=>console.error('AutoMsg notification worker failed'));},Math.max(1,Math.min(2147483647,next-now())));
     notificationTimer.unref?.();
@@ -83,7 +83,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     try{
       for(;;){
         if(closed||isDraining())break;
-        const m=statement(db,"SELECT m.*,c.phone_number,c.referral AS customer_referral,n.attempts AS notification_attempts,n.target AS notification_target FROM notifications n JOIN messages m ON m.id=n.message_id LEFT JOIN contacts c ON c.phone=m.phone WHERE (n.state='pending' OR (n.state='retry_wait' AND n.next_at<=?)) AND NOT (? AND m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%') ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(now(),getSpeech()?.enabled?1:0);
+        const m=statement(db,"SELECT m.*,c.phone_number,c.referral AS customer_referral,n.attempts AS notification_attempts,n.target AS notification_target FROM notifications n JOIN messages m ON m.id=n.message_id LEFT JOIN contacts c ON c.phone=m.phone WHERE (n.state='pending' OR (n.state='retry_wait' AND n.next_at<=?)) AND NOT (m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN ((? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%')) OR (? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='video' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'video/mp4%'))) ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(now(),getSpeech()?.enabled?1:0,getSpeech()?.enabled&&getSpeech()?.video?1:0);
         if(!m)break;
         const settings=getNotification();
         const mark=(state,error='')=>{statement(db,'UPDATE notifications SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
@@ -144,7 +144,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await downloadAsset(asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^audio\//i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed});
+      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed});
     });
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
@@ -152,15 +152,16 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const speech=getSpeech(),s=getSettings();if(!speech?.enabled||!s||s.archived)throw Error('请先启用语音识别');
     const m=statement(db,'SELECT * FROM messages WHERE phone=? AND id=?').get(phone,id);
-    const guided=m?.intent==='语音引导'&&['sent','cooldown'].includes(m.state);
-    const asset=m&&!m.body&&(guided||!m.reply&&((m.state==='failed'&&m.error.startsWith('语音识别'))||['unsupported','expired'].includes(m.state)))?audioAsset(m.attachment):null;
+    const guided=['语音引导','视频引导'].includes(m?.intent)&&['sent','cooldown'].includes(m.state);
+    const asset=m&&!m.body&&(guided||!m.reply&&((m.state==='failed'&&m.error.startsWith('语音识别'))||['unsupported','expired'].includes(m.state)))?speechAsset(m.attachment,speech):null;
     if(!asset)throw Error('该消息不能重新识别');
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
       const text=await recognizeVoice(asset,s,speech);
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
-      const result=statement(db,"UPDATE messages SET body=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,guided?m.state:'recognized',id,phone,m.state);
+      const attachment=videoAsset(m.attachment)?JSON.stringify({...asset,speech:'recognized'}):m.attachment;
+      const result=statement(db,"UPDATE messages SET body=?,attachment=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,attachment,guided?m.state:'recognized',id,phone,m.state);
       if(!result.changes)throw Error('消息状态已变更');
       onChange();return {ok:true};
     }catch{throw Error('重新识别失败，请检查识别服务或语音附件');}
@@ -201,7 +202,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         return processMessage({...m,attachment},getSettings());
       })();
     }
-    const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?audioAsset(m.attachment):null;
+    const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?speechAsset(m.attachment,speech):null;
     if(!asset)return processMessage(m,s);
     const customer=statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(customer?.opted_out||pendingStop(db,m.phone))return processMessage(m,s);
@@ -219,16 +220,17 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       }
       // Persist text and its reply eligibility together. A configuration
       // change must remain effective even if a hot update is draining.
+      const attachment=videoAsset(m.attachment)?JSON.stringify({...asset,speech:'recognized'}):m.attachment;
       const settings=getSettings(),changed=getSpeech()!==speech||!settings||settings.archived;
       if(changed){
-        statement(db,"UPDATE messages SET body=?,state='disabled',error=? WHERE id=? AND state='pending'").run(text,'语音识别配置已变更，未自动回复',m.id);
+        statement(db,"UPDATE messages SET body=?,attachment=?,state='disabled',error=? WHERE id=? AND state='pending'").run(text,attachment,'语音识别配置已变更，未自动回复',m.id);
         onChange();return;
       }
-      const saved=statement(db,"UPDATE messages SET body=? WHERE id=? AND state='pending'").run(text,m.id);
+      const saved=statement(db,"UPDATE messages SET body=?,attachment=? WHERE id=? AND state='pending'").run(text,attachment,m.id);
       if(!saved.changes)return;
       onChange();
       if(closed||isDraining())return;
-      return processMessage({...m,body:text},settings);
+      return processMessage({...m,body:text,attachment},settings);
     })();
   }
   // Calls are observations, not ordinary inbound messages: they never

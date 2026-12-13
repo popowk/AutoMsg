@@ -172,3 +172,24 @@ test('automatic voice recovery sends exactly one reply and transcript notificati
   assert.equal(calls.notifications.length,1);assert.equal(calls.notifications[0].recognition_status,'recognized');assert.equal(s.conversation(phone).inbound[0].state,'sent');
  }finally{s.close();}
 });
+
+test('video transcription is opt-in and uses MP4 only with an explicitly enabled setting',async()=>{
+ const video={data:Buffer.from('mp4 test fixture'),mime:'video/mp4',name:'video.mp4'};
+ assert.equal(publicSpeech(cfg).video,false);
+ await assert.rejects(transcribe(cfg,video,async()=>{throw Error('unexpected upload');}),/不支持/);
+ assert.equal(await transcribe({...cfg,video:true},video,async(url,opts)=>{assert.equal(opts.body.get('file').name,'video.mp4');assert.equal(opts.body.get('file').type,'video/mp4');return Response.json({text:'Price list'});}), 'Price list');
+ const item={...message,id:'video-1',attachment:{provider:'native',kind:'video',mime:'video/mp4',name:'video.mp4'}};
+ for(const [enabled,caption] of [[false,''],[true,'price'],[true,'']]){
+  const settings={...cfg,video:enabled};let downloads=0;
+  const {s,calls}=setup({speech:()=>settings,download:async()=>{downloads++;return video;},notify:true});
+  try{
+   s.enqueue([{...item,text:caption}]);await settle(s);
+   assert.equal(downloads,enabled&&!caption?1:0);
+   assert.equal(calls.recognition,downloads);
+   assert.equal(calls.notifications.length,1);
+   assert.equal(calls.notifications[0].message_type,'video');
+   assert.equal(calls.notifications[0].recognition_status,downloads?'recognized':'unrecognized');
+   if(downloads){const row=s.conversation(phone,true).inbound[0];assert.equal(row.body,'Price list');assert.equal(JSON.parse(row.attachment).speech,'recognized');assert.equal(calls.replies[0].text,'How many?');}
+  }finally{s.close();}
+ }
+});
