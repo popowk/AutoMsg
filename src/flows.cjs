@@ -3,6 +3,38 @@ const {createHash}=require('node:crypto');
 const {localized,localStep,choiceValue}=require('./localization.cjs');
 const validMedia=v=>typeof v==='string'&&(!v||/^[0-9a-f-]{36}$/.test(v));
 const normalize=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+// Only stable customer identity fields are eligible. Delivery destinations,
+// products, quantities and support issues always belong to the current request.
+function reusableKey(step){
+ if(step?.type!=='text'||step.mediaId)return '';
+ const field=normalize(step.field);
+ if(/^(?:company|company name|公司|公司名称)$/u.test(field))return 'company';
+ if(/^(?:country|country or region|国家|国家或地区)$/u.test(field))return 'country';
+ return '';
+}
+const KNOWN_TTL=30*86400000;
+function knownValue(value){
+ const text=typeof value==='string'?value.trim():'';
+ return text.length>0&&text.length<=160&&!/[\r\n]/.test(text)&&/\p{L}/u.test(text)?text:'';
+}
+function readKnown(raw,clock){
+ let source;try{source=typeof raw==='string'?JSON.parse(raw):raw;}catch{return {};}
+ const out={};
+ for(const key of ['company','country']){
+  const entry=source?.[key],value=knownValue(entry?.value);
+  if(value&&Number.isSafeInteger(entry.at)&&entry.at<=clock&&clock-entry.at<KNOWN_TTL)out[key]={value,at:entry.at};
+ }
+ return out;
+}
+function rememberKnown(rule,plan,raw,clock){
+ const known=readKnown(raw,clock),reused=new Set(plan.reusedKnown||plan.state?.reusedKnown||[]);
+ if(!plan.done)return known;
+ for(const field of plan.fields||[]){
+  const step=rule.steps?.find(s=>s.field===field.field),key=reusableKey(step),value=knownValue(field.value);
+  if(key&&step.reuseKnown===true&&!reused.has(field.field)&&value)known[key]={value,at:clock};
+ }
+ return known;
+}
 function validateFlow(rule){
   const steps=rule.steps??[];
   if(!Array.isArray(steps)||steps.length>20)throw Error('问答步骤无效');
@@ -14,8 +46,10 @@ function validateFlow(rule){
     const branches=s.branches??[];
     if(!Array.isArray(branches)||branches.length>20||branches.some(b=>!b||typeof b.answer!=='string'||typeof b.target!=='string'||!choices.some(c=>normalize(c)===normalize(b.answer)))||new Set(branches.map(b=>normalize(b.answer))).size!==branches.length||(branches.length&&s.type!=='choice'))throw Error('条件分支无效');
     const mediaId=s.mediaId??'';if(!validMedia(mediaId)||(mediaId&&s.question.length+choices.join('\n').length+choices.length*5>1024))throw Error('问答附件无效或说明过长');
+    const reuseKnown=s.reuseKnown===true;
+    if(reuseKnown&&!reusableKey({...s,mediaId}))throw Error('仅无附件的公司名称或所在国家文本步骤可以复用客户资料');
     keys.add(s.field.trim());
-    return {field:s.field.trim(),question:s.question.trim(),type:s.type,mediaId,choices:s.type==='choice'?choices.map(c=>c.trim()):[],branches:branches.map(b=>({answer:b.answer.trim(),target:b.target.trim()}))};
+    return {field:s.field.trim(),question:s.question.trim(),type:s.type,mediaId,choices:s.type==='choice'?choices.map(c=>c.trim()):[],branches:branches.map(b=>({answer:b.answer.trim(),target:b.target.trim()})),...(reuseKnown?{reuseKnown:true}:{})};
   });
   for(const [i,s] of cleaned.entries())for(const b of s.branches)if(b.target!=='@end'&&cleaned.findIndex(x=>x.field===b.target)<=i)throw Error('分支只能跳转到后续步骤或结束');
   const completion=rule.completion??'';
@@ -89,7 +123,7 @@ function advance(rule,state,body,clock){
   const target=step.branches?.find(b=>normalize(b.answer)===normalize(value))?.target;
   const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+(combined?2:1);
   if(index<=state.index)return null;
-  if(index===rule.steps.length)return {reply:localized(rule,state.lang,'completion'),mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
+  if(index===rule.steps.length)return {reply:localized(rule,state.lang,'completion'),mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff,...(state.reusedKnown?.length?{reusedKnown:state.reusedKnown}:{})};
   return {reply:question(localStep(rule,rule.steps[index],state.lang)),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
 }
 // Strip only a small set of explicit request wrappers, never arbitrary
@@ -164,4 +198,28 @@ function startFromMessage(rule,clock,account,message,lang){
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply};
 }
-module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase};
+// Skip only adjacent explicitly enabled identity steps, after a real
+// intent match or continuation. Preserve any opening greeting and attachment.
+function reuseKnown(rule,plan,raw,clock,message=''){
+ if(!plan?.state||plan.menu||plan.invalid||plan.mediaId)return plan;
+ // An explicit new identity statement should be confirmed instead of
+ // silently reusing a previous value that may be stale.
+ if(/(?:company|country|公司|国家|目的国)\s*[:：=]/iu.test(String(message)))return plan;
+ const known=readKnown(raw,clock),initial=plan;
+ const initialQuestion=question(localStep(rule,rule.steps[plan.state.index],plan.state.lang));
+ if(!plan.reply.endsWith(initialQuestion))return plan;
+ const prefix=plan.reply.slice(0,plan.reply.length-initialQuestion.length);
+ while(plan.state&&!plan.mediaId){
+  const step=rule.steps[plan.state.index],key=reusableKey(step),value=known[key]?.value;
+  if(!key||step.reuseKnown!==true||!value)break;
+  const reusedKnown=[...(plan.state.reusedKnown||[]),step.field];
+  const next=advance(rule,{...plan.state,reusedKnown},value,clock);
+  if(!next||next.invalid)break;
+  plan=next;
+ }
+ if(plan===initial)return initial;
+ const reply=prefix+plan.reply;
+ if(reply.length>(plan.mediaId?1024:4096))return initial;
+ return {...plan,reply:reply.trimEnd()};
+}
+module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};

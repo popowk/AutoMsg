@@ -1,5 +1,5 @@
 'use strict';
-const {start,advance,startFromMessage,splitProductQuantity}=require('./flows.cjs');
+const {start,advance,startFromMessage,splitProductQuantity,reuseKnown}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized}=require('./localization.cjs');
 const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
@@ -60,12 +60,12 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
  const reply=[candidates?words[2]:retry?words[1]:intro,list,words[3]].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
  const continuation=current?advance(current,{...state,previousLang:state.lang,lang},message,clock):null;
- const choose=(rule,reason,prefill='')=>{const plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
+ const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
   if(route)return {...route,reason:{kind:'directory'}};
@@ -82,7 +82,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    }
   }
   if(continuation.state)continuation.state={...continuation.state,lang};
-  return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:continuation,reason:{kind:'flow'}};
+  return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:reuseKnown(current,continuation,knownCustomer,clock,message),reason:{kind:'flow'}};
  }
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
