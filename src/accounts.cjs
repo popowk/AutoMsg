@@ -125,7 +125,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     // Persist first: a failed settings write must not stop a working account.
     updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
-    if(archived)releaseTransport(phone);else monitor.activate(phone);onChange(phone);
+    if(archived){instance?.close();services.delete(phone);releaseTransport(phone);readyAccounts.delete(phone);}else monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
     const a=find(phone);if(!a||!/^\d{5,30}$/.test(phone))throw Error('账号不存在或编号无效');

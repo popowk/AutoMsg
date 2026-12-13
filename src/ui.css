@@ -90,3 +90,19 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .account-load-error{max-width:520px;margin:64px auto;padding:22px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}.account-load-error h2{font-size:18px;margin-bottom:10px}.account-load-error p{color:var(--muted);overflow-wrap:anywhere}.account-load-error:not([hidden])+#dashboard{display:none}.overview-account{width:100%;background:transparent;border:0;border-radius:5px;text-align:left;min-height:42px}.overview-account:hover:not(:disabled){background:var(--subtle)}.overview-account>span,.overview-account>small{flex:none}.media-filter{display:flex;align-items:center;gap:8px;min-width:0}.media-filter input{flex:1;min-width:0}.media-filter select{flex:none;min-width:100px}#profile-save-state:not(:empty){color:var(--accent);margin-left:6px} @media(max-width:760px){.account-load-error{margin:30px 12px;padding:16px}.media-filter{width:100%}.media-filter input{width:0}.overview-account{gap:6px;padding:8px 5px}.overview-account strong{min-width:0}}
 
 .collected-fields{margin:6px 0 10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;overflow-wrap:anywhere}.collected-title{font-size:12px;font-weight:600}.collected-list{display:grid;grid-template-columns:minmax(65px,auto) minmax(0,1fr);gap:3px 10px;margin:6px 0 0;font-size:12px}.collected-list dt{color:var(--muted)}.collected-list dd{margin:0;white-space:pre-wrap}.decision-trace{display:block;font-size:11px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+
+/* Compact shared density; keep readable type and keyboard focus indicators. */
+:root{--panel-gap:12px;--panel-pad:14px}
+[data-panel]{margin-top:16px}.page-heading,.account-heading,.rules-header{margin-bottom:12px}
+.settings-grid,.account-workspace,.rules-workspace{gap:var(--panel-gap)}
+.settings-card,.account-card,.period-summary{padding:var(--panel-pad)}
+.settings-heading,.account-card .settings-heading,.account-card>h3{margin-bottom:10px}
+.settings-card .stack,.account-card .stack,.rule-group{gap:9px}
+.settings-card .settings-actions,.account-form-footer .settings-actions{gap:6px}
+.settings-card p.muted,.account-card p.muted{margin:4px 0;font-size:12px;line-height:1.45}
+.settings-card p[role=status]:empty,.account-card p[role=status]:empty,#reply-hint:empty,#counts:empty,#media-count:empty,#rule-count:empty,#customer-attribution:empty{display:none}
+.update-state-row{padding:10px 12px}.account-network,.account-form-footer{padding-top:10px}
+.metric-grid,.account-list{margin-bottom:12px}.period-summary h3{margin-bottom:8px}#stats th,#stats td{padding:8px 10px}
+.upload-bar{padding:10px}.upload-hint{margin:4px 0 10px}
+.rule-editor-body{gap:10px}.rule-group{padding:10px}.rule-test{margin-top:12px}
+@media(max-width:760px){:root{--panel-pad:12px;--panel-gap:10px}[data-panel]{margin-top:12px}.settings-card .settings-actions button,.account-form-footer .settings-actions button{min-height:36px}.top-actions{flex:1;justify-content:flex-end}.header-account{flex:0 1 auto}.header-account select{min-width:0;max-width:100%}}
