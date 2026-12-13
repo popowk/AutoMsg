@@ -65,7 +65,7 @@ function createRequestTracker(now=Date.now){
  }
  return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='electron',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='lite',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});

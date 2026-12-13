@@ -1,14 +1,14 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {verify,digest,createHot}=require('../src/hot-update.cjs');
-const trust={abi:'abi'};
+const trust={abi:'abi',target:'lite'};
 function pack(version='0.1.2',names=['server.cjs','index.html','ui.js','ui.css']){
- return Buffer.from(JSON.stringify({format:2,abi:'abi',version,channel:'preview',files:names.map(name=>({name,data:Buffer.from('test').toString('base64')}))}));
+ return Buffer.from(JSON.stringify({format:2,abi:'abi',target:'lite',version,channel:'preview',files:names.map(name=>({name,data:Buffer.from('test').toString('base64')}))}));
 }
 test('checksum, traversal, incompatible ABI and missing files',()=>{
  const bytes=pack();
  assert.equal(verify(bytes,trust,digest(bytes)).version,'0.1.2');
- assert.throws(()=>verify(bytes,{abi:'wrong'},digest(bytes)),/Incompatible/);
+ assert.throws(()=>verify(bytes,{abi:'wrong',target:'lite'},digest(bytes)),/Incompatible/);
  const invalid=pack('0.1.2', ['../evil.js']);assert.throws(()=>verify(invalid,trust,digest(invalid)),/Invalid file/);
  assert.throws(()=>verify(bytes,trust,'sha256:'+'0'.repeat(64)),/checksum/);
  assert.throws(()=>verify(bytes,trust),/checksum/);
@@ -16,7 +16,7 @@ test('checksum, traversal, incompatible ABI and missing files',()=>{
 test('stage, rollback failed trial, activate new version and reject corrupted cache',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-'));
  let v='0.1.2',bad=false;
- const fetchImpl=async url=>{const bytes=pack(v);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+v+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:bad?'sha256:'+'0'.repeat(64):digest(bytes)}]}])):new Response(bytes);};
+ const fetchImpl=async url=>{const bytes=pack(v);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+v+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:bad?'sha256:'+'0'.repeat(64):digest(bytes)}]}])):new Response(bytes);};
  const create=()=>createHot({root,trust,installed:'0.1.1',fetchImpl});
  try{let h=create();bad=true;await assert.rejects(h.check('0.1.1','preview'),/checksum/);bad=false;
  assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().trial,true);
@@ -31,13 +31,13 @@ test('configured HTTPS mirror is preferred and retains GitHub digest validation'
  assert.equal(proxyURL('https://mirror.example/proxy'),'https://mirror.example/proxy/');
  for(const url of ['http://mirror.example','https://127.0.0.1','https://user:pass@mirror.example','https://mirror.example/?x=1'])assert.throws(()=>proxyURL(url));
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-mirror-'));const bytes=pack('0.1.2');let calls=[];
- const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('direct should not be needed');return new Response(bytes);};
+ const fetchImpl=async url=>{calls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));if(url.startsWith('https://github.com/'))throw Error('direct should not be needed');return new Response(bytes);};
  try{const h=createHot({root,trust,installed:'0.1.1',fetchImpl});assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');assert.equal(calls.length,2);assert.match(calls[1],/^https:\/\/mirror\.example\/https:\/\/github\.com\/popowk\/AutoMsg/);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
 test('activated runtime startup rejection restores packaged runtime without redownloading failed version',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-active-'));let v='0.1.2';
- const fetchImpl=async url=>{const bytes=pack(v);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+v+'-preview',prerelease:true,assets:[{name:'AutoMsg-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}])):new Response(bytes);};
+ const fetchImpl=async url=>{const bytes=pack(v);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+v+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}])):new Response(bytes);};
  const create=()=>createHot({root,trust,installed:'0.1.1',fetchImpl});
  try{
   let h=create();assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().trial,true);h.healthy();
@@ -54,10 +54,10 @@ test('activated runtime startup rejection restores packaged runtime without redo
 
 test('Lite accepts only its own release artifact and target even with matching ABI',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-hot-'));
- const electron=pack('0.1.2'),lite=Buffer.from(JSON.stringify({...JSON.parse(electron),target:'lite'}));
+ const lite=pack('0.1.2'),electron=Buffer.from(JSON.stringify({...JSON.parse(lite),target:'electron'}));
  const liteTrust={abi:'abi',target:'lite'};
  assert.throws(()=>verify(electron,liteTrust,digest(electron)),/Incompatible/);
- assert.throws(()=>verify(lite,trust,digest(lite)),/Incompatible/);
+ assert.throws(()=>verify(lite,{abi:'abi',target:'electron'},digest(lite)),/Incompatible/);assert.throws(()=>createHot({root,trust:{abi:'abi',target:'electron'},installed:'0.1.1'}),/Invalid update target/);
  assert.equal(verify(lite,liteTrust,digest(lite)).target,'lite');
  const records=[['AutoMsg-0.1.2-hot.json',electron],['AutoMsg-Lite-0.1.2-hot.json',lite]].map(([name,data])=>({name,state:'uploaded',size:data.length,digest:digest(data)}));
  let urls=[],offerLite=false;
@@ -83,7 +83,7 @@ test('hot update cancels rejected response bodies and bounds release metadata',a
    if(mode==='metadata-http')return rejected(503);
    if(mode==='metadata-size')return rejected(200,{'content-length':String(3*1024*1024)});
    if(mode==='metadata-stream')return new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array(2*1024*1024+1));},cancel(){cancelled++;}}));
-   return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));
+   return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]));
   }
   if(mode==='download-http')return rejected(502);
   if(mode==='download-size')return rejected(200,{'content-length':String(5*1024*1024)});
@@ -106,7 +106,7 @@ test('unapproved pending update advances to newer release and keeps verified off
   const bytes=pack(v);
   if(url.includes('api.github.com')){
    if(offline)throw Error('offline');
-   return Response.json([{tag_name:'v'+v+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:bad?'sha256:'+'0'.repeat(64):digest(bytes)}]}]);
+   return Response.json([{tag_name:'v'+v+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:bad?'sha256:'+'0'.repeat(64):digest(bytes)}]}]);
   }
   downloads++;return new Response(bytes);
  };
@@ -133,7 +133,7 @@ test('manual installer lookup and hot download share one metadata request and re
   if(!url.includes('api.github.com')){downloads++;return new Response(bytes);}
   metadata++;if(offline)throw Error('offline');
   return new Promise(resolve=>{release=()=>resolve(Response.json([{tag_name:'v0.1.2-preview',prerelease:true,assets:[
-   {name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)},
+   {name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)},
    {name:'AutoMsg-Lite-0.1.2-mac-arm64.zip',state:'uploaded',size:123}
   ]}]))});
  };
@@ -151,7 +151,7 @@ test('manual installer lookup and hot download share one metadata request and re
 
 test('bad configured mirror falls back to GitHub and validates the official checksum',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-mirror-fallback-')),bytes=pack(),urls=[];
- const readRows=async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}];
+ const readRows=async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}];
  try{
   const h=createHot({root,trust,installed:'0.1.1',readRows,fetchImpl:async url=>{urls.push(url);return new Response(url.startsWith('https://mirror.example/')?Buffer.alloc(bytes.length,65):bytes);}});
   assert.equal((await h.check('0.1.1','preview','https://mirror.example/')).state,'staged');
@@ -162,7 +162,7 @@ test('bad configured mirror falls back to GitHub and validates the official chec
 test('verified incompatible package requires a full update without redundant mirror download',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-incompatible-')),bytes=Buffer.from(JSON.stringify({...JSON.parse(pack()),abi:'new-abi'}));let downloads=0;
  try{
-  const h=createHot({root,trust,installed:'0.1.1',readRows:async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}],fetchImpl:async()=>{downloads++;return new Response(bytes);}});
+  const h=createHot({root,trust,installed:'0.1.1',readRows:async()=>[{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}],fetchImpl:async()=>{downloads++;return new Response(bytes);}});
   assert.deepEqual(await h.check('0.1.1','preview','https://mirror.example/'),{state:'full_required',version:'0.1.2'});assert.equal(downloads,1);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
