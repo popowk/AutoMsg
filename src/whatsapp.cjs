@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
+const {purchaseDetails,canPrefillPurchase,startFromMessage}=require('./flows.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
@@ -59,6 +60,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='decision_trace'))db.exec("ALTER TABLE messages ADD COLUMN decision_trace TEXT NOT NULL DEFAULT ''");
+  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='purchase_group'))db.exec("ALTER TABLE messages ADD COLUMN purchase_group TEXT NOT NULL DEFAULT ''");
   const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
   const utilities=createUtilities(db,now);
   const backups=backupRoot?createBackups(db,{root:backupRoot,account,now}):null;
@@ -286,7 +288,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
         if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
-        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang};
+        let prefillInput;
+        if(m.purchase_group){
+          const group=JSON.parse(m.purchase_group);
+          if(!s?.enabled||s.archived||c.paused||rules.decide(m.body,now()).match?.id!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
+          const rule=rules.find(group.ruleId),details=purchaseDetails(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
+          if(!details||check.fields.length!==(details.country?3:2)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
+          prefillInput=group.input;
+        }
+        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
@@ -377,6 +387,45 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(burstWaits.size>=1000)return false;
     burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
   }
+  // Only combine a bounded first-contact burst after an independently
+  // matched purchase rule. Keep every original message and persist the
+  // combined input before sending, so a restart cannot lose the details.
+  function groupPurchase(m,s){
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!m.received||Math.abs(now()-m.received)>3000)return false;
+    const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
+    if(!customer||customer.paused||customer.opted_out)return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    const rules=matcher(),decision=rules.decide(m.body,now()),rule=rules.find(decision.match?.id);
+    if(!canPrefillPurchase(rule))return false;
+    const following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 3").all(m.phone,m.received,m.received,m.seq,m.received+3000);
+    const parts=[m.body],included=[];let best=null;
+    const lang=language(m.body,customer.language);
+    for(const row of following){
+      if(row.attachment||!row.body.trim()||row.purchase_group||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim()))break;
+      const other=rules.decide(row.body,now());
+      if(other.candidates.length||other.match&&other.match.id!==rule.id)break;
+      parts.push(row.body);included.push(row);
+      const input=parts.join('\n'),details=purchaseDetails(input);
+      if(!details)continue;
+      const plan=startFromMessage(rule,now(),s.phone,input,lang);
+      if(plan.fields.length===(details.country?3:2))best={input,rows:[...included]};
+    }
+    if(best){
+      const group=JSON.stringify({ruleId:rule.id,input:best.input});
+      transaction(db,()=>{
+        statement(db,"UPDATE messages SET purchase_group=? WHERE id=? AND state='pending'").run(group,m.id);
+        for(const row of best.rows)update.run('grouped','','','','连续采购信息，已合并接待',row.id);
+      });
+      m.purchase_group=group;onChange();return false;
+    }
+    // A short wait lets separately delivered product/count fragments arrive.
+    // Do not hold when an unrelated next message is already queued.
+    if(!following.length&&!purchaseDetails(m.body)&&!burstWaits.has(m.phone)&&burstWaits.size<1000){
+      burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
+    }
+    return false;
+  }
   async function drain(){
     if(running||closed||isDraining())return;running=true;
     try{
@@ -387,7 +436,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) AND phone NOT IN (SELECT value FROM json_each(?)) ORDER BY received,rowid LIMIT 1").get(...excluded,JSON.stringify(held));
         if(!m)break;
         let task;
-        try{if(groupPreamble(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
+        try{if(groupPreamble(m,s)||groupPurchase(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
           if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
