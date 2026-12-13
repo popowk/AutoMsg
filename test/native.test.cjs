@@ -145,7 +145,8 @@ test('network address change and offline recovery reconnect working sessions wit
   release({key:{id:'out'}});await sending;engine.checkNetwork();
   assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(ended,1);assert.equal(closedTransports,1);
   await fire(1000);assert.equal(transports,2);assert.equal(sockets[1].options.agent.proxy,true);sockets[1].ev.emit('connection.update',{connection:'open'});
-  address='';engine.checkNetwork();assert.equal(engine.status('12345').ok,true);
+  address='';engine.checkNetwork();assert.equal(engine.status('12345').ok,false);assert.equal(engine.status('12345').state,'RECONNECTING');await assert.rejects(engine.send('12345','123456789','offline'),/未连接/);
+  address='169.254.20.10';engine.checkNetwork();assert.equal(engine.status('12345').ok,false);assert.equal(ended,1);
   address='192.168.1.11';engine.checkNetwork();assert.equal(engine.status('12345').state,'RECONNECTING');await fire(1000);sockets[2].ev.emit('connection.update',{connection:'open'});
   engine.checkNetwork();assert.equal(timers.size,0);engine.stop('12345');address='192.168.1.12';engine.checkNetwork();assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}

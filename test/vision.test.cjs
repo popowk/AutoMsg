@@ -133,3 +133,12 @@ test('video connectivity test sends only a synthetic MP4 and does not change sav
  await assert.rejects(testVision(settings,async()=>new Response('unsupported',{status:400}),'video'),/视频识别接口请求失败/);
  await assert.rejects(testVision(settings,async()=>{throw Error('unexpected request');},'audio'),/类型无效/);
 });
+
+test('known unsupported visual formats and excessive declared sizes are rejected before downloads',()=>{
+ const {visualCandidate}=require('../src/vision.cjs');
+ assert.equal(visualCandidate({mime:'video/quicktime'},'video'),false);
+ assert.equal(visualCandidate({mime:'image/gif'},'image'),false);
+ assert.equal(visualCandidate({mime:'image/png',size:6*1024*1024},'image'),false);
+ assert.equal(visualCandidate({mime:'application/octet-stream'},'image'),true);
+ assert.equal(visualCandidate({mime:'video/mp4'},'video'),true);
+});

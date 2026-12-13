@@ -29,7 +29,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  const sessions=new Map();let closed=false;
  function networkKey(){
   try{
-   const rows=Object.entries(networkInterfaces()).flatMap(([name,items])=>(items||[]).filter(x=>x&&!x.internal&&typeof x.address==='string'&&x.address&& !/^(?:169\\.254\\.|fe80:)/i.test(x.address)).map(x=>({name,address:x.address,family:x.family})));
+   const rows=Object.entries(networkInterfaces()).flatMap(([name,items])=>(items||[]).filter(x=>x&&!x.internal&&typeof x.address==='string'&&x.address&& !/^(?:169\.254\.|fe80:)/i.test(x.address)).map(x=>({name,address:x.address,family:x.family})));
    // Prefer IPv4 when present; ignore IPv6 privacy-address rotation on dual-stack networks.
    const v4=rows.filter(x=>x.family==='IPv4'||x.family===4),usable=v4.length?v4:rows.filter(x=>x.family==='IPv6'||x.family===6);
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
@@ -103,7 +103,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    socket.ev.on('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){clearHandshake(s);s.qr=u.qr;s.state='SCAN_QR_CODE';}
-    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.attempts=0;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
+    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.attempts=0;s.networkLost=false;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       const isReason=(name,fallback)=>code===fallback||(code!==undefined&&code===lib.DisconnectReason?.[name]);
@@ -135,7 +135,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   const key=networkKey();if(key===null)return;
   for(const [id,s] of sessions){
    if(!['WORKING','RECONNECTING'].includes(s.state))continue;
-   if(key==='[]'){s.networkLost=true;continue;}
+   if(key==='[]'){if(!s.networkLost){s.networkLost=true;onChange(id);}continue;}
    if(s.networkKey===null&&!s.networkLost){s.networkKey=key;continue;}
    if(!s.networkLost&&s.networkKey===key)continue;
    // Do not interrupt a send, credential write or download. Leave the old
@@ -159,14 +159,14 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
  async function send(id,phone,text,asset){
-  const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
+  const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
  async function download(id,asset){
-  const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||s.transport?.closed||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
+  const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
    const socket=s.socket,lib=s.lib,transport=s.transport;

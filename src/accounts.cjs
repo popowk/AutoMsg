@@ -13,8 +13,8 @@ function migrate(config){
   const {whatsapp,...rest}=config;
   return {...rest,accounts:legacy?[{...whatsapp,label:'WhatsApp',rules:config.rules,legacy:true}]:[]};
 }
-function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,onChange=()=>{},onInbound=()=>{}}){
-  const services=new Map(),gatewayActions=new Set();let draining=false;
+function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,onChange=()=>{},onInbound=()=>{},now=Date.now}){
+  const services=new Map(),lastUsed=new Map(),gatewayActions=new Set();let draining=false;
   const list=()=>getConfig().accounts;
   let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
   const transports=new Map();
@@ -76,10 +76,11 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   function service(phone){
     const a=find(phone);
     if(!a)throw Error('账号不存在');
+    lastUsed.set(phone,now());
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
       getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:asset=>native.download(phone,asset)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
-      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>onChange(phone),onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
+      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
     }));
     return services.get(phone);
   }
@@ -125,7 +126,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     // Persist first: a failed settings write must not stop a working account.
     updateAccount(phone,{archived,enabled:false,nativeRunning:false,...(a.gateway?{gateway:{...a.gateway,autoReconnect:false}}:{})});
     monitor.reset(phone);if(a.kind==='native')native.stop(phone);
-    if(archived){instance?.close();services.delete(phone);releaseTransport(phone);readyAccounts.delete(phone);}else monitor.activate(phone);onChange(phone);
+    if(archived){instance?.close();services.delete(phone);lastUsed.delete(phone);releaseTransport(phone);readyAccounts.delete(phone);}else monitor.activate(phone);onChange(phone);
   }
   function deleteAccount(phone){
     const a=find(phone);if(!a||!/^\d{5,30}$/.test(phone))throw Error('账号不存在或编号无效');
@@ -135,7 +136,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const sources=[file,file+'-wal',file+'-shm',path.join(dataDir,'backups',phone),path.join(dataDir,'native-sessions',phone)];
     const trash=fs.mkdtempSync(path.join(dataDir,'.deleted-account-')),moved=[];
     try{
-     if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);
+     if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);lastUsed.delete(phone);
      for(const [i,source] of sources.entries()){try{fs.lstatSync(source);}catch(e){if(e.code==='ENOENT')continue;throw e;}const dest=path.join(trash,String(i));fs.renameSync(source,dest);moved.push([source,dest]);}
      save({...getConfig(),accounts:list().filter(x=>x.phone!==phone)});
     }catch(e){
@@ -197,7 +198,18 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   function cleanup(){
     for(const a of list()){
-      try{const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');if(!services.has(a.phone)&&!fs.existsSync(file))continue;const s=service(a.phone);if(!s.idle())continue;s.utilities.clean();s.maintain();if(a.archived){s.close();services.delete(a.phone);releaseTransport(a.phone);}}catch{console.error('AutoMsg log cleanup failed');}
+      try{
+        const phone=a.phone,file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),existing=services.get(phone);
+        if(!existing&&!fs.existsSync(file))continue;
+        const cold=!existing||now()-(lastUsed.get(phone)||0)>=15*60000;
+        const s=existing||service(phone);if(!s.idle())continue;
+        s.utilities.clean();s.maintain();
+        // The HTTP request tracker calls cleanup only when no request is
+        // active. Keep all unfinished reception and notification work.
+        if((a.archived||cold&&s.canEvict())&&native.idle(phone)&&monitor.idle(phone)&&!gatewayActions.has(phone)){
+          s.close();services.delete(phone);lastUsed.delete(phone);releaseTransport(phone);
+        }
+      }catch{console.error('AutoMsg log cleanup failed');}
     }
   }
   function setDraining(value){const previous=draining;draining=!!value;if(previous&&!draining)for(const [phone,s] of services){if(!find(phone)?.archived)s.recover();}}
@@ -258,12 +270,12 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    const rows=list().filter(a=>!a.archived).map(a=>{
     const status=a.kind==='native'?native.status(a.phone):a.kind==='gateway'?monitor.get(a.phone):{state:'CONFIGURED'};
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');
-    let unread=0;try{if(services.has(a.phone)||fs.existsSync(file))unread=service(a.phone).unreadCount().messages;}catch{console.error('AutoMsg unread summary unavailable');}
+    let unread=0;try{if(services.has(a.phone)||fs.existsSync(file))unread=(services.get(a.phone)||service(a.phone)).unreadCount().messages;}catch{console.error('AutoMsg unread summary unavailable');}
     return {phone:a.phone,label:a.label,state:status.state,unread,enabled:a.enabled===true};
    });
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>{if(draining)return Promise.resolve();native.checkNetwork();return monitor.tick();},check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();readyAccounts.clear();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>{if(draining)return Promise.resolve();native.checkNetwork();return monitor.tick();},check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};

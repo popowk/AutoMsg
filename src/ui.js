@@ -275,7 +275,8 @@ async function readStats(currentAccount){
  if(!isCurrent(currentAccount))return;
  const {summary,stats:data}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
  const fingerprint=JSON.stringify([account,summary,data]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
- $('stats-account-label').textContent=accountChoices.find(a=>a.phone===account)?.label||'未选择账号';const overview=$('account-overview');overview.replaceChildren();
+ $('stats-account-label').textContent=accountChoices.find(a=>a.phone===account)?.label||'未选择账号';const overview=$('account-overview'),summaryKey=JSON.stringify([account,summary]);
+ if(overview.renderKey!==summaryKey){overview.replaceChildren();
  const grid=element('div','','metric-grid');
  const metrics=[['启用账号',summary.accounts.length],['扫码在线',summary.online],['未读消息',summary.unread],['连接异常',summary.errors]];
  for(const [label,value] of metrics){
@@ -287,8 +288,8 @@ async function readStats(currentAccount){
  const list=element('div','','account-list');list.append(element('h3','账号运行状态'));
  if(!summary.accounts.length)list.append(element('p','暂无接入账号','muted'));
  for(const a of summary.accounts){const row=button('',action(async()=>{if(await choose(a.phone)){tab('inbox');}}),{cls:'account-row overview-account'});row.append(element('strong',a.label),element('span',connectionState(a.state),'muted'),element('small','未读 '+a.unread));row.setAttribute('aria-label','查看 '+a.label+' 的客户消息');list.append(row);}
- overview.append(list);
- const box=$('stats');box.replaceChildren();
+ overview.append(list);overview.renderKey=summaryKey;}
+ const box=$('stats'),periodKey=JSON.stringify([account,data]);if(box.renderKey===periodKey)return;box.replaceChildren();
  const table=element('table');table.setAttribute('aria-label','周期汇总');
  const thead=element('thead'),head=element('tr');
  for(const label of ['周期','客户','消息','自动回复','人工回复','异常']){const th=element('th',label);th.scope='col';head.append(th);}thead.append(head);table.append(thead);
@@ -297,7 +298,7 @@ async function readStats(currentAccount){
   const d=data[key]||{},row=element('tr');row.append(element('td',label));
   for(const value of [d.customers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
   body.append(row);
- }table.append(body);box.append(table);
+ }table.append(body);box.append(table);box.renderKey=periodKey;
 }
 const messageState=s=>({sent:'已发送',pending:'待处理',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
@@ -307,7 +308,7 @@ function hasAccountUnsavedWork(){return dirty||profileDirty||hasReplyDraft()||lo
 function hasUnsavedWork(){return hasAccountUnsavedWork()||configDrafts.size>0;}
 function canLeaveConversation(){return (!profileDirty&&!hasReplyDraft())||confirm('放弃未保存的客户资料或回复草稿？');}
 let conversationRequest=0,inboxRecentFingerprint='';
-function resetConversation(){conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';profileDirty=false;profilePhone='';$('profile-save-state').textContent='';chatFingerprint='';$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
+function resetConversation(){conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';profileDirty=false;profilePhone='';$('profile-save-state').textContent='';chatFingerprint='';$('chat-history').chatRows=null;$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('profile-panel').open=false;$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden)return;if(!canLeaveConversation())return;resetConversation();selectedCustomer=phone;const current=snapshot();try{await loadConversation();}catch(err){if(isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();}throw err;}}
 $('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();$('customer-search').focus();});
 function inboxQuery(){return {q:$('customer-search').value,stage:$('stage-filter').value,level:$('level-filter').value,unread:$('unread-only').checked?'1':'0',page,selected:selectedCustomer};}
@@ -343,7 +344,9 @@ async function readInbox(flight){
 
 }
 function renderCollectedFields(customer){
- const box=$('collected-fields');box.replaceChildren();
+ const box=$('collected-fields'),fingerprint=JSON.stringify([customer.intent,customer.fields,customer.completed]);
+ if(box.collectedFingerprint===fingerprint)return;
+ box.collectedFingerprint=fingerprint;box.replaceChildren();
  let fields=[];try{fields=JSON.parse(customer.fields||'[]');}catch{}
  const valid=Array.isArray(fields)?fields.filter(x=>x&&typeof x.field==='string'&&typeof x.value==='string').slice(0,20):[];
  box.hidden=!valid.length&&!customer.intent;
@@ -361,21 +364,41 @@ function conversationDecision(raw){
   const detail=intentReason(trace);return detail?[typeof trace.intent==='string'?trace.intent:'',detail].filter(Boolean).join(' · '):'';
  }catch{return '';}
 }
+// Preserve unchanged bubbles (including focus and a running retry button).
+// Scope the cache to this account/customer/revision; never retain old handlers
+// when a conversation is switched. Only the currently displayed rows are kept.
+function patchChatHistory(history,scope,items,render){
+ let previous=history.chatRows;
+ if(!previous||previous.scope!==scope){history.replaceChildren();previous={scope,rows:new Map()};}
+ const next=new Map();
+ for(const item of items){
+  const fingerprint=JSON.stringify(item),old=previous.rows.get(item.key);
+  const node=old?.fingerprint===fingerprint?old.node:render(item);
+  next.set(item.key,{fingerprint,node});
+ }
+ for(const [key,old] of previous.rows)if(next.get(key)?.node!==old.node)old.node.remove();
+ let cursor=history.firstElementChild;
+ for(const {node} of next.values()){
+  if(node!==cursor)history.insertBefore(node,cursor);
+  cursor=node.nextElementSibling;
+ }
+ history.chatRows={scope,rows:next};
+}
 async function loadConversation(){
  const current=account,revision=accountRevision,phone=selectedCustomer,request=++conversationRequest;if(!phone)return;
  const stillCurrent=()=>request===conversationRequest&&revision===accountRevision&&current===account&&phone===selectedCustomer;
  const pending=[...manualPendingIds].join(',');
  const data=await api('conversation',undefined,{phone,compact:'1',...(pending?{pending}:{})},current);if(!stillCurrent())return;
  for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current',String(b.dataset.phone===phone));
- $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',replyLanguages.find(([code])=>code===data.customer.language)?.[1],originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
+ $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;if($('messages').childElementCount)$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',replyLanguages.find(([code])=>code===data.customer.language)?.[1],originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
  renderCollectedFields(data.customer);
- if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-save-state').textContent='';$('profile-tags').value=JSON.parse(data.customer.tags||'[]').join(', ');$('profile-owner').value=data.customer.owner||'';$('profile-note').value=data.customer.note||'';$('profile-stage').value=data.customer.stage||'new';}
+ if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-save-state').textContent='';for(const [id,value] of [['profile-tags',JSON.parse(data.customer.tags||'[]').join(', ')],['profile-owner',data.customer.owner||''],['profile-note',data.customer.note||''],['profile-stage',data.customer.stage||'new']])if($(id).value!==value)$(id).value=value;}
  const fingerprint=JSON.stringify([current,phone,data.inbound.map(({unread,...m})=>m),data.outgoing]);
  if(chatFingerprint!==fingerprint){chatFingerprint=fingerprint;
- const history=$('chat-history'),atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;history.replaceChildren();const items=[];
- for(const m of data.inbound){items.push({time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id,source:adLabel(m),body:m.body,state:m.state,error:m.error,intent:m.intent,decision_trace:m.decision_trace});if(m.reply)items.push({time:m.received+1,text:m.reply+' · '+messageState(m.state),kind:'outgoing'});}
- for(const m of data.outgoing)items.push({time:m.created,text:m.body+' · '+messageState(m.state),kind:'outgoing'});
- for(const m of items.sort((a,b)=>a.time-b.time)){const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment);if(['voice_call','video_call'].includes(a.kind)){el.textContent=a.kind==='video_call'?'视频来电':'语音来电';}else{const link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption&&String(a.caption).trim()!==String(m.body||'').trim())el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent=a.kind==='audio'?'播放':'预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);if(a.vision?.status==='ok'){const hint=[{product:'产品',technical_issue:'可能涉及售后',document:'文档或参数',unknown:'未知'}[a.vision.category]||'未知',a.vision.model,a.vision.description].filter(Boolean).join(' · ');el.append(element('small',(a.kind==='video'?'视频画面识别：':'图片识别：')+hint,'message-time'));}else if(a.vision?.status==='failed')el.append(element('small',a.kind==='video'?'视频画面识别未成功，请人工查看':'图片识别未成功，已按规则引导','message-time'));if(a.kind==='video'&&a.speech==='recognized')el.prepend(element('small','视频语音转文字','ad-source'));if(a.kind==='audio'||a.kind==='video'){if(a.kind==='audio')el.prepend(element('small',m.body?'语音转文字':'语音消息','ad-source'));if(!m.body&&((m.state==='failed'&&String(m.error||'').startsWith('语音识别'))||['unsupported','expired'].includes(m.state)||['语音引导','视频引导'].includes(m.intent)&&['sent','cooldown'].includes(m.state))){const retry=button('重新识别',action(async()=>{if(retry.disabled||current!==account||revision!==accountRevision||phone!==selectedCustomer)return;retry.disabled=true;try{await api('speech-retry',{phone,id:m.id},{},current);if(current===account&&revision===accountRevision&&phone===selectedCustomer){await loadConversation();$('error').textContent='已识别，请人工处理';}}finally{retry.disabled=false;}}));el.append(retry);if(m.error)el.append(element('small',m.error,'message-time'));}}}}catch{}}const decision=m.kind==='incoming'?conversationDecision(m.decision_trace):'';if(decision)el.append(element('small',decision,'decision-trace'));el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));history.append(el);}
+ const history=$('chat-history'),atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;const items=[];
+ for(const m of data.inbound){items.push({key:'in:'+m.id,time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',attachment:m.attachment,id:m.id,source:adLabel(m),body:m.body,state:m.state,error:m.error,intent:m.intent,decision_trace:m.decision_trace});if(m.reply)items.push({key:'auto:'+m.id,time:m.received+1,text:m.reply+' · '+messageState(m.state),kind:'outgoing'});}
+ for(const m of data.outgoing)items.push({key:'manual:'+m.id,time:m.created,text:m.body+' · '+messageState(m.state),kind:'outgoing'});
+ patchChatHistory(history,JSON.stringify([current,revision,phone]),items.sort((a,b)=>a.time-b.time),m=>{const el=document.createElement('div');el.className='bubble '+m.kind;el.textContent=m.text;if(m.source)el.prepend(element('small',m.source,'ad-source'));if(m.attachment){try{const a=JSON.parse(m.attachment);if(['voice_call','video_call'].includes(a.kind)){el.textContent=a.kind==='video_call'?'视频来电':'语音来电';}else{const link=document.createElement('a');link.textContent='下载 '+a.name;link.href='/api/attachment?'+new URLSearchParams({account,id:m.id});link.download=a.name;el.append(document.createElement('br'),link);if(a.caption&&String(a.caption).trim()!==String(m.body||'').trim())el.append(document.createElement('br'),document.createTextNode(a.caption));const p=document.createElement('button');p.textContent=a.kind==='audio'?'播放':'预览';p.onclick=action(()=>previewFile(link.href,a.name));el.append(p);if(a.vision?.status==='ok'){const hint=[{product:'产品',technical_issue:'可能涉及售后',document:'文档或参数',unknown:'未知'}[a.vision.category]||'未知',a.vision.model,a.vision.description].filter(Boolean).join(' · ');el.append(element('small',(a.kind==='video'?'视频画面识别：':'图片识别：')+hint,'message-time'));}else if(a.vision?.status==='failed')el.append(element('small',a.kind==='video'?'视频画面识别未成功，请人工查看':'图片识别未成功，已按规则引导','message-time'));if(a.kind==='video'&&a.speech==='recognized')el.prepend(element('small','视频语音转文字','ad-source'));if(a.kind==='audio'||a.kind==='video'){if(a.kind==='audio')el.prepend(element('small',m.body?'语音转文字':'语音消息','ad-source'));if(!m.body&&((m.state==='failed'&&String(m.error||'').startsWith('语音识别'))||['unsupported','expired'].includes(m.state)||['语音引导','视频引导'].includes(m.intent)&&['sent','cooldown'].includes(m.state))){const retry=button('重新识别',action(async()=>{if(retry.disabled||current!==account||revision!==accountRevision||phone!==selectedCustomer)return;retry.disabled=true;try{await api('speech-retry',{phone,id:m.id},{},current);if(current===account&&revision===accountRevision&&phone===selectedCustomer){await loadConversation();$('error').textContent='已识别，请人工处理';}}finally{retry.disabled=false;}}));el.append(retry);if(m.error)el.append(element('small',m.error,'message-time'));}}}}catch{}}const decision=m.kind==='incoming'?conversationDecision(m.decision_trace):'';if(decision)el.append(element('small',decision,'decision-trace'));el.append(element('small',beijingTime(m.time)+'（北京时间）','message-time'));return el;});
  if(atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;}
  $('manual-form').hidden=!!data.customer.opted_out||archivedAccount;$('quick-select').disabled=$('manual-form').hidden;$('reply-hint').textContent=archivedAccount?'账号已停用':data.customer.opted_out?'客户已退订，需客户主动发送 START 或重新订阅。':data.customer.paused?'客户来信后 24 小时内可人工回复。':'发送人工消息将自动接管。';const recovered=recoverManualResults(current,phone,[...data.outgoing,...(data.pendingOutgoing||[])]);if(recovered.length){const last=recovered[0];$('reply-hint').textContent+=' 上次发送：'+messageState(last.state)+'。相同内容再次发送将先核对原请求。';}
  const acknowledge=$('ack-manual-results'),reviewed=recovered.filter(row=>row.phone===phone&&['sent','uncertain','interrupted'].includes(row.state));

@@ -18,6 +18,12 @@ function imageAsset(raw){
  try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='image'||/^image\/(jpeg|png|webp)(?:;|$)/i.test(a.mime||'')))return a;}catch{}
  return null;
 }
+function visualCandidate(asset,kind){
+ if(!asset)return false;
+ const mime=String(asset.mime||'').split(';')[0].trim().toLowerCase();
+ if(mime&&mime!=='application/octet-stream'&&!(kind==='video'?mime==='video/mp4':['image/jpeg','image/png','image/webp'].includes(mime)))return false;
+ const size=Number(asset.size||0);return !(Number.isFinite(size)&&size>MAX_IMAGE);
+}
 function imageMime(data){
  if(!Buffer.isBuffer(data)||!data.length||data.length>MAX_IMAGE)return '';
  if(data.length>=3&&data[0]===255&&data[1]===216&&data[2]===255)return 'image/jpeg';
@@ -68,4 +74,4 @@ async function testVision(settings,fetchImpl=globalThis.fetch,kind='image'){
  const data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=','base64'),start=Date.now();
  await withVisionSlot(()=>classifyImage({...settings,enabled:true},{data},fetchImpl));return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateVision,publicVision,imageAsset,classifyImage,classifyVideo,testVision,withVisionSlot};
+module.exports={validateVision,publicVision,imageAsset,visualCandidate,classifyImage,classifyVideo,testVision,withVisionSlot};
