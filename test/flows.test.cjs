@@ -32,9 +32,9 @@ test('quantity steps accept clear unit expressions without guessing specificatio
 });
 
 test('quantity steps distinguish CCTV specifications from explicit unit counts',()=>{
- const r=rules[0],a=start(r,1000,'12345'),b=advance(r,a.state,'1',2000);
+ const r={...rules[0],steps:[rules[0].steps[1]]},b=start(r,1000,'12345');
  for(const [input,value] of [['5 MP 4 nos','4'],['16CH NVR 2 pcs','2'],['JVS-N47-AOR 12 units','12'],['4G solar camera 3 sets','3'],['５ MP ４ nos.','4']]){
-  const out=advance(r,b.state,input,3000);assert.equal(out.done,true,input);assert.equal(out.fields[1].value,value,input);
+  const out=advance(r,b.state,input,3000);assert.equal(out.done,true,input);assert.equal(out.fields[0].value,value,input);
  }
  for(const input of ['5 MP','16CH NVR','NVR 10-20 pcs','NVR 10.5 pcs','2 pcs 4 pcs','NVR and DVR 2 pcs','USD 100 pcs','not 4 pcs','NVR 0 pcs','NVR 4 pcs or 6 pcs']){
   const out=advance(r,b.state,input,3000);assert.equal(out.invalid,true,input);
@@ -57,4 +57,19 @@ test('invalid flow answer uses the previously detected language while retaining 
  const out=advance(r,{...initial.state,lang:'zh'},'unknown',2000);
  assert.equal(out.reply,'请提供有效的答案。\nProduct?\n1. Camera\n2. NVR');
  assert.equal(out.state.index,0);
+});
+
+test('quantity preserves the selected product and does not skip the configured attachment',()=>{
+ const r={...rules[0],steps:[{field:'Product',type:'text',question:'Product?'},{field:'Quantity',type:'number',question:'Quantity?'}]};
+ const p=advance(r,start(r,1000,'12345').state,'16 CH NVR',2000);
+ const wrong=advance(r,p.state,'DVR 4 pcs',3000);
+ assert.equal(wrong.invalid,true);assert.deepEqual(wrong.fields,p.fields);assert.equal(wrong.state.index,1);
+ assert.deepEqual(advance(r,p.state,'16CH NVR 4 pcs',3000).fields,[{field:'Product',value:'16 CH NVR'},{field:'Quantity',value:'4'}]);
+ const chosen=advance(rules[0],start(rules[0],1000,'12345').state,'２',2000);
+ assert.equal(chosen.fields[0].value,'NVR');
+ assert.equal(advance(rules[0],chosen.state,'Camera 4 pcs',3000).invalid,true);
+ assert.equal(advance(rules[0],chosen.state,'NVR 4 pcs',3000).fields[1].value,'4');
+ const withMedia={...r,steps:[r.steps[0],{...r.steps[1],mediaId:'01234567-89ab-cdef-0123-456789abcdef'}]};
+ const kept=advance(withMedia,start(withMedia,1000,'12345').state,'NVR 4 pcs',2000);
+ assert.equal(kept.state.index,1);assert.equal(kept.mediaId,withMedia.steps[1].mediaId);
 });
