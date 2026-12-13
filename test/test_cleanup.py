@@ -46,6 +46,20 @@ class CleanupTests(unittest.TestCase):
             self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement, replacement2], [pr(merged=False)]))
             self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement, {**replacement2, "base": {"ref": "other", "repo": {"full_name": "owner/repo"}}}], []))
 
+    def test_reviewed_advanced_branch_requires_original_merge_and_exact_tip(self):
+        def merged(n, name, sha):
+            return {**pr(name, sha=sha), "number": n, "state": "closed",
+                    "base": {"ref": "main", "repo": {"full_name": "owner/repo"}}}
+        old = merged(5, "automsg/example", "original")
+        new = merged(6, "automsg/replacement", "replacement")
+        with patch.object(cleanup, "REVIEWED_ADVANCED", {5: ("original", "reviewed", (6,))}):
+            self.assertTrue(cleanup.removable_branch(branch(sha="reviewed"), [old, new], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="later"), [old, new], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="reviewed"), [old], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="reviewed"), [{**old, "merged_at": None}, new], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="reviewed"), [old, new], [pr(merged=False)]))
+            self.assertFalse(cleanup.removable_branch(branch(sha="reviewed", protected=True), [old, new], []))
+
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,
@@ -95,7 +109,9 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(check(job={**run, "updated_at": "2026-12-14T01:00:00Z"}))
         recent = {**run, "updated_at": "2026-12-12T01:00:00Z"}
         self.assertTrue(check(job=recent))
-        self.assertFalse(check(job={**recent, "conclusion": "failure"}))
+        self.assertTrue(check(job={**recent, "conclusion": "failure"}))
+        self.assertTrue(check(job={**recent, "conclusion": "cancelled"}))
+        self.assertFalse(check(job={**recent, "conclusion": "failure"}, protected={"old"}))
         self.assertTrue(check(job={**run, "conclusion": "failure"}))
 
 if __name__ == "__main__":
