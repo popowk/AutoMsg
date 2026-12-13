@@ -79,7 +79,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     lastUsed.set(phone,now());
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
-      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:asset=>native.download(phone,asset)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
+      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:(asset,maxBytes)=>native.download(phone,asset,maxBytes)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
       getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
     }));
     return services.get(phone);

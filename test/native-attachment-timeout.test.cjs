@@ -28,3 +28,18 @@ test('timeout never returns partial content when the engine closes its stream no
  const stream={destroy(){finish();},async *[Symbol.asyncIterator](){yield Buffer.from('partial');await new Promise(resolve=>{finish=resolve;});}};
  await assert.rejects(readNativeAttachment(()=>stream,'audio/ogg','voice',20),/下载超时/);
 });
+
+test('recognition-specific media limit rejects a large stream and leaves manual download limit unchanged',async()=>{
+ const {readAttachment,MAX}=require('../src/inbound-media.cjs');
+ const large=Buffer.alloc(6*1024*1024);
+ const stream=Readable.from([large]);
+ await assert.rejects(readAttachment(stream,'image/png','photo',5*1024*1024),/附件过大/);
+ assert.equal(stream.destroyed,true);
+ assert.equal((await readAttachment(Readable.from([large]),'image/png','photo',MAX)).data.length,large.length);
+});
+test('cloud download stops after metadata when media exceeds recognition limit',async()=>{
+ const {download}=require('../src/inbound-media.cjs');let requests=0;
+ const fetchImpl=async()=>{requests++;return Response.json({url:'https://lookaside.fbsbx.com/test',file_size:6*1024*1024,mime_type:'image/png'});};
+ await assert.rejects(download({token:'test',version:'v25.0',phone:'12345'},{id:'1',mime:'image/png',name:'photo'},fetchImpl,5*1024*1024),/识别大小限制/);
+ assert.equal(requests,1);
+});

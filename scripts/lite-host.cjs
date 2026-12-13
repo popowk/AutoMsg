@@ -49,7 +49,8 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  const readReleaseRows=createReleaseReader(fetchImpl);
  const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
  let update={state:trust?'初始化':'开发模式'};
- const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);clearTimeout(autoTimer);restartTimer=null;autoTimer=null;};
+ let recheckTimer=null;
+ const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);clearTimeout(autoTimer);clearTimeout(recheckTimer);recheckTimer=null;restartTimer=null;autoTimer=null;};
  const close=()=>closing||=(async()=>{
   stopped=true;cancelTimers();
   service.setDraining(true);
@@ -72,16 +73,21 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  }
  async function check(){
   if(!hot||stopped||busy||restartTimer)return update;
-  busy=true;update={state:'检查中'};
+  busy=true;const channel=service.getChannel(),proxy=service.getProxy();let recheck=false;update={state:'检查中'};
   try{
-   const result=await hot.check(boot.version,service.getChannel(),service.getProxy());
+   const result=await hot.check(boot.version,channel,proxy);
    if(stopped)return update;
+   if(channel!==service.getChannel()||proxy!==service.getProxy()){
+    recheck=true;
+    if(result.state==='staged'&&result.channel==='preview'&&service.getChannel()==='stable')hot.cancelPending();
+    staged=null;update={state:'更新设置已变更，重新检查'};return update;
+   }
    if(result.state==='staged'){
     staged=result;
     update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
    }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
-  finally{busy=false;queueAutomatic(staged?2000:30000);}
+  finally{busy=false;queueAutomatic(staged?2000:30000);if(recheck&&!stopped){clearTimeout(recheckTimer);recheckTimer=setTimeout(()=>{recheckTimer=null;void check();},0);recheckTimer.unref?.();}}
   return update;
  }
  function apply(v){

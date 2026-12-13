@@ -6,7 +6,7 @@ const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFrom
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
-const {imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
+const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
@@ -139,10 +139,10 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
-  async function downloadAsset(asset,settings){
-    if(settings?.kind==='native'&&asset.provider==='native')return settings.nativeDownload(asset);
-    if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl);
-    return download(settings,asset,fetchImpl);
+  async function downloadAsset(asset,settings,maxBytes){
+    if(settings?.kind==='native'&&asset.provider==='native')return settings.nativeDownload(asset,maxBytes);
+    if(settings?.kind==='gateway'&&asset.provider==='gateway')return require('./gateway.cjs').download(settings.gateway,asset,fetchImpl,maxBytes);
+    return download(settings,asset,fetchImpl,maxBytes);
   }
   function recognizeVoice(asset,s,speech,phone){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
@@ -181,7 +181,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       try{
         analysis=await withVisionSlot(async()=>{
           if(!allowed())throw Error('识别已取消');
-          const asset=await downloadAsset(source,s);
+          const asset=await downloadAsset(source,s,MAX_IMAGE);
           if(!allowed())throw Error('识别已取消');
           return {...await (kind==='video'?classifyVideo:classifyImage)(vision,asset,fetchImpl),status:'ok'};
         });

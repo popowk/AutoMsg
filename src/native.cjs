@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createAuthStore}=require('./auth-store.cjs');
-const {MAX,readNativeAttachment}=require('./inbound-media.cjs');
+const {MAX,mediaLimit,readNativeAttachment}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const {callRecord}=require('./call-events.cjs');
@@ -21,7 +21,7 @@ function parse(msg,lib){
  let attachment;
  if(item&&!viewOnce&&Number(item.fileLength||0)<=MAX){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
-  if(raw.length<=256*1024)attachment={provider:'native',raw,kind:type.slice(0,-7),mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
+  if(raw.length<=256*1024)attachment={provider:'native',raw,...(Number.isSafeInteger(Number(item.fileLength))&&Number(item.fileLength)>0?{size:Number(item.fileLength)}:{}),kind:type.slice(0,-7),mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
@@ -165,7 +165,8 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
- async function download(id,asset){
+ async function download(id,asset,maxBytes=MAX){
+  const limit=mediaLimit(maxBytes);if(Number(asset?.size)>limit)throw Error('附件过大');
   const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
   const msg=JSON.parse(asset.raw,s.lib.BufferJSON?.reviver);
   s.busy++;try{
@@ -174,7 +175,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     const options=transport?{dispatcher:transport.dispatcher,agent:transport.dispatcher,redirect:'error',signal}:{signal};
     const reuploadRequest=(...args)=>{if(signal.aborted||s.socket!==socket)throw Error('附件下载已取消');return socket.updateMediaMessage(...args);};
     return lib.downloadMediaMessage(msg,'stream',{options,signal,...(transport?{dispatcher:transport.dispatcher,agent:transport.dispatcher}:{}),fetchOpts:options},{logger:lib.logger,reuploadRequest});
-   },asset.mime,asset.name);
+   },asset.mime,asset.name,45000,limit);
   }finally{s.busy--;}
  }
  return {start,stop,forget,action,qr,status,send,download,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};

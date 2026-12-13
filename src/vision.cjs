@@ -74,4 +74,4 @@ async function testVision(settings,fetchImpl=globalThis.fetch,kind='image'){
  const data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=','base64'),start=Date.now();
  await withVisionSlot(()=>classifyImage({...settings,enabled:true},{data},fetchImpl));return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateVision,publicVision,imageAsset,visualCandidate,classifyImage,classifyVideo,testVision,withVisionSlot};
+module.exports={MAX_IMAGE,validateVision,publicVision,imageAsset,visualCandidate,classifyImage,classifyVideo,testVision,withVisionSlot};

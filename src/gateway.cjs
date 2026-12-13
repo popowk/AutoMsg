@@ -2,7 +2,7 @@
 const {phoneFromJid,referral,nativeReferral}=require('./customer-attribution.cjs');
 const crypto=require('node:crypto');
 const {callRecord}=require('./call-events.cjs');
-const {MAX,readAttachment,discardBody}=require('./inbound-media.cjs');
+const {MAX,mediaLimit,readAttachment,discardBody}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 function validate(input,old={}){
  const port=Number(input.port||3000),session=String(input.session||'default').trim(),key=String(input.key||old.key||''),secret=String(input.gatewaySecret||old.secret||'');
@@ -62,10 +62,11 @@ async function send(g,phone,text,fetchImpl,asset=null){
  if(!r.ok){await discardBody(r);return {ok:false,status:r.status};}
  const d=await r.json();return {ok:true,id:typeof d.id==='string'?d.id:typeof d.id?._serialized==='string'?d.id._serialized:''};
 }
-async function download(g,asset,fetchImpl){
+async function download(g,asset,fetchImpl,maxBytes=MAX){
+ const limit=mediaLimit(maxBytes);
  const p=mediaPath('http://localhost'+asset.path);if(!p||p!==asset.path)throw Error('无效附件地址');
- const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>MAX){await discardBody(r);throw Error('附件不可用');}
- return readAttachment(r.body,r.headers.get('content-type')||asset.mime,asset.name);
+ const r=await call(g,p,{timeout:30000},fetchImpl);if(!r.ok||!r.body||Number(r.headers.get('content-length'))>limit){await discardBody(r);throw Error('附件不可用');}
+ return readAttachment(r.body,r.headers.get('content-type')||asset.mime,asset.name,limit);
 }
 function compose(g){
  // JSON is valid YAML. Use a fixed, local-only API binding and a named persistent volume.
