@@ -201,10 +201,11 @@ function startFromMessage(rule,clock,account,message,lang){
 // Skip only adjacent explicitly enabled identity steps, after a real
 // intent match or continuation. Preserve any opening greeting and attachment.
 function reuseKnown(rule,plan,raw,clock,message=''){
- if(!plan?.state||plan.menu||plan.invalid||plan.mediaId)return plan;
- // An explicit new identity statement should be confirmed instead of
- // silently reusing a previous value that may be stale.
- if(/(?:company|country|公司|国家|目的国)\s*[:：=]/iu.test(String(message)))return plan;
+ if(!plan?.state||plan.menu)return plan;
+ // Keep the suppression for the whole request, not only the message
+ // containing a new identity statement.
+ if(plan.state.noReuseKnown||/(?:company|country|公司|国家|目的国)\s*[:：=]/iu.test(String(message)))return {...plan,state:{...plan.state,noReuseKnown:true}};
+ if(plan.invalid||plan.mediaId)return plan;
  const known=readKnown(raw,clock),initial=plan;
  const initialQuestion=question(localStep(rule,rule.steps[plan.state.index],plan.state.lang));
  if(!plan.reply.endsWith(initialQuestion))return plan;

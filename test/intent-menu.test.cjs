@@ -252,3 +252,12 @@ test('identity reuse requires explicit rule opt-in, skips no attachment and pres
   assert.throws(()=>validateRules([{...r,steps:[{...step,reuseKnown:true}]}]),/复用客户资料/);
  }
 });
+
+test('new identity statement prevents stale reuse throughout the current flow',()=>{
+ const {reuseKnown,start,advance}=require('../src/flows.cjs');
+ const rule=validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',type:'text',question:'Which country?',reuseKnown:true}]}])[0],known={country:{value:'Malaysia',at:clock}};
+ const a=reuseKnown(rule,start(rule,clock,account,'en'),known,clock,'Price; Country: Vietnam');
+ assert.equal(a.state.noReuseKnown,true);
+ const b=advance(rule,a.state,'NVR',clock),c=reuseKnown(rule,advance(rule,b.state,'4',clock),known,clock,'4');
+ assert.equal(c.done,false);assert.equal(c.reply,'Which country?');
+});
