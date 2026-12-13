@@ -1,5 +1,6 @@
 'use strict';
 const {createHash}=require('node:crypto');
+const {localized,localStep,choiceValue}=require('./localization.cjs');
 const validMedia=v=>typeof v==='string'&&(!v||/^[0-9a-f-]{36}$/.test(v));
 const normalize=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
 function validateFlow(rule){
@@ -24,7 +25,7 @@ function validateFlow(rule){
   if(!['normal','medium','high'].includes(level))throw Error('意向级别无效');
   return {steps:cleaned,completion:completion.trim(),completionMediaId,handoff:rule.handoff===true,level};
 }
-function fingerprint(rule){return createHash('sha256').update(JSON.stringify([rule.id,rule.intent,rule.reply,rule.steps,rule.completion,rule.completionMediaId,rule.mediaId,rule.handoff,rule.level])).digest('hex');}
+function fingerprint(rule){return createHash('sha256').update(JSON.stringify([rule.id,rule.intent,rule.reply,rule.steps,rule.completion,rule.completionMediaId,rule.mediaId,rule.handoff,rule.level,...(rule.locales?[rule.locales]:[])])).digest('hex');}
 function question(step){
   return step.question+(step.type==='choice'?'\n'+step.choices.map((c,i)=>(i+1)+'. '+c).join('\n'):'');
 }
@@ -67,9 +68,9 @@ function answer(step,body){
   }
   return v;
 }
-function start(rule,clock,account){
-  if(!rule?.steps?.length)return {reply:rule?.reply||'',mediaId:rule?.mediaId||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
-  return {reply:[rule.reply,question(rule.steps[0])].filter(Boolean).join('\n\n'),mediaId:rule.mediaId||rule.steps[0].mediaId||'',state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account},fields:[],done:false,handoff:false};
+function start(rule,clock,account,lang){
+  if(!rule?.steps?.length)return {reply:localized(rule,lang,'reply'),mediaId:rule?.mediaId||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
+  return {reply:[localized(rule,lang,'reply'),question(localStep(rule,rule.steps[0],lang))].filter(Boolean).join('\n\n'),mediaId:rule.mediaId||rule.steps[0].mediaId||'',state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account,...(lang?{lang}:{})},fields:[],done:false,handoff:false};
 }
 function advance(rule,state,body,clock){
   if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
@@ -80,15 +81,15 @@ function advance(rule,state,body,clock){
   const previous=quantityPair?[...state.fields].reverse().find(f=>rule.steps.some(s=>namedProductField(s)&&s.field===f.field)):null;
   // A different named product must not silently overwrite the quantity of the selected product.
   const conflict=previous&&productKey(previous.value)!==productKey(quantityPair.product);
-  const value=conflict?null:pair?pair.product:answer(step,body);
-  if(value===null)return {reply:(invalidCopy[state.lang]||invalidCopy.en)+'\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
+  const value=conflict?null:pair?pair.product:step.type==='choice'?choiceValue(rule,step,body,state.lang,state.previousLang):answer(step,body);
+  if(value===null)return {reply:(invalidCopy[state.lang]||invalidCopy.en)+'\n'+question(localStep(rule,step,state.lang)),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
   const fields=[...state.fields,{field:step.field,value}];
   if(combined)fields.push({field:nextStep.field,value:combined.quantity});
   const target=step.branches?.find(b=>normalize(b.answer)===normalize(value))?.target;
   const index=target==='@end'?rule.steps.length:target?rule.steps.findIndex(x=>x.field===target):state.index+(combined?2:1);
   if(index<=state.index)return null;
-  if(index===rule.steps.length)return {reply:rule.completion||'',mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
-  return {reply:question(rule.steps[index]),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
+  if(index===rule.steps.length)return {reply:localized(rule,state.lang,'completion'),mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:!!rule.handoff};
+  return {reply:question(localStep(rule,rule.steps[index],state.lang)),mediaId:rule.steps[index].mediaId||'',state:{...state,index,fields,expires:clock+30*60000},fields,done:false,handoff:false};
 }
 // Strip only a small set of explicit request wrappers, never arbitrary
 // words or negations. The caller must independently match an intent rule.
@@ -103,14 +104,14 @@ function purchaseAnswer(message){
  return stripped!==text?splitProductQuantity(stripped):null;
 }
 // Never skip an administrator-configured attachment or a choice step.
-function startFromMessage(rule,clock,account,message){
- const initial=start(rule,clock,account);
+function startFromMessage(rule,clock,account,message,lang){
+ const initial=start(rule,clock,account,lang);
  const [product,quantity]=rule?.steps||[];
  if(!initial.state||!productField(product)||!quantityField(quantity)||rule.mediaId||product.mediaId||quantity.mediaId)return initial;
  const pair=purchaseAnswer(message);if(!pair)return initial;
  const plan=advance(rule,initial.state,pair.product+' '+pair.quantity+' pcs',clock);
  if(!plan||plan.invalid||plan.fields.length!==2)return initial;
- const reply=[rule.reply,plan.reply].filter(Boolean).join('\n\n');
+ const reply=[localized(rule,lang,'reply'),plan.reply].filter(Boolean).join('\n\n');
  // A combined completion may be longer than a single media caption.
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply};

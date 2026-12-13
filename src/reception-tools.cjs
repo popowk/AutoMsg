@@ -1,20 +1,21 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
-const {routeIntent}=require('./intent-menu.cjs');
+const {routeIntent,language}=require('./intent-menu.cjs');
 const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages){
  rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
- let state=null,paused=false,optedOut=false;const result=[],clock=Date.now();
+ let state=null,paused=false,optedOut=false,previousLanguage;const result=[],clock=Date.now();
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
-  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation'})||{};
+  previousLanguage=language(message,previousLanguage);
+  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;
-  result.push({message,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

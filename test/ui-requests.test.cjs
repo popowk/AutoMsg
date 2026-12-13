@@ -88,7 +88,7 @@ test('pending manual IDs survive reload without storing customer addresses or me
 });
 
 test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
- const code=extract('function renderCollectedFields(customer){','let searchTimer;');
+ const code=extract('const replyLanguages=','\nconst modeNames=')+'\n'+extract('function renderCollectedFields(customer){','let searchTimer;');
  const setup=new Function(`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false,profileDirty=true,profilePhone='12345';
   const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};

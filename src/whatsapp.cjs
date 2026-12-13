@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
-const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {imageAsset,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
@@ -48,6 +48,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   db.exec("CREATE INDEX IF NOT EXISTS notifications_retry_due ON notifications(next_at) WHERE state='retry_wait'");
   db.exec("CREATE TABLE IF NOT EXISTS flows(phone TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leads(phone TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT 'normal', fields TEXT NOT NULL DEFAULT '[]', completed INTEGER NOT NULL DEFAULT 0);");
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='opted_out')){db.exec("BEGIN IMMEDIATE; ALTER TABLE contacts ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0; UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='opted_out'); COMMIT;");}
+  if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='language'))db.exec("ALTER TABLE contacts ADD COLUMN language TEXT NOT NULL DEFAULT ''");
   db.exec('DELETE FROM flows WHERE phone IN (SELECT phone FROM contacts WHERE paused=1)');
   const readFlow=statement(db,'SELECT state FROM flows WHERE phone=?');
   const clearFlow=statement(db,'DELETE FROM flows WHERE phone=?');
@@ -252,14 +253,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   // Calls are observations, not ordinary inbound messages: they never
   // open/extend a service window or consume a question in an active flow.
   function processCall(m,s,call){
-    const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),intent=call.name;
+    const c=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone),intent=call.name;
     const set=(state,reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
     if(!c||!s?.enabled||s.archived||c.paused||c.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>120000){set('call_received');return;}
     const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND received<=? AND (body<>'' OR attachment<>'') AND "+notCall).get(m.phone,m.received).last;
     if(!last||now()-last>=86400000){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
-    const text=callReply(state?.account===s.phone&&now()<state.expires?state.lang:undefined);
+    const text=callReply(state&&state.account===s.phone&&now()<state.expires?state.lang||c.language:c.language);
     return (async()=>{
       set('sending',text);
       try{
@@ -283,7 +284,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
-        const options={state,first,clock:now(),account:s?.phone};
+        const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
+        if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
+        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
@@ -337,7 +340,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
   // requests, ongoing flows and opt-out commands retain normal processing.
-  const preamble=m=>(!m.attachment&&/^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|bonjour|你好|您好)[!！.。?？\s]*$/iu.test(m.body.trim()))||(!m.body.trim()&&!!imageAsset(m.attachment));
+  const preamble=m=>(!m.attachment&&isGreeting(m.body))||(!m.body.trim()&&!!imageAsset(m.attachment));
   function armBurst(){
     clearTimeout(burstTimer);burstTimer=null;
     if(closed||isDraining()||!burstWaits.size||active.size>=limit)return;
@@ -357,7 +360,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     for(const next of following){
       const text=next.body.trim();
       if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&matcher().direct(text,now())){
-        transaction(db,()=>{for(const row of prefix)update.run('grouped','','','','连续来信，已优先处理后续明确需求',row.id);});
+        transaction(db,()=>{
+          let lang=statement(db,'SELECT language FROM contacts WHERE phone=?').get(m.phone)?.language||'';
+          for(const row of prefix){
+            if(row.body&&isGreeting(row.body))lang=language(row.body,lang);
+            update.run('grouped','','','','连续来信，已优先处理后续明确需求',row.id);
+          }
+          if(lang)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
+        });
         burstWaits.delete(m.phone);onChange();return true;
       }
       if(!preamble(next))break;
