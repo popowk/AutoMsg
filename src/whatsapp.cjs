@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
-const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {imageAsset,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
@@ -340,7 +340,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
   // requests, ongoing flows and opt-out commands retain normal processing.
-  const preamble=m=>(!m.attachment&&/^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|bonjour|你好|您好)[!！.。?？\s]*$/iu.test(m.body.trim()))||(!m.body.trim()&&!!imageAsset(m.attachment));
+  const preamble=m=>(!m.attachment&&isGreeting(m.body))||(!m.body.trim()&&!!imageAsset(m.attachment));
   function armBurst(){
     clearTimeout(burstTimer);burstTimer=null;
     if(closed||isDraining()||!burstWaits.size||active.size>=limit)return;
@@ -360,7 +360,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     for(const next of following){
       const text=next.body.trim();
       if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&matcher().direct(text,now())){
-        transaction(db,()=>{for(const row of prefix)update.run('grouped','','','','连续来信，已优先处理后续明确需求',row.id);});
+        transaction(db,()=>{
+          let lang=statement(db,'SELECT language FROM contacts WHERE phone=?').get(m.phone)?.language||'';
+          for(const row of prefix){
+            if(row.body&&isGreeting(row.body))lang=language(row.body,lang);
+            update.run('grouped','','','','连续来信，已优先处理后续明确需求',row.id);
+          }
+          if(lang)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
+        });
         burstWaits.delete(m.phone);onChange();return true;
       }
       if(!preamble(next))break;

@@ -24,7 +24,7 @@ function language(message,previous){
  // Malay and Indonesian share many words; prefer distinctive cues and
  // retain the prior language on ambiguous shared vocabulary.
  if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng)(?=$|[^\p{L}])/u.test(input))return 'vi';
- if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej)(?=$|[^\p{L}])/u.test(input))return 'ms';
+ if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej)(?=$|[^\p{L}])/u.test(input))return 'ms';
  if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara)(?=$|[^\p{L}])/u.test(input))return 'id';
  if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
  if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico)(?=$|[^\p{L}])/u.test(input))return 'pt';
@@ -32,6 +32,9 @@ function language(message,previous){
  if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input)||/(?:^|[^\p{L}])(?:i (?:need|want|would like)|how much|please (?:send|quote|help|provide)|thank you|can you|could you|not working)(?=$|[^\p{L}])/u.test(input))return 'en';
  return Object.hasOwn(copy,previous)?previous:'en';
+}
+function isGreeting(message){
+ return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
@@ -153,4 +156,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=words[kind==='audio'?0:1];
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};
+module.exports={language,isGreeting,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};

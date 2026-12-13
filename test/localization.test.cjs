@@ -48,3 +48,18 @@ test('simulation remembers language beyond completed replies',()=>{
  const turns=simulate([{...raw,steps:[],locales:{es:{reply:'Gracias'}}}],['precio','price']);
  assert.deepEqual(turns.map(t=>[t.language,t.reply]),[['es','Gracias'],['es','Gracias']]);
 });
+
+test('grouped multilingual greeting preserves customer language before a language-neutral product request',async()=>{
+ const calls=[],rule={...raw,steps:[],locales:{es:{reply:'Gracias'},ms:{reply:'Terima kasih'},vi:{reply:'Cảm ơn'}}};
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:1000,getSettings:()=>({kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>validateRules([rule])});
+ try{
+  for(const [index,greeting,expected] of [[1,'Hola','Gracias'],[2,'Selamat pagi','Terima kasih'],[3,'Xin chào','Cảm ơn']]){
+   const from='12345678'+index;
+   s.enqueue([{id:'hello'+index,from,name:'Customer',text:greeting,timestamp:clock},{id:'price'+index,from,name:'Customer',text:'price',timestamp:clock}]);
+   for(let j=0;j<100&&!s.idle();j++)await new Promise(r=>setImmediate(r));
+   assert.equal(s.idle(),true);assert.deepEqual(calls.at(-1),{to:from,text:expected});
+   assert.equal(s.conversation(from).inbound.find(m=>m.id==='hello'+index).state,'grouped');
+  }
+  assert.equal(calls.length,3);
+ }finally{s.close();}
+});
