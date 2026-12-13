@@ -77,3 +77,19 @@ function timeMark(fn,ids){for(let i=0;i<5;i++){resetMarks.run(markPhone,JSON.str
 const markBench=[1,20,200].map(size=>{const ids=markIds.slice(0,size);return {selected:size,loopMs:timeMark(markLoop,ids),jsonBulkMs:timeMark(markJsonBulk,ids),fixedBulkMs:timeMark(markFixedBulk,ids)};});
 console.log(JSON.stringify({markRead:{iterations:50,markBench}},null,2));
 markDb.close();
+
+
+// Measure actual JS-to-SQL crossings for a queue of waiting customers.
+const {pendingPhones,pendingStop}=require('../src/sql.cjs');
+const queueDb=new DatabaseSync(':memory:');
+queueDb.exec("CREATE TABLE messages(phone TEXT,body TEXT,state TEXT,received INTEGER); CREATE INDEX messages_phone ON messages(phone,received); CREATE INDEX messages_pending_phone ON messages(phone,received) WHERE state='pending'");
+const put=queueDb.prepare('INSERT INTO messages VALUES(?,?,?,?)'),waiting=Array.from({length:500},(_,i)=>'wait'+i);
+queueDb.exec('BEGIN');
+for(let i=0;i<50000;i++)put.run(waiting[i%waiting.length],'previous message','sent',i);
+for(const [i,phone] of waiting.entries())put.run(phone,i%7===0?' STOP ':'new message','pending',50000+i);
+queueDb.exec('COMMIT');
+const individual=()=>waiting.filter(phone=>pendingStop(queueDb,phone)),batch=()=>[...pendingPhones(queueDb,waiting,true)];
+assert.deepEqual(batch(),individual());
+const individualMs=timeStats(individual),batchMs=timeStats(batch);
+console.log(JSON.stringify({pendingQueue:{customers:waiting.length,historicalMessages:50000,iterations:50,individualMs,batchMs,individualQueriesPerIteration:waiting.length,batchQueriesPerIteration:1}},null,2));
+queueDb.close();

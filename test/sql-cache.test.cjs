@@ -14,3 +14,21 @@ test('query cache tracks committed changes on both local and external SQLite con
   assert.equal(read(),2);assert.equal(reads,5);
  }finally{b?.close();a?.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('batch pending customer lookup matches single stop checks and excludes terminal history',()=>{
+ const {pendingPhones,pendingStop}=require('../src/sql.cjs'),db=new DatabaseSync(':memory:');
+ try{
+  db.exec("CREATE TABLE messages(phone TEXT,body TEXT,state TEXT,received INTEGER); CREATE INDEX messages_pending_phone ON messages(phone,received) WHERE state='pending'");
+  const put=db.prepare('INSERT INTO messages VALUES(?,?,?,?)');
+  for(let i=0;i<1000;i++)put.run('history'+i,'STOP','sent',i);
+  for(const [phone,body,state] of [['a','\u00a0STOP\u3000','pending'],['b','取消订阅','pending'],['c','stop now','pending'],['d','hello','pending'],['e','STOP','sent'],['f','\ufeffunsubscribe\u2029','pending'],['a','hello','pending']])put.run(phone,body,state,1);
+  const phones=['a','b','c','d','e','f','missing'];
+  assert.deepEqual([...pendingPhones(db,phones)],['a','b','c','d','f']);
+  assert.deepEqual([...pendingPhones(db,phones,true)],phones.filter(phone=>pendingStop(db,phone)));
+  assert.deepEqual([...pendingPhones(db,[],true)],[]);
+  db.exec("UPDATE messages SET state='sent' WHERE phone='a'");
+  assert.equal(pendingPhones(db,phones,true).has('a'),false);
+  const plan=db.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM messages WHERE phone=? AND state='pending' LIMIT 1").all('a');
+  assert.ok(plan.some(row=>row.detail.includes('messages_pending_phone')));
+ }finally{db.close();}
+});

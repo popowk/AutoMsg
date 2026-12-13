@@ -29,7 +29,15 @@ function columns(db,table,schema='main'){
  if(result.some(c=>!/^[a-z_]+$/.test(c.name)))throw Error('数据库结构异常');return result;
 }
 // Match the exact ECMAScript String.trim() whitespace set used by the reception worker.
-function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND lower(trim(body,char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('stop','unsubscribe','退订','取消订阅') LIMIT 1").get(phone);}
+const stopPredicate="lower(trim(body,char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('stop','unsubscribe','退订','取消订阅')";
+function pendingStop(db,phone){return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' AND "+stopPredicate+" LIMIT 1").get(phone);}
+// One indexed query for the entire bounded burst queue, not one JS/SQLite
+// crossing per waiting customer. Keep the exact opt-out predicate shared.
+function pendingPhones(db,phones,stopOnly=false){
+ if(!phones.length)return new Set();
+ const sql="SELECT j.value AS phone FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM messages m WHERE m.phone=j.value AND m.state='pending'"+(stopOnly?" AND "+stopPredicate:"")+")";
+ return new Set(statement(db,sql).all(JSON.stringify(phones)).map(row=>row.phone));
+}
 // SQLite already checkpoints automatically. Only truncate an unusually large
 // retained WAL during idle maintenance; never delete history or run VACUUM.
 function maintainWal(db,file,threshold=8*1024*1024){
@@ -42,4 +50,4 @@ function maintainWal(db,file,threshold=8*1024*1024){
  if(!row||row.busy!==0||row.log!==row.checkpointed||row.log<0)return false;
  return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy===0;
 }
-module.exports={statement,cachedQuery,transaction,columns,pendingStop,maintainWal};
+module.exports={statement,cachedQuery,transaction,columns,pendingStop,pendingPhones,maintainWal};

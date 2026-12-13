@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
-const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
+const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {imageAsset,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
@@ -69,7 +69,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const burstWaits=new Map();let burstTimer=null,notificationTimer=null;
   const active=new Set(),limit=Math.max(1,Math.min(3,Number.isInteger(parallel)?parallel:3));
   function matcher(){const rules=getRules();if(rules!==ruleSource||!compiled){ruleSource=rules;compiled=compileRules(rules);}return compiled;}
-  db.exec("CREATE INDEX IF NOT EXISTS messages_pending_order ON messages(received) WHERE state='pending'; DROP INDEX IF EXISTS messages_pending; CREATE INDEX IF NOT EXISTS messages_received ON messages(received); CREATE INDEX IF NOT EXISTS messages_cooldown ON messages(phone,received) WHERE state IN ('sent','sending','uncertain'); CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(message_id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS contacts_updated ON contacts(updated DESC,phone)");
+  db.exec("CREATE INDEX IF NOT EXISTS messages_pending_order ON messages(received) WHERE state='pending'; CREATE INDEX IF NOT EXISTS messages_pending_phone ON messages(phone,received) WHERE state='pending'; DROP INDEX IF EXISTS messages_pending; CREATE INDEX IF NOT EXISTS messages_received ON messages(received); CREATE INDEX IF NOT EXISTS messages_cooldown ON messages(phone,received) WHERE state IN ('sent','sending','uncertain'); CREATE INDEX IF NOT EXISTS notifications_pending ON notifications(message_id) WHERE state='pending'; CREATE INDEX IF NOT EXISTS contacts_updated ON contacts(updated DESC,phone)");
   const queueNotification=statement(db,"INSERT OR IGNORE INTO notifications(message_id,state) VALUES(?,'pending')");
   const idle=()=>!running&&!active.size&&!notifying&&!workbench.active()&&!downloads;
   const finish=()=>{if(closed&&idle()&&!dbClosed){dbClosed=true;db.close();}};
@@ -361,7 +361,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     clearTimeout(burstTimer);burstTimer=null;
     if(closed||isDraining()||!burstWaits.size||active.size>=limit)return;
     const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())return;
-    for(const phone of burstWaits.keys())if(!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='pending' LIMIT 1").get(phone))burstWaits.delete(phone);
+    const pending=pendingPhones(db,[...burstWaits.keys()]);
+    for(const phone of burstWaits.keys())if(!pending.has(phone))burstWaits.delete(phone);
     if(!burstWaits.size)return;
     burstTimer=setTimeout(()=>{burstTimer=null;void drain().catch(()=>console.error('AutoMsg burst worker failed'));},Math.max(1,Math.min(...burstWaits.values())-Date.now()));
     burstTimer.unref?.();
@@ -443,7 +444,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       while(!closed&&!isDraining()&&active.size<limit){
         const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
         const excluded=[...active];while(excluded.length<3)excluded.push('');
-        const held=[...burstWaits].filter(([phone,due])=>due>Date.now()&&!pendingStop(db,phone)).map(([phone])=>phone);
+        const clock=Date.now(),waiting=[...burstWaits].filter(([,due])=>due>clock).map(([phone])=>phone);
+        const stops=pendingPhones(db,waiting,true),held=waiting.filter(phone=>!stops.has(phone));
         const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) AND phone NOT IN (SELECT value FROM json_each(?)) ORDER BY received,rowid LIMIT 1").get(...excluded,JSON.stringify(held));
         if(!m)break;
         let task;
