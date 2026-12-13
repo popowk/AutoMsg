@@ -51,6 +51,7 @@ function splitProductQuantity(body){
 }
 const namedProductField=s=>['text','choice'].includes(s?.type)&&/^(?:product|product name|product model|model|specification|specifications|产品|产品名称|产品型号|型号|规格)$/u.test(normalize(s.field));
 const productField=s=>s?.type==='text'&&namedProductField(s);
+const countryField=s=>s?.type==='text'&&/^(?:country|country or region|destination country|国家|国家或地区|目的国)$/u.test(normalize(s.field));
 const productKey=s=>normalize(s).replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').replace(/\s+/g,' ');
 const quantityField=s=>s?.type==='number'&&/^(?:qty|quantity|purchase quantity|order quantity|数量|采购数量|订购数量)$/u.test(normalize(s.field));
 const invalidCopy={ms:'Sila berikan jawapan yang sah.',id:'Silakan berikan jawaban yang valid.',vi:'Vui lòng cung cấp câu trả lời hợp lệ.',en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
@@ -98,22 +99,41 @@ function purchaseAnswer(message){
  if(!text||text.length>240||/[\r\n]/.test(text))return null;
  const bare=splitProductQuantity(text);
  if(bare)return bare;
- const prefix=/^(?:(?:please\s+)?(?:price|quote|quotation|pricing|how much)\s+(?:for|of)\s+|(?:please\s+)?(?:quote|buy|purchase|order)\s+|i\s+(?:need|want|would like)(?:\s+to\s+buy)?\s+|(?:请)?(?:报价|询价|采购|购买)\s*[:：]?\s*)/iu;
+ const prefix=/^(?:(?:please\s+)?(?:price|quote|quotation|pricing|how much)\s+(?:(?:for|of)\s+)?|(?:please\s+)?(?:quote|buy|purchase|order)\s+|i\s+(?:need|want|would like)(?:\s+to\s+buy)?\s+|(?:请)?(?:报价|询价|采购|购买)\s*[:：]?\s*)/iu;
  const suffix=/\s+(?:price|quote|quotation)(?:\s+please)?$/iu;
  const stripped=text.replace(prefix,'').replace(suffix,'').trim();
  return stripped!==text?splitProductQuantity(stripped):null;
 }
+// Recognize only explicit product/count expressions and an optional
+// separately labelled destination; do not infer country from a phone number.
+function purchaseDetails(message){
+ const input=String(message??'').normalize('NFKC').trim();
+ if(!input||input.length>300)return null;
+ const parts=input.split(/[\r\n;；]+/u).map(s=>s.trim()).filter(Boolean);
+ if(!parts.length||parts.length>4)return null;
+ let country='';
+ const last=parts.at(-1).match(/^(?:country|destination country|国家|目的国)\s*[:：]\s*([\p{L}][\p{L}\p{M} .’'-]{1,59})$/iu);
+ if(last){country=last[1].trim();parts.pop();}
+ const pair=purchaseAnswer(parts.join(' '));return pair?{...pair,country}:null;
+}
+function canPrefillPurchase(rule){
+ const [product,quantity]=rule?.steps||[];
+ return !!(productField(product)&&quantityField(quantity)&&!rule.mediaId&&!product.mediaId&&!quantity.mediaId);
+}
 // Never skip an administrator-configured attachment or a choice step.
 function startFromMessage(rule,clock,account,message,lang){
  const initial=start(rule,clock,account,lang);
- const [product,quantity]=rule?.steps||[];
- if(!initial.state||!productField(product)||!quantityField(quantity)||rule.mediaId||product.mediaId||quantity.mediaId)return initial;
- const pair=purchaseAnswer(message);if(!pair)return initial;
- const plan=advance(rule,initial.state,pair.product+' '+pair.quantity+' pcs',clock);
+ if(!initial.state||!canPrefillPurchase(rule))return initial;
+ const pair=purchaseDetails(message);if(!pair)return initial;
+ let plan=advance(rule,initial.state,pair.product+' '+pair.quantity+' pcs',clock);
  if(!plan||plan.invalid||plan.fields.length!==2)return initial;
+ if(pair.country&&plan.state&&countryField(rule.steps[plan.state.index])&&!rule.steps[plan.state.index].mediaId){
+  const next=advance(rule,plan.state,pair.country,clock);
+  if(next&&!next.invalid&&next.fields.length===3)plan=next;
+ }
  const reply=[localized(rule,lang,'reply'),plan.reply].filter(Boolean).join('\n\n');
  // A combined completion may be longer than a single media caption.
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply};
 }
-module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity};
+module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,canPrefillPurchase};

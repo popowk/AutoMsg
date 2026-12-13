@@ -163,3 +163,29 @@ test('same configured question or completion text can advance distinct steps wit
   assert.deepEqual(JSON.parse(c.fields),[{field:'First',value:'first answer'},{field:'Second',value:'second answer'}]);
  }finally{s.close();}
 });
+
+test('explicit multiline product, quantity and country skip only configured compatible fields',()=>{
+ const three=validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',type:'text',question:'Which country?'}]}]);
+ const m=compileRules(three),opts={first:true,clock,account};
+ for(const text of ['Price\n5 MP\n4 nos\nCountry: Malaysia','Buy NVR 2 pcs; 国家：马来西亚']){
+  const r=routeIntent(m,text,opts);assert.equal(r.plan.done,true,text);assert.equal(r.plan.fields.length,3);assert.doesNotMatch(r.plan.reply,/Which country/);
+ }
+ const noCountry=routeIntent(m,'Price for NVR 2 pcs\nMalaysia',opts);assert.equal(noCountry.plan.fields.length,0);
+ const media=compileRules(validateRules([{...three[0],steps:three[0].steps.map((s,i)=>i===2?{...s,mediaId:'01234567-89ab-cdef-0123-456789abcdef'}:s)}]));
+ const r=routeIntent(media,'Price\nNVR\n2 pcs\nCountry: Malaysia',opts);assert.equal(r.plan.fields.length,2);assert.equal(r.plan.state.index,2);assert.ok(r.plan.mediaId);
+});
+test('queued initial purchase fragments keep original messages and send one reply',async()=>{
+ const three=validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',type:'text',question:'Which country?'}]}]),calls=[],phone='123456789';
+ const service=createReception({file:':memory:',now:()=>clock,burstDelayMs:1000,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>three});
+ try{
+  const texts=['Price','5 MP','4 nos','Country: Malaysia'];
+  const messages=texts.map((text,i)=>({id:'burst'+i,from:phone,name:'Customer',text,timestamp:clock}));
+  service.enqueue(messages);
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(service.idle(),true);assert.deepEqual(calls,['Thank you.\n\nOur team will follow up.']);
+  const c=service.conversation(phone,true);assert.equal(c.customer.completed,1);assert.equal(c.inbound.filter(m=>m.state==='grouped').length,3);
+  for(const msg of messages)assert.equal(c.inbound.find(m=>m.id===msg.id).body,msg.text);
+  assert.deepEqual(JSON.parse(c.customer.fields),[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'},{field:'Country',value:'Malaysia'}]);
+  service.enqueue(messages);assert.equal(calls.length,1);
+ }finally{service.close();}
+});

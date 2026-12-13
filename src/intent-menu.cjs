@@ -60,7 +60,7 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
  const reply=[candidates?words[2]:retry?words[1]:intro,list,words[3]].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
@@ -103,7 +103,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const decision=matcher.decide(message,clock);
  if(decision.match){
   const confirmation=waiting&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input.replace(/[?!。！？]+$/u,'').trim());
-  return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:message);
+  return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:prefillInput||message);
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
  if(input&&(first||waiting)){
