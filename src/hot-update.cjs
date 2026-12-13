@@ -61,7 +61,15 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
  }
  function healthy(){
   if(state.trial){const previous=state.active;state.active=state.trial;state.pending=null;state.approved=null;state.trial=null;clear(previous);save();}
-  for(const name of fs.readdirSync(root))if(/^runtime-\d+\.\d+\.\d+$/.test(name)&&name!=='runtime-'+state.active)try{fs.rmSync(path.join(root,name),{recursive:true,force:true});}catch{}
+  const retained=new Set([state.active,state.pending,state.trial].filter(Boolean));
+  let changed=false;
+  for(const name of fs.readdirSync(root)){
+   const runtime=/^runtime-(\d+\.\d+\.\d+)$/.exec(name),packageFile=/^(\d+\.\d+\.\d+)\.bundle(?:\.tmp)?$/.exec(name);
+   if(runtime&&runtime[1]!==state.active)try{fs.rmSync(path.join(root,name),{recursive:true,force:true});}catch{}
+   else if(packageFile&&!retained.has(packageFile[1]))try{fs.unlinkSync(path.join(root,name));delete state.digests[packageFile[1]];changed=true;}catch{}
+  }
+  for(const v of Object.keys(state.digests))if(!retained.has(v)){delete state.digests[v];changed=true;}
+  if(changed)save();
  }
  async function bounded(response,limit=MAX,label='Download'){
   if(!response.ok||!response.body||Number(response.headers?.get('content-length'))>limit){

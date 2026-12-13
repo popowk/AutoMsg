@@ -166,3 +166,18 @@ test('verified incompatible package requires a full update without redundant mir
   assert.deepEqual(await h.check('0.1.1','preview','https://mirror.example/'),{state:'full_required',version:'0.1.2'});assert.equal(downloads,1);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('healthy startup prunes orphan hot cache files but preserves pending packages and unrelated files',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-orphans-')),bytes=pack();
+ const fetchImpl=async url=>url.includes('api.github.com')?Response.json([{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]):new Response(bytes);
+ try{
+  const h=createHot({root,trust,installed:'0.1.1',fetchImpl,manual:true});
+  await h.check('0.1.1','preview');
+  for(const name of ['0.0.9.bundle','0.0.8.bundle.tmp','keep.txt'])fs.writeFileSync(path.join(root,name),'test');
+  fs.mkdirSync(path.join(root,'runtime-0.0.9'));
+  h.healthy();
+  for(const name of ['0.0.9.bundle','0.0.8.bundle.tmp','runtime-0.0.9'])assert.equal(fs.existsSync(path.join(root,name)),false);
+  assert.equal(fs.existsSync(path.join(root,'0.1.2.bundle')),true);assert.equal(fs.existsSync(path.join(root,'keep.txt')),true);
+  assert.equal(h.approvePending('0.1.2','preview'),true);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

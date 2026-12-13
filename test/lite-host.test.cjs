@@ -197,3 +197,11 @@ test('trial startup verifies the engine and rolls back if it cannot load',async(
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
  }finally{try{await host?.close();}finally{fs.rmSync(root,{recursive:true,force:true});}}
 });
+
+test('update download result is discarded when selected channel changes in flight',async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8'),a=source.indexOf(' async function check(){'),b=source.indexOf(' function apply(v){',a);
+ assert.ok(a>=0&&b>a);
+ const create=new Function(source.slice(a,b)+
+ "let channel='preview',stopped=false,busy=false,restartTimer=null,update={},boot={version:'0.1.1'},staged=null,recheckTimer=null,cancelled=0,finish;const service={getChannel:()=>channel,getProxy:()=>''},hot={check:()=>new Promise(r=>finish=r),cancelPending:()=>cancelled++},queueAutomatic=()=>{};const setTimeout=()=>({unref(){}}),clearTimeout=()=>{};return {check,switchChannel:()=>channel='stable',resolve:()=>finish({state:'staged',channel:'preview',version:'0.1.2'}),cancelled:()=>cancelled,staged:()=>staged};");
+ const h=create(),p=h.check();h.switchChannel();h.resolve();assert.match((await p).state,/重新检查/);assert.equal(h.cancelled(),1);assert.equal(h.staged(),null);
+});
