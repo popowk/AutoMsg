@@ -7,7 +7,7 @@ test('vault serialization and no plaintext fallback',()=>{
  const data={token:'secret',rules:[]},encoded=writeConfig(data,v);assert.equal(encoded.format,'automsg-os-encrypted-v1');assert.deepEqual(readConfig(encoded,v),data);assert.throws(()=>writeConfig(data,{available:()=>false}));assert.throws(()=>readConfig(encoded));
 });
 test('release channels select complete compatible assets',()=>{
- const make=(v,preview)=>({tag_name:'v'+v+(preview?'-preview':''),prerelease:preview,draft:false,assets:[{name:'AutoMsg-'+v+'-mac-universal.dmg',state:'uploaded',size:1}]});
+ const make=(v,preview)=>({tag_name:'v'+v+(preview?'-preview':''),prerelease:preview,draft:false,assets:[{name:'AutoMsg-Lite-'+v+'-mac-arm64.zip',state:'uploaded',size:1}]});
  const rows=[make('0.1.20',true),make('0.1.15',false),make('0.1.9',true)];
  assert.equal(selectRelease(rows,'0.1.13','stable','darwin','arm64').version,'0.1.15');assert.equal(selectRelease(rows,'0.1.13','preview','darwin','arm64').version,'0.1.20');assert.equal(selectRelease(rows,'0.1.20','preview','darwin','arm64').state,'current');assert.equal(selectRelease(rows,'0.1.13','preview','win32','x64').state,'no_release');
 });
@@ -18,11 +18,11 @@ test('SSE isolates accounts and revokes sessions',()=>{
 });
 
 test('Apple Silicon release selection prefers arm64 and never offers it to Intel',()=>{
- const make=(v,arch)=>({tag_name:'v'+v+'-preview',draft:false,prerelease:true,assets:[{name:'AutoMsg-'+v+'-mac-'+arch+'.dmg',state:'uploaded',size:1}]});
+ const make=(v,arch)=>({tag_name:'v'+v+'-preview',draft:false,prerelease:true,assets:[{name:'AutoMsg-Lite-'+v+'-mac-'+arch+'.zip',state:'uploaded',size:1}]});
  const rows=[make('0.1.31','universal'),make('0.1.32','arm64'),make('0.1.33','x64')];
- const next=selectRelease(rows,'0.1.24','preview','darwin','arm64');assert.equal(next.version,'0.1.32');assert.equal(next.asset,'AutoMsg-0.1.32-mac-arm64.dmg');
+ const next=selectRelease(rows,'0.1.24','preview','darwin','arm64');assert.equal(next.version,'0.1.32');assert.equal(next.asset,'AutoMsg-Lite-0.1.32-mac-arm64.zip');
  assert.equal(selectRelease(rows,'0.1.24','preview','darwin','x64').state,'unsupported');
- assert.equal(selectRelease([rows[0]],'0.1.24','preview','darwin','arm64').asset,'AutoMsg-0.1.31-mac-universal.dmg');
+ assert.equal(selectRelease([rows[0]],'0.1.24','preview','darwin','arm64').state,'no_release');
 });
 test('native-only packaging targets Apple Silicon and Windows x64',()=>{
  const pkg=require('../package.json'),fs=require('node:fs'),path=require('node:path');

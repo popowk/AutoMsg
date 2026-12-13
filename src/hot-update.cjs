@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {proxyURL}=require('./proxy.cjs');
 const {createReleaseReader}=require('./releases.cjs');
 const MAX=4*1024*1024,REPO='popowk/AutoMsg';
-const productNames={electron:'AutoMsg',lite:'AutoMsg-Lite'};
+const product='AutoMsg-Lite';
 const version=s=>/^\d+\.\d+\.\d+$/.test(String(s))?s.split('.').map(Number):null;
 function compare(a,b){const x=version(a),y=version(b);if(!x||!y)throw Error('Invalid version');for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
 const allowed=name=>/^[a-zA-Z0-9_-]+\.(cjs|js|html|css)$/.test(name)&&!['main.cjs','hot-update.cjs','proxy-transport.cjs'].includes(name);
@@ -12,7 +12,7 @@ function verify(bytes,trust,expected){
  if(!trust?.abi||bytes.length>MAX)throw Error('Update compatibility unavailable or package too large');
  if(typeof expected!=='string'||!/^sha256:[0-9a-f]{64}$/.test(expected)||digest(bytes)!==expected)throw Error('Update checksum mismatch');
  const p=JSON.parse(bytes.toString('utf8'));
- if((p.target||'electron')!==(trust.target||'electron'))throw Error('Incompatible hot update');
+ if(p.target!=='lite'||trust.target!=='lite')throw Error('Incompatible hot update');
  if(p.format!==2||p.abi!==trust.abi||!version(p.version)||!['stable','preview'].includes(p.channel)||!Array.isArray(p.files)||!p.files.length||p.files.length>100)throw Error('Incompatible hot update');
  const names=new Set();let total=0;
  for(const file of p.files){
@@ -24,7 +24,7 @@ function verify(bytes,trust,expected){
 }
 function atomic(file,bytes){const tmp=file+'.tmp';fs.writeFileSync(tmp,bytes,{mode:0o600});fs.renameSync(tmp,file);}
 function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false,readRows=createReleaseReader(fetchImpl)}){
- const product=productNames[trust?.target||'electron'];if(!product)throw Error('Invalid update target');
+ if(trust&&trust.target!=='lite')throw Error('Invalid update target');
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const stateFile=path.join(root,'state.json'),bundle=v=>path.join(root,v+'.bundle');
  let state={active:null,pending:null,trial:null,rejected:null,approved:null,digests:{}};
