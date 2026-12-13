@@ -99,3 +99,14 @@ test('customer detail exposes recorded intent evidence and collected answers usi
  assert.match(js,/conversationDecision\(m\.decision_trace\)/);
  assert.match(css,/\.decision-trace\{/);
 });
+
+test('compact shared page spacing retains safety notices and usable controls',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ assert.match(css,/--panel-gap:12px;--panel-pad:14px/);
+ assert.match(css,/\.settings-card,\.account-card,\.period-summary\{padding:var\(--panel-pad\)\}/);
+ assert.ok(css.includes('#reply-hint:empty'));
+ assert.ok(html.includes('代理失效时不切换直连'));
+ assert.ok(html.includes('语音发送至指定识别服务'));
+ assert.ok(html.includes('不发送真实消息'));
+ assert.ok(html.includes('确认永久删除以上本地数据'));
+});

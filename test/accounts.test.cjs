@@ -177,3 +177,50 @@ test('failed deletion does not leave an active external gateway excluded from mo
   await accounts.monitorTick();assert.equal(checks,3);assert.equal(accounts.gatewayMonitor(phone).state,'WORKING');
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('manual attachment downloads hold the account busy and archive releases the idle reception database',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-archive-download-'));let config={rules:[],accounts:[]},release;
+ const entered=new Promise(r=>{release=r;});let unblock,requests=0;
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,fetchImpl:async url=>{
+  requests++;
+  if(url.startsWith('https://graph.facebook.com/'))return Response.json({url:'https://lookaside.fbsbx.com/media',mime_type:'video/mp4',file_size:3});
+  if(url==='https://lookaside.fbsbx.com/media'){return new Promise(r=>{unblock=r;release();});}
+  throw Error('unexpected request');
+ }});
+ let download;
+ try{
+  accounts.put({phone:'12345',version:'v25.0',token:'test',secret:'secret-a',verifyToken:'verify-a',enabled:false});
+  const service=accounts.service('12345'),phone='123456789';
+  service.enqueue([{id:'video',from:phone,name:'Customer',text:'',timestamp:Date.now(),attachment:{id:'123',kind:'video',mime:'video/mp4',name:'video.mp4'}}]);
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(service.idle(),true);
+  download=service.downloadAttachment('video');await entered;
+  assert.equal(service.idle(),false);assert.equal(accounts.idle(),false);
+  assert.throws(()=>accounts.archive('12345',true),/正在处理/);
+  assert.throws(()=>accounts.deleteAccount('12345'),/正在处理/);
+  assert.equal(service.maintain(),false);
+  unblock(new Response(new Uint8Array([1,2,3])));assert.deepEqual((await download).data,Buffer.from([1,2,3]));download=null;
+  assert.equal(service.idle(),true);assert.equal(requests,2);
+  accounts.archive('12345',true);
+  assert.equal(accounts.find('12345').archived,true);
+  assert.throws(()=>service.health());
+  const reopened=accounts.service('12345');assert.notEqual(reopened,service);
+  assert.equal(reopened.conversation(phone).inbound[0].id,'video');
+  accounts.archive('12345',false);assert.equal(accounts.find('12345').enabled,false);
+  assert.equal(accounts.service('12345').conversation(phone).inbound.length,1);
+ }finally{if(download){unblock?.(new Response(new Uint8Array([1,2,3])));await download.catch(()=>{});}accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('manual attachment downloads are bounded and release reservations after failure',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),clock=1800000000000,phone='123456789',releases=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,kind:'native',phone:'12345',nativeDownload:()=>new Promise((resolve,reject)=>releases.push({resolve,reject}))}),getRules:()=>[]});
+ const pending=[];
+ try{
+  s.enqueue([{id:'media',from:phone,name:'Customer',text:'',timestamp:clock,attachment:{provider:'native',kind:'video',mime:'video/mp4',name:'video.mp4'}}]);
+  for(let i=0;i<3;i++)pending.push(s.downloadAttachment('media'));
+  await assert.rejects(s.downloadAttachment('media'),/任务过多/);assert.equal(releases.length,3);
+  const failed=assert.rejects(pending[0],/offline/);releases[0].reject(Error('offline'));await failed;
+  const retry=s.downloadAttachment('media');pending.push(retry);assert.equal(releases.length,4);
+  for(const r of releases.slice(1))r.resolve({data:Buffer.from('video')});
+  await Promise.allSettled(pending);assert.equal(s.idle(),true);
+ }finally{for(const r of releases)r.resolve({data:Buffer.from('video')});await Promise.allSettled(pending);s.close();}
+});

@@ -18,10 +18,10 @@ test('manual reply requires pause and deduplicates; stats and customer search',a
 
 test('statistics preserve all six period results using two indexed UNION queries',()=>{
  const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
- const raw=new DatabaseSync(':memory:'),prepared=[];
+ const raw=new DatabaseSync(':memory:'),prepared=[];let aggregateReads=0,time=clock;
  raw.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0)');
- const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{if(/FROM messages WHERE received>=\?/.test(sql)||/FROM outgoing WHERE created>=\?/.test(sql))prepared.push(sql);return target.prepare(sql);};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
- const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+ const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const aggregate=/FROM messages WHERE received>=\?/.test(sql)||/FROM outgoing WHERE created>=\?/.test(sql);const stmt=target.prepare(sql);if(!aggregate)return stmt;prepared.push(sql);return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all')return (...args)=>{aggregateReads++;return v.apply(s,args);};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+ const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>time,media:{get:()=>null}});
  try{
   const ranges=periods(clock),insert=raw.prepare('INSERT INTO messages(id,phone,received,state) VALUES(?,?,?,?)');
   const samples=[
@@ -39,6 +39,12 @@ test('statistics preserve all six period results using two indexed UNION queries
    expected[key]={...m,manual:o.total};
   }
   prepared.length=0;const actual=Object.fromEntries(Object.entries(wb.stats()).map(([key,row])=>[key,{...row}]));assert.deepEqual(actual,expected);assert.equal(prepared.length,2); // One indexed UNION query per table.
+  assert.equal(aggregateReads,2);
+  const cached=wb.stats();cached.all.messages=999;assert.equal(wb.stats().all.messages,expected.all.messages);assert.equal(aggregateReads,2);
+  time=clock+1;assert.equal(wb.stats().all.messages,expected.all.messages+1);assert.equal(aggregateReads,4);
+  insert.run('g','333',clock+1,'sent');assert.equal(wb.stats().all.messages,expected.all.messages+2);assert.equal(aggregateReads,6);
+  time=clock;assert.equal(wb.stats().all.messages,expected.all.messages);assert.equal(aggregateReads,8);
+  time=ranges.today[0]+86400000;assert.equal(wb.stats().today.messages,0);assert.equal(aggregateReads,10);
  }finally{raw.close();}
 });
 
@@ -75,18 +81,18 @@ test('inbox cache invalidates after writes, isolates callers and supports litera
 
 test('compact conversation cache avoids repeat SQL reads and invalidates after writes',()=>{
  const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
- const raw=new DatabaseSync(':memory:');let reads=0;
+ const raw=new DatabaseSync(':memory:');let reads=0,compactBytes=0;
  raw.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0,attachment TEXT NOT NULL DEFAULT '')");
  raw.exec("CREATE TABLE leads(phone TEXT PRIMARY KEY,level TEXT NOT NULL DEFAULT 'normal',fields TEXT NOT NULL DEFAULT '[]',completed INTEGER NOT NULL DEFAULT 0)");
- const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const stmt=target.prepare(sql);if(!/SELECT c\.\*,COALESCE\(p\.tags|SELECT rowid AS seq,\* FROM messages WHERE phone=|SELECT \* FROM outgoing WHERE phone=/.test(sql))return stmt;return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all'||k==='get')return (...args)=>{reads++;return v.apply(s,args);};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+ const db=new Proxy(raw,{get(target,key){if(key==='prepare')return sql=>{const stmt=target.prepare(sql);if(!/SELECT c\.\*,COALESCE\(p\.tags|SELECT rowid AS seq,.* FROM messages WHERE phone=|SELECT \* FROM outgoing WHERE phone=/.test(sql))return stmt;return new Proxy(stmt,{get(s,k){const v=Reflect.get(s,k,s);if(k==='all'||k==='get')return (...args)=>{reads++;const result=v.apply(s,args);if(sql.includes('AS attachment FROM messages')&&Array.isArray(result))compactBytes=result.reduce((sum,row)=>sum+Buffer.byteLength(row.attachment||''),0);return result;};return typeof v==='function'?v.bind(s):v;}});};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
  const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
  try{
   const add=raw.prepare('INSERT INTO contacts(phone,name,updated) VALUES(?,?,?)'),msg=raw.prepare("INSERT INTO messages(id,phone,name,body,received,state,attachment) VALUES(?,?,?,?,?,'sent',?)");
   add.run('12345','A',clock);add.run('67890','B',clock);
-  const envelope=JSON.stringify({name:'file.pdf',caption:'caption',privateLocator:'secret'});
+  const envelope=JSON.stringify({name:'file.pdf',caption:'caption',privateLocator:'secret',raw:'x'.repeat(250000)});
   msg.run('m1','12345','A','hello',clock,envelope);
   raw.prepare("INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?)").run('12345','high','[{\"field\":\"Product\",\"value\":\"5 MP\"}]',1);
-  const first=wb.conversation('12345',true);assert.equal(reads,3);assert.equal(first.customer.level,'high');assert.equal(first.customer.completed,1);assert.deepEqual(JSON.parse(first.customer.fields),[{field:'Product',value:'5 MP'}]);assert.deepEqual(JSON.parse(first.inbound[0].attachment),{name:'file.pdf',caption:'caption'});
+  const first=wb.conversation('12345',true);assert.equal(reads,3);assert.equal(first.customer.level,'high');assert.equal(first.customer.completed,1);assert.deepEqual(JSON.parse(first.customer.fields),[{field:'Product',value:'5 MP'}]);assert.deepEqual(JSON.parse(first.inbound[0].attachment),{name:'file.pdf',caption:'caption'});assert.ok(compactBytes>0&&compactBytes<300,'compact SQL returned only metadata');
   first.inbound[0].body='mutated';assert.equal(wb.conversation('12345',true).inbound[0].body,'hello');assert.equal(reads,3);
   assert.equal(JSON.parse(wb.conversation('12345').inbound[0].attachment).privateLocator,'secret');assert.equal(reads,6);
   wb.markRead('12345',['m1']); // No change if already read.
@@ -119,4 +125,40 @@ test('direct manual send takes over atomically and duplicate recovery never paus
   assert.equal((await s.manualReply(phone,'Hello',id,'',true)).state,'sent');
   assert.equal(s.conversation(phone).customer.paused,0);assert.equal(calls.length,before);
  }finally{s.close();}
+});
+
+test('compact SQL preserves bounded media metadata, recognition, call kinds and full download envelopes',async()=>{
+ const clock=1800000000000,phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  const input=[
+   {id:'image',attachment:{kind:'image',name:'a.jpg',caption:'caption',raw:'x'.repeat(250000),vision:{category:'product',status:'ok',model:'model',description:'d'.repeat(1000),private:'secret'}}},
+   {id:'voice',attachment:{mime:'audio/ogg',name:'voice.ogg',raw:'secret'}},
+   {id:'call',attachment:{kind:'video_call',name:'Video call'}},
+   {id:'invalid-fields',attachment:{kind:'video',name:{bad:'name'},caption:123,raw:'secret'}}
+  ];
+  s.enqueue(input.map(m=>({...m,from:phone,name:'Customer',text:'',timestamp:clock})));
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  const compact=Object.fromEntries(s.conversation(phone,true).inbound.map(m=>[m.id,JSON.parse(m.attachment)]));
+  assert.deepEqual(compact.image,{name:'a.jpg',caption:'caption',vision:{category:'product',status:'ok',model:'model',description:'d'.repeat(400)},kind:'image'});
+  assert.deepEqual(compact.voice,{name:'voice.ogg',caption:'',kind:'audio'});
+  assert.equal(compact.call.kind,'video_call');
+  assert.deepEqual(compact['invalid-fields'],{name:'attachment',caption:'',kind:'video'});
+  const full=s.conversation(phone).inbound.find(m=>m.id==='image');assert.equal(JSON.parse(full.attachment).raw.length,250000);
+ }finally{s.close();}
+});
+
+test('statistics cache observes external commits and never retains rolled-back results',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-stats-cache-')),file=path.join(root,'test.sqlite'),clock=1800000000000;
+ const db=new DatabaseSync(file),other=new DatabaseSync(file);
+ try{
+  db.exec("CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,unread INTEGER NOT NULL DEFAULT 0); CREATE INDEX by_received ON messages(received)");
+  const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+  assert.equal(wb.stats().all.messages,0);
+  other.prepare("INSERT INTO messages(id,phone,received,state) VALUES('ext','12345',?,'sent')").run(clock);
+  assert.equal(wb.stats().all.messages,1);
+  db.exec('BEGIN');db.prepare("INSERT INTO messages(id,phone,received,state) VALUES('trial','12345',?,'failed')").run(clock);
+  assert.equal(wb.stats().all.messages,2);db.exec('ROLLBACK');assert.equal(wb.stats().all.messages,1);
+ }finally{other.close();db.close();fs.rmSync(root,{recursive:true,force:true});}
 });

@@ -7,14 +7,14 @@ function statement(db,sql){
  let stmt=cache.get(sql);if(!stmt){stmt=db.prepare(sql);if(cache.size>=128)cache.delete(cache.keys().next().value);cache.set(sql,stmt);}
  return stmt;
 }
-function cachedQuery(db,fn){
+function cachedQuery(db,fn,valid=()=>true){
  let revision=-1,external=-1,value;
- return ()=>{
-  if(db.isTransaction)return fn(); // Never retain a value observed inside an uncommitted transaction.
+ return (...args)=>{
+  if(db.isTransaction)return fn(...args); // Never retain a value observed inside an uncommitted transaction.
   // total_changes covers this connection; data_version covers committed writes
   // made through another connection (e.g. database maintenance).
   const current=statement(db,'SELECT total_changes() AS n, (SELECT data_version FROM pragma_data_version) AS v').get();
-  if(current.n!==revision||current.v!==external){value=fn();revision=current.n;external=current.v;}
+  if(current.n!==revision||current.v!==external||!valid(value,...args)){value=fn(...args);revision=current.n;external=current.v;}
   return value;
  };
 }

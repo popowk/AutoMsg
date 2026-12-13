@@ -1,5 +1,5 @@
 'use strict';
-const {statement,cachedQuery,transaction,pendingStop}=require('./sql.cjs');
+const {statement,cachedQuery,transaction,pendingStop,columns}=require('./sql.cjs');
 const {notCall,callAsset}=require('./call-events.cjs');
 const {deliver}=require('./media.cjs');
 const {number,lid}=require('./message-address.cjs');
@@ -18,12 +18,23 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='unread'))db.exec("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0");
  db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1; CREATE INDEX IF NOT EXISTS outgoing_sent ON outgoing(created) WHERE state=\'sent\'');
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
- let active=0;
+ let active=0,compactSql;
+ function compactConversationSql(){
+  if(compactSql)return compactSql;
+  // Build after reception migrations finish. The SQLite result must not
+  // materialize the native encrypted-media envelope in JavaScript.
+  const names=columns(db,'messages').map(c=>c.name);
+  const field=(name,max)=>"CASE WHEN json_type(attachment,'$."+name+"')='text' THEN substr(json_extract(attachment,'$."+name+"'),1,"+max+") ELSE NULL END";
+  const vision="CASE WHEN json_type(attachment,'$.vision')='object' THEN json_object('category',"+field('vision.category',40)+",'status',"+field('vision.status',20)+",'model',"+field('vision.model',120)+",'description',"+field('vision.description',400)+") ELSE NULL END";
+  const metadata="CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',"+field('name',120)+",'caption',"+field('caption',4096)+",'kind',"+field('kind',32)+",'mime',"+field('mime',100)+",'vision',json("+vision+")) ELSE '' END AS attachment";
+  compactSql='SELECT rowid AS seq,'+names.filter(name=>name!=='attachment').join(',')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
+  return compactSql;
+ }
  function readConversation(phone,compact){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   const outgoing=statement(db,'SELECT * FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200').all(phone);
-  return {customer:attribution(customer),inbound:statement(db,'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category,status:a.vision.status,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
+  return {customer:attribution(customer),inbound:statement(db,compact?compactConversationSql():'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
  }
  // Cache one compact conversation per account connection, not full attachment envelopes.
  // Pending reply lookups stay separate and are scoped to the requested customer.
@@ -92,17 +103,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // JSON avoids spreadsheet formula injection and includes complete records.
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all().map(attribution);
  }
- function stats(){
-  const entries=Object.entries(periods(now()));
+ function readStats(clock){
+  const ranges=periods(clock),entries=Object.entries(ranges);
   const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
   const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'").join(' UNION ALL ');
   const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
   const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
   const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
-  return Object.fromEntries(messages.map(row=>[row.period,{
+  const value=Object.fromEntries(messages.map(row=>[row.period,{
    messages:row.messages,customers:row.customers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
   }]));
+  // Incoming timestamps may be slightly ahead of the local clock. Invalidate
+  // exactly when the next stored future message becomes eligible, or at the
+  // next Beijing midnight, even if no SQL write occurs.
+  const next=statement(db,"SELECT MIN(t) AS next FROM (SELECT MIN(received) AS t FROM messages WHERE received>? UNION ALL SELECT MIN(created) AS t FROM outgoing WHERE state='sent' AND created>?)").get(clock,clock).next;
+  return {value,clock,until:Math.min(ranges.today[0]+86400000,next??Infinity)};
  }
+ const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ function stats(){return structuredClone(statsSnapshot(now()).value);}
  async function reply(phone,text,id,mediaId='',takeover=false){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
