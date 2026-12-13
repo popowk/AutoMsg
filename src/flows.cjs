@@ -94,15 +94,27 @@ function advance(rule,state,body,clock){
 }
 // Strip only a small set of explicit request wrappers, never arbitrary
 // words or negations. The caller must independently match an intent rule.
-function purchaseAnswer(message){
+function requestProductText(message){
  const text=String(message??'').normalize('NFKC').trim().replace(/[?!。！？]+$/u,'').trim();
  if(!text||text.length>240||/[\r\n]/.test(text))return null;
- const bare=splitProductQuantity(text);
- if(bare)return bare;
  const prefix=/^(?:(?:please\s+)?(?:price|quote|quotation|pricing|how much)\s+(?:(?:for|of)\s+)?|(?:please\s+)?(?:quote|buy|purchase|order)\s+|i\s+(?:need|want|would like)(?:\s+to\s+buy)?\s+|(?:请)?(?:报价|询价|采购|购买)\s*[:：]?\s*)/iu;
  const suffix=/\s+(?:price|quote|quotation)(?:\s+please)?$/iu;
  const stripped=text.replace(prefix,'').replace(suffix,'').trim();
- return stripped!==text?splitProductQuantity(stripped):null;
+ return {text:stripped,wrapped:stripped!==text};
+}
+function purchaseAnswer(message){
+ const request=requestProductText(message);
+ return request?splitProductQuantity(request.text):null;
+}
+// A specification alone (4MP, 16CH, 4G) is not a complete product.
+// Require a concrete device category or a structured model containing digits.
+function explicitProduct(message){
+ const request=requestProductText(message);
+ if(!request||!request.wrapped||!request.text)return null;
+ const tokens=request.text.replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').split(/\s+/);
+ if(tokens.length>8||!tokens.every(t=>productToken.test(t)))return null;
+ if(!tokens.some(t=>/^(?:nvr|dvr|xvr|cameras?|cam|bullet|dome|turret|摄像机|摄像头|球机|枪机|录像机)$/iu.test(t)||/^[a-z]{2,12}-[a-z0-9-]*\d[a-z0-9-]*$/iu.test(t)))return null;
+ return request.text;
 }
 // Recognize only explicit product/count expressions and an optional
 // separately labelled destination; do not infer country from a phone number.
@@ -114,8 +126,24 @@ function purchaseDetails(message){
  let country='';
  const last=parts.at(-1).match(/^(?:country|destination country|国家|目的国)\s*[:：]\s*([\p{L}][\p{L}\p{M} .’'-]{1,59})$/iu);
  if(last){country=last[1].trim();parts.pop();}
- const pair=purchaseAnswer(parts.join(' '));return pair?{...pair,country}:null;
+ let pair=purchaseAnswer(parts.join(' '));
+ // Separate count messages are unambiguous only after a concrete product
+ // and an independently matched request. Never parse numbers in arbitrary prose.
+ if(!pair&&parts.length>=2){
+  const count=normalize(parts.at(-1)).match(quantityOnly);
+  const product=count?explicitProduct(parts.slice(0,-1).join(' ')):null;
+  const quantity=count?positiveQuantity(count[1]):null;
+  if(product&&quantity)pair={product,quantity};
+ }
+ return pair?{...pair,country}:null;
 }
+function purchasePrefill(message){
+ const pair=purchaseDetails(message);
+ if(pair)return pair;
+ const product=explicitProduct(String(message??'').normalize('NFKC').trim().split(/[\r\n;；]+/u).map(s=>s.trim()).filter(Boolean).join(' '));
+ return product?{product,quantity:'',country:''}:null;
+}
+const prefillCount=details=>details?.quantity?(details.country?3:2):details?.product?1:0;
 function canPrefillPurchase(rule){
  const [product,quantity]=rule?.steps||[];
  return !!(productField(product)&&quantityField(quantity)&&!rule.mediaId&&!product.mediaId&&!quantity.mediaId);
@@ -124,9 +152,9 @@ function canPrefillPurchase(rule){
 function startFromMessage(rule,clock,account,message,lang){
  const initial=start(rule,clock,account,lang);
  if(!initial.state||!canPrefillPurchase(rule))return initial;
- const pair=purchaseDetails(message);if(!pair)return initial;
- let plan=advance(rule,initial.state,pair.product+' '+pair.quantity+' pcs',clock);
- if(!plan||plan.invalid||plan.fields.length!==2)return initial;
+ const pair=purchasePrefill(message);if(!pair)return initial;
+ let plan=advance(rule,initial.state,pair.quantity?pair.product+' '+pair.quantity+' pcs':pair.product,clock);
+ if(!plan||plan.invalid||plan.fields.length!==(pair.quantity?2:1))return initial;
  if(pair.country&&plan.state&&countryField(rule.steps[plan.state.index])&&!rule.steps[plan.state.index].mediaId){
   const next=advance(rule,plan.state,pair.country,clock);
   if(next&&!next.invalid&&next.fields.length===3)plan=next;
@@ -136,4 +164,4 @@ function startFromMessage(rule,clock,account,message,lang){
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply};
 }
-module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,canPrefillPurchase};
+module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase};

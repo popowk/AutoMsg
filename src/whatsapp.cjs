@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
-const {purchaseDetails,canPrefillPurchase,startFromMessage}=require('./flows.cjs');
+const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage}=require('./flows.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
@@ -292,8 +292,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(m.purchase_group){
           const group=JSON.parse(m.purchase_group);
           if(!s?.enabled||s.archived||c.paused||rules.decide(m.body,now()).match?.id!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
-          const rule=rules.find(group.ruleId),details=purchaseDetails(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
-          if(!details||check.fields.length!==(details.country?3:2)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
+          const rule=rules.find(group.ruleId),details=purchasePrefill(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
+          if(!details||check.fields.length!==prefillCount(details)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
           prefillInput=group.input;
         }
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput};
@@ -406,10 +406,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       const other=rules.decide(row.body,now());
       if(other.candidates.length||other.match&&other.match.id!==rule.id)break;
       parts.push(row.body);included.push(row);
-      const input=parts.join('\n'),details=purchaseDetails(input);
+      const input=parts.join('\n'),details=purchasePrefill(input);
       if(!details)continue;
       const plan=startFromMessage(rule,now(),s.phone,input,lang);
-      if(plan.fields.length===(details.country?3:2))best={input,rows:[...included]};
+      if(plan.fields.length===prefillCount(details))best={input,rows:[...included],count:plan.fields.length};
+    }
+    // An already queued concrete product may be followed by a count in
+    // the same burst. Wait only once and never beyond the existing deadline.
+    if(best?.count===1&&best.rows.length===following.length&&!burstWaits.has(m.phone)&&burstWaits.size<1000){
+      burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
     }
     if(best){
       const group=JSON.stringify({ruleId:rule.id,input:best.input});
