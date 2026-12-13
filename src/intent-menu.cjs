@@ -1,11 +1,11 @@
 'use strict';
 const {start,advance,startFromMessage,splitProductQuantity}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
+const {localized}=require('./localization.cjs');
 const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
-const label=r=>String(r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
+const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
-// Localize only built-in prompts. Rule labels, user-authored replies and
-// question text remain exactly as configured; no external translation.
+// Built-in prompts and explicitly configured language variants use local text.
 const copy={
  ms:["Helo! Bagaimanakah kami boleh membantu anda?","Sila pilih pilihan yang tersedia.","Antara pilihan ini, yang manakah paling sesuai dengan keperluan anda?","Balas dengan nombor atau nyatakan keperluan anda.","Terima kasih atas gambar tersebut. Bagaimanakah kami boleh membantu?","Terima kasih atas gambar produk. Adakah anda memerlukan sebut harga atau maklumat produk?","Terima kasih atas gambar tersebut. Adakah anda memerlukan sokongan teknikal atau maklumat produk?","Sila nyatakan keperluan anda."],
  id:["Halo! Apa yang bisa kami bantu?","Silakan pilih opsi yang tersedia.","Opsi mana yang paling sesuai dengan kebutuhan Anda?","Balas dengan nomor atau jelaskan kebutuhan Anda.","Terima kasih atas gambarnya. Apa yang bisa kami bantu?","Terima kasih atas foto produk. Apakah Anda memerlukan penawaran harga atau informasi produk?","Terima kasih atas gambarnya. Apakah Anda memerlukan dukungan teknis atau informasi produk?","Silakan jelaskan kebutuhan Anda."],
@@ -30,7 +30,7 @@ function language(message,previous){
  if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico)(?=$|[^\p{L}])/u.test(input))return 'pt';
  if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique)(?=$|[^\p{L}])/u.test(input))return 'fr';
  if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
- if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input))return 'en';
+ if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input)||/(?:^|[^\p{L}])(?:i (?:need|want|would like)|how much|please (?:send|quote|help|provide)|thank you|can you|could you|not working)(?=$|[^\p{L}])/u.test(input))return 'en';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function switchRequest(message){
@@ -40,29 +40,29 @@ function switchRequest(message){
  const m=input.match(prefix);return m?{text:input.slice(m[0].length).trim(),explicit:/^(?:instead|(?:i )?chang(?:ed my mind|e my request)|(?:我)?改)/u.test(input)}:null;
 }
 function eligible(rule,clock){return !!rule&&rule.enabled!==false&&rule.menu!==false&&!special(rule)&&inSchedule(rule.schedule,clock);}
-function directory(matcher,clock,ids=null){
+function directory(matcher,clock,ids=null,lang='en'){
  const seen=new Set(),items=[];
  for(const rule of matcher.menu(clock)){
   if(ids&&!ids.has(rule.id))continue;
-  const name=label(rule),key=norm(name);if(!key||seen.has(key))continue;
+  const name=label(rule,lang),key=norm(name);if(!key||seen.has(key))continue;
   seen.add(key);items.push({id:rule.id,label:name});if(items.length===20)break;
  }
  return items;
 }
 function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
- const ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?directory(matcher,clock,ids):[];
- const items=filtered.length>=2?filtered:directory(matcher,clock);if(!items.length)return null;
- const words=copy[lang]||copy.en,welcome=matcher.welcome(clock),intro=String(welcome?.reply||words[0]).trim().slice(0,1200);
+ const ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?directory(matcher,clock,ids,lang):[];
+ const items=filtered.length>=2?filtered:directory(matcher,clock,null,lang);if(!items.length)return null;
+ const words=copy[lang]||copy.en,welcome=matcher.welcome(clock),intro=String(localized(welcome,lang,'reply')||words[0]).trim().slice(0,1200);
  const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
  const reply=[candidates?words[2]:retry?words[1]:intro,list,words[3]].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- const lang=language(message,valid?state.lang:undefined),change=valid?switchRequest(message):null;
- const continuation=current?advance(current,{...state,lang},message,clock):null;
- const choose=(rule,reason,prefill='')=>{const plan=prefill?startFromMessage(rule,clock,account,prefill):start(rule,clock,account);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
+ const lang=language(message,valid?state.lang:previousLanguage),change=valid?switchRequest(message):null;
+ const continuation=current?advance(current,{...state,previousLang:state.lang,lang},message,clock):null;
+ const choose=(rule,reason,prefill='')=>{const plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
   if(route)return {...route,reason:{kind:'directory'}};
@@ -88,7 +88,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
   if(entry){
    const rule=matcher.find(entry.id);
-   if(eligible(rule,clock)&&label(rule)===entry.label)return choose(rule,{kind:'selection'},state.purchaseDraft||'');
+   if(eligible(rule,clock)&&label(rule,state.lang)===entry.label)return choose(rule,{kind:'selection'},state.purchaseDraft||'');
    return guide(matcher,clock,account,true,null,lang);
   }
   if(n!==null){
@@ -102,7 +102,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const confirmation=waiting&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input.replace(/[?!。！？]+$/u,'').trim());
   return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:message);
  }
- if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
+ if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting,null,lang);
   if(menu){
@@ -130,7 +130,7 @@ function imageTextRoute(matcher,message,options){
 }
 function routeImage(matcher,message,options,category='unknown'){
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
- const {clock=Date.now(),account,state}=options,items=directory(matcher,clock),lang=language(message,state?.account===account&&clock<state.expires?state.lang:undefined),words=copy[lang];
+ const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state?.account===account&&clock<state.expires?state.lang:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];
  const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
@@ -147,10 +147,10 @@ const mediaCopy={
  ar:['شكرًا على رسالتك الصوتية. يرجى توضيح طلبك كتابةً.','شكرًا على الفيديو. يرجى توضيح احتياجك كتابةً.','شكرًا لاتصالك. يرجى إرسال طلبك في رسالة.']
 };
 function callReply(lang){return (mediaCopy[lang]||mediaCopy.en)[2];}
-function routeMedia(matcher,{state=null,clock=Date.now(),account},kind){
- const valid=state&&state.account===account&&clock<state.expires,lang=valid?language('',state.lang):'en',words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
+function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage},kind){
+ const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
  // No transcript: ask for text but do not advance, clear or fill an active flow.
  const reply=words[kind==='audio'?0:1];
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};
+module.exports={language,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};

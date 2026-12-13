@@ -1,5 +1,6 @@
 'use strict';
 const {validateFlow,start}=require('./flows.cjs');
+const {languages,validateLocales,localized,localStep}=require('./localization.cjs');
 const {validateSchedule,active:inSchedule}=require('./reply-policy.cjs');
 const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
 function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().trim(); }
@@ -96,6 +97,8 @@ function validateRules(rules) {
     if(typeof mediaId!=='string'||(mediaId&&!/^[0-9a-f-]{36}$/.test(mediaId))||(mediaId&&r.reply.length>1024))throw Error('附件说明最多 1024 字符');
     ids.add(r.id);
     const rule={...validateFlow(r),schedule:validateSchedule(r.schedule),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,menu:r.menu!==false,enabled:r.enabled !== false};
+    const locales=validateLocales(r.locales,rule);if(locales)rule.locales=locales;
+    for(const lang of languages){const first=start(rule,0,'validation',lang);if(first.mediaId&&first.reply.length>1024)throw Error('多语言首轮附件说明超过 1024 字符');if(rule.completionMediaId&&localized(rule,lang,'completion').length>1024)throw Error('多语言结束附件说明超过 1024 字符');for(const step of rule.steps){const s=localStep(rule,step,lang);if(s.mediaId&&s.question.length+s.choices.join('\n').length+s.choices.length*5>1024)throw Error('多语言问答附件说明超过 1024 字符');}}
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
   });
 }

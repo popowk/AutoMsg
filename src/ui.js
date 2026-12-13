@@ -63,7 +63,8 @@ function downloadBlob(name,blob){const url=URL.createObjectURL(blob),a=element('
 const levelNames={normal:'普通',medium:'中意向',high:'高意向'},stageNames={new:'待跟进',following:'跟进中',won:'已成交',closed:'已关闭'};
 const accountFields={kind:'wa-kind',networkMode:'network-mode',proxyProfile:'network-profile',networkProxy:'network-url',port:['gateway-port','number'],session:'gateway-session',key:'gateway-key',gatewaySecret:'gateway-secret',autoReconnect:['gateway-auto','checked'],label:'wa-label',phone:'wa-phone',version:'wa-version',token:'wa-token',secret:'wa-secret',verifyToken:'wa-verify',enabled:['wa-enabled','checked']};
 const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked']};
-let selectedRuleId='',expandedStep=null,ruleWritePending=false;
+let selectedRuleId='',expandedStep=null,ruleWritePending=false,localeEdit='zh';
+const replyLanguages=[['en','English'],['zh','中文'],['ms','Bahasa Melayu'],['id','Bahasa Indonesia'],['vi','Tiếng Việt'],['es','Español'],['fr','Français'],['pt','Português'],['ar','العربية']];
 const modeNames={contains:'任一关键词',all:'全部关键词',exact:'完全匹配',welcome:'目录欢迎语',fallback:'默认回复'};
 function matchingRules(){const q=$('rule-search').value.trim().toLowerCase();return rules.filter(r=>!q||[r.intent,...r.keywords].some(v=>String(v).toLowerCase().includes(q)));}
 let ruleListFingerprint='';
@@ -112,9 +113,9 @@ function render(){
       if(step.type==='choice')step.branches??=[];
       if(expandedStep===step){
       mediaField(block,'步骤附件',step.mediaId,v=>step.mediaId=v);
-      field(block,'采集字段',step.field,v=>{step.field=v;heading.textContent=(j+1)+'. '+(v||'未命名步骤');});
+      field(block,'采集字段',step.field,v=>{const old=step.field;for(const l of Object.values(r.locales||{}))for(const s of l.steps||[])if(s.field===old)s.field=v;step.field=v;heading.textContent=(j+1)+'. '+(v||'未命名步骤');});
       const question=field(block,'提问内容',step.question,v=>{step.question=v;heading.title=v;},'textarea');question.rows=2;question.parentElement.classList.add('wide');
-      selectField(block,'回答类型',[['text','文本'],['number','正整数'],['choice','选择题']],step.type,v=>{step.type=v;if(v!=='choice')step.branches=[];render();});
+      selectField(block,'回答类型',[['text','文本'],['number','正整数'],['choice','选择题']],step.type,v=>{step.type=v;if(v!=='choice'){step.branches=[];for(const l of Object.values(r.locales||{}))for(const s of l.steps||[])if(s.field===step.field)delete s.choices;}render();});
       if(step.type==='choice'){
         field(block,'选项（逗号分隔）',(step.choices||[]).join(', '),v=>step.choices=splitWords(v));
         for(const [k,b] of step.branches.entries()){
@@ -124,12 +125,32 @@ function render(){
         block.append(button('添加条件跳转',change(()=>step.branches.push({answer:'',target:'@end'}))));
       }
       }
-      stepHead.append(button('删除',()=>{if(confirm('删除此问答步骤？')){r.steps.splice(j,1);dirty=true;render();}},{cls:'rule-delete'}));steps.append(block);
+      stepHead.append(button('删除',()=>{if(confirm('删除此问答步骤？')){for(const l of Object.values(r.locales||{}))if(l.steps)l.steps=l.steps.filter(s=>s.field!==step.field);r.steps.splice(j,1);dirty=true;render();}},{cls:'rule-delete'}));steps.append(block);
     });
     steps.append(button('+ 添加问答步骤',change(()=>{const step={field:'',question:'',type:'text',choices:[]};r.steps.push(step);expandedStep=step;})));editor.append(steps);
     const finish=ruleGroup(editor,'流程结束');
     const handoff=field(finish,'完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');handoff.parentElement.classList.add('toggle');
     if(r.steps.length){const completion=field(finish,'结束话术',r.completion||'',v=>r.completion=v,'textarea');completion.rows=2;completion.parentElement.classList.add('wide');mediaField(finish,'结束附件',r.completionMediaId,v=>r.completionMediaId=v);}
+    const localization=element('details','','rule-advanced');localization.append(element('summary','多语言话术'));editor.append(localization);
+    const localeGroup=ruleGroup(localization,'按客户语言自动回复');
+    const picker=options(element('select'),replyLanguages,localeEdit);labeled(localeGroup,'编辑语言',picker);
+    const form=element('div','','stack wide');localeGroup.append(form);
+    function localizedEditor(){
+      form.replaceChildren();const lang=localeEdit;
+      const current=()=>r.locales?.[lang]||{};
+      const put=(key,value)=>{r.locales??={};r.locales[lang]??={};r.locales[lang][key]=value;};
+      field(form,'目录名称',current().label||'',v=>put('label',v)).placeholder=r.intent;
+      const translated=field(form,'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
+      if(r.steps.length){const completion=field(form,'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
+      for(const step of r.steps.filter(s=>s.field)){
+        const read=()=>current().steps?.find(s=>s.field===step.field)||{};
+        const update=(key,value)=>{r.locales??={};const l=r.locales[lang]??={};l.steps??=[];let entry=l.steps.find(s=>s.field===step.field);if(!entry){entry={field:step.field};l.steps.push(entry);}entry[key]=value;};
+        const q=field(form,step.field+' · 提问',read().question||'',v=>update('question',v),'textarea');q.rows=2;q.placeholder=step.question;q.parentElement.classList.add('wide');
+        if(step.type==='choice'){const c=field(form,step.field+' · 选项（每行一个，顺序不变）',(read().choices||[]).join('\n'),v=>update('choices',v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)),'textarea');c.rows=3;c.placeholder=(step.choices||[]).join('\n');c.parentElement.classList.add('wide');}
+      }
+      form.append(button('清除该语言话术',()=>{if(r.locales?.[lang]){delete r.locales[lang];markRulesDirty();localizedEditor();}}));
+    }
+    picker.onchange=()=>{localeEdit=picker.value;localizedEditor();};localizedEditor();
     panel.append(editor);$('rules').append(panel);
 }
 $('rules').addEventListener('input',renderRuleList);
