@@ -62,5 +62,27 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             cleanup.release_plan(rows, "v1.2.9")
 
+    def test_artifact_cleanup_only_completed_owned_old_builds(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+        a = {"id": 1, "name": "mac-lite-build", "expired": False,
+             "created_at": "2026-12-11T00:00:00Z",
+             "workflow_run": {"id": 2, "repository_id": 7, "head_repository_id": 7, "head_sha": "old"}}
+        run = {"id": 2, "head_sha": "old", "repository": {"id": 7},
+               "head_repository": {"id": 7}, "path": ".github/workflows/build.yml",
+               "status": "completed", "conclusion": "success", "updated_at": "2026-12-11T01:00:00Z"}
+        check = lambda artifact=a, job=run, protected=set(): cleanup.artifact_eligible(artifact, job, 7, protected, now)
+        self.assertTrue(check())
+        self.assertFalse(check(protected={"old"}))
+        self.assertFalse(check(artifact={**a, "name": "unknown"}))
+        self.assertFalse(check(artifact={**a, "workflow_run": {**a["workflow_run"], "head_repository_id": 8}}))
+        self.assertFalse(check(job={**run, "status": "in_progress"}))
+        self.assertFalse(check(job={**run, "path": ".github/workflows/other.yml"}))
+        self.assertFalse(check(job={**run, "updated_at": "2026-12-13T01:00:00Z"}))
+        recent = {**run, "updated_at": "2026-12-12T01:00:00Z"}
+        self.assertTrue(check(job=recent))
+        self.assertFalse(check(job={**recent, "conclusion": "failure"}))
+        self.assertTrue(check(job={**run, "conclusion": "failure"}))
+
 if __name__ == "__main__":
     unittest.main()
