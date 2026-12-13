@@ -343,7 +343,9 @@ async function readInbox(flight){
 
 }
 function renderCollectedFields(customer){
- const box=$('collected-fields');box.replaceChildren();
+ const box=$('collected-fields'),fingerprint=JSON.stringify([customer.intent,customer.fields,customer.completed]);
+ if(box.collectedFingerprint===fingerprint)return;
+ box.collectedFingerprint=fingerprint;box.replaceChildren();
  let fields=[];try{fields=JSON.parse(customer.fields||'[]');}catch{}
  const valid=Array.isArray(fields)?fields.filter(x=>x&&typeof x.field==='string'&&typeof x.value==='string').slice(0,20):[];
  box.hidden=!valid.length&&!customer.intent;
@@ -367,9 +369,9 @@ async function loadConversation(){
  const pending=[...manualPendingIds].join(',');
  const data=await api('conversation',undefined,{phone,compact:'1',...(pending?{pending}:{})},current);if(!stillCurrent())return;
  for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current',String(b.dataset.phone===phone));
- $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',replyLanguages.find(([code])=>code===data.customer.language)?.[1],originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
+ $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;if($('messages').childElementCount)$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',replyLanguages.find(([code])=>code===data.customer.language)?.[1],originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
  renderCollectedFields(data.customer);
- if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-save-state').textContent='';$('profile-tags').value=JSON.parse(data.customer.tags||'[]').join(', ');$('profile-owner').value=data.customer.owner||'';$('profile-note').value=data.customer.note||'';$('profile-stage').value=data.customer.stage||'new';}
+ if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-save-state').textContent='';for(const [id,value] of [['profile-tags',JSON.parse(data.customer.tags||'[]').join(', ')],['profile-owner',data.customer.owner||''],['profile-note',data.customer.note||''],['profile-stage',data.customer.stage||'new']])if($(id).value!==value)$(id).value=value;}
  const fingerprint=JSON.stringify([current,phone,data.inbound.map(({unread,...m})=>m),data.outgoing]);
  if(chatFingerprint!==fingerprint){chatFingerprint=fingerprint;
  const history=$('chat-history'),atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;history.replaceChildren();const items=[];

@@ -232,3 +232,11 @@ test('new account revision starts a fresh inbox read and old flight cannot clear
  controls['customer-search'].value='changed';requests[2].resolve({});await c;
  assert.equal(h.flight(),undefined);assert.equal(h.scheduled(),1);
 });
+
+test('unchanged collected customer fields do not rebuild their DOM',()=>{
+ const code=extract('function renderCollectedFields(customer){','function conversationDecision(');
+ let redraws=0;const box={replaceChildren(){redraws++;},hidden:false};
+ const render=new Function('$',code+';return renderCollectedFields;')(()=>box);
+ render({fields:'[]'});render({fields:'[]'});assert.equal(redraws,1);
+ render({fields:'[]',completed:1});assert.equal(redraws,2);
+});

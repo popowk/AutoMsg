@@ -224,3 +224,22 @@ test('manual attachment downloads are bounded and release reservations after fai
   await Promise.allSettled(pending);assert.equal(s.idle(),true);
  }finally{for(const r of releases)r.resolve({data:Buffer.from('video')});await Promise.allSettled(pending);s.close();}
 });
+
+test('idle maintenance releases cold reception services without removing customer history or delayed work',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-evict-'));let time=Date.now();
+ let config={rules:[],accounts:[{phone:'12345',kind:'cloud',enabled:false,token:'a',secret:'s',verifyToken:'v',version:'v25.0',rules:[]}]};
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,now:()=>time});
+ try{
+  const first=accounts.service('12345');
+  first.enqueue([{id:'m1',from:'123456789',name:'Customer',text:'hello',timestamp:Date.now()}]);
+  assert.equal(first.canEvict(),true);
+  accounts.cleanup();assert.equal(accounts.service('12345'),first);
+  time+=16*60000;accounts.cleanup();const reopened=accounts.service('12345');
+  assert.notEqual(reopened,first);assert.equal(reopened.summary().messages[0].id,'m1');
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('reception with queued native messages or deferred notification is not evictable',()=>{
+ const {createReception}=require('../src/whatsapp.cjs');
+ const s=createReception({file:':memory:',getSettings:()=>({kind:'native',nativeReady:()=>false}),getRules:()=>[]});
+ try{s.enqueue([{id:'pending',from:'123456789',name:'Customer',text:'hi',timestamp:Date.now()}]);assert.equal(s.idle(),true);assert.equal(s.canEvict(),false);}finally{s.close();}
+});
