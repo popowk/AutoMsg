@@ -106,3 +106,5 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .upload-bar{padding:10px}.upload-hint{margin:4px 0 10px}
 .rule-editor-body{gap:10px}.rule-group{padding:10px}.rule-test{margin-top:12px}
 @media(max-width:760px){:root{--panel-pad:12px;--panel-gap:10px}[data-panel]{margin-top:12px}.settings-card .settings-actions button,.account-form-footer .settings-actions button{min-height:36px}.top-actions{flex:1;justify-content:flex-end}.header-account{flex:0 1 auto}.header-account select{min-width:0;max-width:100%}}
+
+.rule-editor-body .rule-advanced{min-width:0}.rule-editor-body .rule-advanced>summary{font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}.rule-editor-body .rule-advanced .rule-group{padding:8px 0}.flow-node select{min-width:0;max-width:100%}.step-heading button:disabled{cursor:not-allowed}
