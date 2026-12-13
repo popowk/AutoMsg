@@ -1,4 +1,4 @@
-"""Only prune complete AutoMsg releases; never remove unknown tags or unmerged branches."""
+"""Prune managed releases, verified superseded branches and obsolete build outputs."""
 import json, os, re, subprocess, urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -51,6 +51,27 @@ def release_plan(releases, current_tag, latest_tag=None):
     keep.update(r["tag_name"] for r in candidates if version(r["tag_name"]) >= version(current_tag))
     return [r["tag_name"] for r in candidates if r["tag_name"] not in keep], incomplete
 
+# Reviewed supersessions: old PR number, exact closed head, replacement PRs.
+# Never infer permission to delete from editable PR descriptions.
+SUPERSEDED = {
+    33: ("f45c2b4706d4508ede55f1a1cb92a2ec7342e428", (34,)),
+    37: ("c62428bc653a4f5ba0eff4bf7db867ba370291c9", (39,)),
+    48: ("13b1aacb74b47a4b14f5a8e3e7094ee9c107e8a2", (50, 51)),
+    58: ("f83465a7e7a4359cfaa140dfc903cea2efcb9e7a", (62,)),
+    60: ("3764a4074b858e18f9848f88fe1e5300f82248ae", (62,)),
+    68: ("6abb3b24271ef39b5cdcd1c3de16c6e0d5b553a3", (71,)),
+    69: ("132fc0963d55fc39ef1b3d299564f9b28ada59ab", (71,)),
+    70: ("fcbc80c20ebc53e6ea76644243f3725c59bb63cb", (71,)),
+    72: ("005ee5f6103cebcc698b768b40f373daad810ed1", (81,)),
+    73: ("17b0df217817a0bc1383ce67a8afeaf93464c314", (81,)),
+    74: ("134a61ab75fa173ff16d36eebc25c4ad460447a3", (81,)),
+    75: ("20457f393139b8465b972b35fe82ed5c2501f22e", (81,)),
+    76: ("43bcda58620265cffb11580ea028f64240c8cd3c", (81,)),
+    78: ("33c5665c6c91ac1de2e1370588b8e5be76ebd3d4", (81,)),
+    114: ("051b12a89810e610330a72f1f5afde24a6308a33", (116,)),
+    115: ("4395599d90df1993bee59e75fd15a0f70abf6a18", (116,)),
+}
+
 def main():
     releases = pages("releases?per_page=100")
     stable = any(owned(r) and not r["prerelease"] for r in releases)
@@ -83,7 +104,7 @@ def main():
         live = pages("pulls?state=open&head=" + urllib.parse.quote(REPO.split("/")[0] + ":" + name, safe="") + "&per_page=100")
         if any(same_head(p, name) for p in live):
             continue
-        print("Remove merged development branch:", name, flush=True)
+        print("Remove merged or verified superseded development branch:", name, flush=True)
         gh("api","-X","DELETE",f"repos/{REPO}/git/refs/heads/{urllib.parse.quote(name,safe='/')}")
 
 def same_head(pr, name):
@@ -98,9 +119,24 @@ def removable_branch(branch, merged, opened):
         return False
     # Exact tested/merged commit only, including squash merges. Never delete
     # a branch that acquired additional commits after its PR was merged.
-    return any(p.get("merged_at") and same_head(p, name)
-               and p["head"]["sha"] == branch["commit"]["sha"]
-               for p in merged)
+    sha = branch["commit"]["sha"]
+    if any(p.get("merged_at") and same_head(p, name)
+           and p["head"]["sha"] == sha for p in merged):
+        return True
+    by_number = {p.get("number"): p for p in merged}
+    for number, (old_sha, replacements) in SUPERSEDED.items():
+        old = by_number.get(number, {})
+        if sha != old_sha or not same_head(old, name) or old["head"]["sha"] != sha or old.get("state") != "closed":
+            continue
+        def verified(n):
+            p = by_number.get(n, {})
+            base = p.get("base") or {}
+            return (p.get("state") == "closed" and bool(p.get("merged_at"))
+                    and base.get("ref") == "main" and (base.get("repo") or {}).get("full_name") == REPO
+                    and (p.get("head", {}).get("repo") or {}).get("full_name") == REPO)
+        if all(verified(n) for n in replacements):
+            return True
+    return False
 # Historical build artifacts are not release assets. Only known build output
 # names from this repository's completed build.yml runs are eligible.
 BUILD_ARTIFACTS = {"dependency-lock", "mac-lite-build", "win-lite-build",
@@ -129,7 +165,10 @@ def artifact_eligible(artifact, run, repo_id, protected, now):
         age = now - max(created, updated)
     except (KeyError, TypeError, ValueError):
         return False
-    return age >= timedelta(hours=24 if conclusion == "success" else 48)
+    # Completed successful builds are disposable once their commit is
+    # no longer a release, main, or open PR head. Failed jobs retain a
+    # short diagnostic window; workflow logs themselves are not removed.
+    return age >= timedelta(hours=0 if conclusion == "success" else 48)
 
 def cleanup_artifacts():
     repo_id = json.loads(gh("api", f"repos/{REPO}"))["id"]
@@ -161,11 +200,6 @@ def cleanup_artifacts():
                 and source.get("repository_id") == repo_id
                 and source.get("head_repository_id") == repo_id
                 and source.get("head_sha") not in protected and source.get("id")):
-            try:
-                if now - datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")) < timedelta(hours=24):
-                    continue
-            except (KeyError, TypeError, ValueError):
-                continue
             groups.setdefault(source["id"], []).append(a)
     for run_id, artifacts in groups.items():
         try:
@@ -179,6 +213,12 @@ def cleanup_artifacts():
             if live.get("run_attempt") != run.get("run_attempt") or live.get("status") != "completed":
                 continue
             live_protected = protected | {api("branches/main")["commit"]["sha"]}
+            # A branch can be reopened or reused while cleanup is running.
+            branch = live.get("head_branch")
+            if branch and branch != "main":
+                live_prs = pages("pulls?state=open&head=" + urllib.parse.quote(REPO.split("/")[0] + ":" + branch, safe="") + "&per_page=100")
+                if any(same_head(pr, branch) for pr in live_prs):
+                    continue
             for a in eligible:
                 if not artifact_eligible(a, live, repo_id, live_protected, now):
                     continue
