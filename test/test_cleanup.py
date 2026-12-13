@@ -33,6 +33,19 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(cleanup.removable_branch(branch(protected=True), [pr()], []))
         self.assertFalse(cleanup.removable_branch(branch(), [pr(repo="fork/repo")], []))
 
+    def test_reviewed_superseded_branch_requires_exact_head_and_all_merged_replacements(self):
+        old = {**pr("automsg/example", sha="old", merged=False), "number": 5, "state": "closed"}
+        replacement = {**pr("automsg/new"), "number": 6, "state": "closed",
+                       "base": {"ref": "main", "repo": {"full_name": "owner/repo"}}}
+        replacement2 = {**replacement, "number": 7}
+        with patch.object(cleanup, "SUPERSEDED", {5: ("old", (6, 7))}):
+            self.assertTrue(cleanup.removable_branch(branch(sha="old"), [old, replacement, replacement2], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="new"), [old, replacement, replacement2], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement, {**replacement2, "merged_at": None}], []))
+            self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement, replacement2], [pr(merged=False)]))
+            self.assertFalse(cleanup.removable_branch(branch(sha="old"), [old, replacement, {**replacement2, "base": {"ref": "other", "repo": {"full_name": "owner/repo"}}}], []))
+
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,
@@ -78,7 +91,8 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(check(artifact={**a, "workflow_run": {**a["workflow_run"], "head_repository_id": 8}}))
         self.assertFalse(check(job={**run, "status": "in_progress"}))
         self.assertFalse(check(job={**run, "path": ".github/workflows/other.yml"}))
-        self.assertFalse(check(job={**run, "updated_at": "2026-12-13T01:00:00Z"}))
+        self.assertTrue(check(job={**run, "updated_at": "2026-12-13T01:00:00Z"}))
+        self.assertFalse(check(job={**run, "updated_at": "2026-12-14T01:00:00Z"}))
         recent = {**run, "updated_at": "2026-12-12T01:00:00Z"}
         self.assertTrue(check(job=recent))
         self.assertFalse(check(job={**recent, "conclusion": "failure"}))
