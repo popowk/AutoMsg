@@ -1,8 +1,13 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-// Only explicitly known declaration-only packages. Do not remove runtime JS,
-// native binaries, maps, JSON schemas, package manifests or license notices.
+// Standalone Lite runs JavaScript, not a TypeScript compiler. Keep this
+// list explicit and pin runtime package versions to the audited lock graph.
+// Never remove runtime JS, JS source maps, native binaries, schemas or notices.
 const packages=['@types/node','undici-types'];
+const runtimeDeclarations=new Map([
+ ['protococktail','3.1058448691.0'],['lru-cache','11.6.0'],['protobufjs','7.6.6'],
+ ['baileys','7.2.0'],['baileys-core','0.6.1'],['undici','7.28.0'],['pino','9.14.0']
+]);
 function trim(app){
  const base=path.join(app,'node_modules');let bytes=0,files=0;
  if(!fs.existsSync(base)||!fs.lstatSync(base).isDirectory()||fs.lstatSync(base).isSymbolicLink())throw Error('Production dependency directory missing');
@@ -11,15 +16,21 @@ function trim(app){
    const file=path.join(dir,name),st=fs.lstatSync(file);
    if(st.isSymbolicLink())continue;
    if(st.isDirectory()){if(name!=='node_modules')walk(file);continue;}
-   if(st.isFile()&&/\.d\.(?:ts|mts|cts)$/.test(name)){fs.unlinkSync(file);bytes+=st.size;files++;}
+   if(st.isFile()&&/\.d\.(?:ts|mts|cts)(?:\.map)?$/.test(name)){fs.unlinkSync(file);bytes+=st.size;files++;}
   }
  }
- for(const name of packages){
+ for(const name of [...packages,...runtimeDeclarations.keys()]){
   const parts=name.split('/');let dir=base,valid=true;
   for(const part of parts){dir=path.join(dir,part);if(!fs.existsSync(dir)){valid=false;break;}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()){valid=false;break;}}
   if(!valid)continue;
-  const manifest=JSON.parse(fs.readFileSync(path.join(dir,'package.json'),'utf8'));
-  if(manifest.name!==name||manifest.main||manifest.module||manifest.bin||manifest.exports)continue;
+  const manifestFile=path.join(dir,'package.json');
+  if(!fs.existsSync(manifestFile))continue;
+  const st=fs.lstatSync(manifestFile);if(!st.isFile()||st.isSymbolicLink())continue;
+  const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+  if(manifest.name!==name)continue;
+  if(runtimeDeclarations.has(name)){
+   if(manifest.version!==runtimeDeclarations.get(name))continue;
+  }else if(manifest.main||manifest.module||manifest.bin||manifest.exports)continue;
   walk(dir);
  }
  return {files,bytes};
