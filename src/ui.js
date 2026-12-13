@@ -428,14 +428,16 @@ $('vision-form').onsubmit=action(async()=>{
  const payload=getFields(visionFields);form.inert=true;
  try{renderVision(await globalApi('vision',payload));$('error').textContent='已保存';}finally{form.inert=false;}
 });
-$('vision-test').onclick=action(async()=>{
+async function checkVision(kind){
  const form=$('vision-form');if(form.inert)return;
- const payload=getFields(visionFields);form.inert=true;$('vision-status').textContent='正在测试识别接口…';
- try{const result=await globalApi('vision-test',payload);$('vision-status').textContent='连接成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
- catch(e){$('vision-status').textContent='连接失败';throw e;}finally{form.inert=false;}
-});
+ const payload=getFields(visionFields),label=kind==='video'?'视频':'图片',auth=authRevision;form.inert=true;$('vision-status').textContent='正在测试'+label+'…';
+ try{const result=await globalApi('vision-test',{...payload,testKind:kind});if(auth===authRevision)$('vision-status').textContent=label+'测试成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
+ catch(e){if(auth===authRevision)$('vision-status').textContent=label+'测试失败';throw e;}finally{form.inert=false;}
+}
+$('vision-test').onclick=action(()=>checkVision('image'));
+$('vision-test-video').onclick=action(()=>checkVision('video'));
 $('vision-clear').onclick=action(async()=>{
- const form=$('vision-form');if(form.inert||!confirm('清除图片识别配置并停用？'))return;form.inert=true;
+ const form=$('vision-form');if(form.inert||!confirm('清除视觉识别配置并停用？'))return;form.inert=true;
  try{renderVision(await globalApi('vision',{clear:true}));}finally{form.inert=false;}
 });
 function tab(name){

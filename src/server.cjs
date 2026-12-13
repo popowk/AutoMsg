@@ -255,8 +255,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='GET'&&route==='/api/vision')return ok(publicVision(config.vision));
       if(method==='POST'&&route==='/api/vision-test'){
-        const settings=validateVision({...await body(req),enabled:true},config.vision||{});
-        try{return ok(await testVision(settings));}catch{return json(res,400,{error:'图片识别接口测试失败，请核对地址、视觉模型、密钥及网络'});}
+        const input=await body(req),kind=input.testKind??'image';
+        if(!['image','video'].includes(kind))return json(res,400,{error:'识别测试类型无效'});
+        const settings=validateVision({...input,enabled:true},config.vision||{});
+        try{return ok(await testVision(settings,globalThis.fetch,kind));}catch{return json(res,400,{error:kind==='video'?'视频识别测试失败，请确认模型支持 video_url 与 MP4，并核对接口、密钥及网络':'图片识别接口测试失败，请核对地址、视觉模型、密钥及网络'});}
       }
       if(method==='POST'&&route==='/api/vision'){
         const next=validateVision(await body(req),config.vision||{});save({...config,vision:next});return ok(publicVision(next));
