@@ -31,6 +31,12 @@ test('DingTalk settings preserve secrets without exposing them and restrict sign
  assert.equal(publicNotification(settings).signed,true);
  assert.equal(publicNotification(settings).url,undefined);assert.equal(publicNotification(settings).secret,undefined);
  assert.equal(validateNotification({enabled:true,format:'dingtalk'},settings).secret,secret);
+ assert.equal(validateNotification({enabled:true,format:'dingtalk',url},settings).secret,secret);
+ const newUrl='https://oapi.dingtalk.com/robot/send?access_token=new';
+ const changed=validateNotification({enabled:true,format:'dingtalk',url:newUrl},settings);
+ assert.equal(changed.secret,'');assert.equal(new URL(signedURL(changed)).searchParams.has('sign'),false);
+ assert.equal(validateNotification({enabled:true,format:'dingtalk',url:newUrl,secret:'SEC_new_secret'},settings).secret,'SEC_new_secret');
+ assert.equal(validateNotification({enabled:true,format:'dingtalk',url:newUrl,secret:'SEC_new_secret',clearSecret:true},settings).secret,'');
  assert.equal(validateNotification({enabled:true,format:'dingtalk',clearSecret:true},settings).secret,'');
  assert.equal(validateNotification({enabled:false,format:'dingtalk',clear:true},settings).url,'');
  assert.throws(()=>validateNotification({enabled:true,format:'dingtalk',url:'https://example.test/robot/send?access_token=fake',secret}));

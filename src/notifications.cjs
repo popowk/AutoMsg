@@ -14,7 +14,10 @@ function validateNotification(input,previous={}){
  let url=input.clear===true?'':String(input.url||previous.url||'').trim();
  if(url){const target=new URL(url);if(target.protocol!=='https:'||target.username||target.password||target.hash||url.length>4096)throw Error('请输入 HTTPS Webhook 地址');if(format==='dingtalk')url=dingURL(url).href;}
  if(enabled&&!url)throw Error('启用通知前请填写 Webhook');
- const secret=format!=='dingtalk'||input.clear===true||input.clearSecret===true?'':String(input.secret||previous.secret||'').trim();
+ // A saved signing key belongs to its original robot, not every future URL.
+ let sameRobot=false;
+ if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
+ const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
  return {enabled,url,format,secret,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }

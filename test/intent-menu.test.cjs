@@ -147,3 +147,19 @@ test('standalone intent keyword confirms the purchase draft without overriding n
  const next=routeIntent(m,'price for 4MP',{state:draft,clock,account});assert.equal(next.plan.done,false);assert.deepEqual(next.plan.fields,[]);
  const other=routeIntent(m,'warranty',{state:draft,clock,account});assert.equal(other.rule.id,'support');assert.deepEqual(other.plan.fields,[]);
 });
+
+test('same configured question or completion text can advance distinct steps without disabling duplicate protection',async()=>{
+ const repeated=validateRules([{...purchase,reply:'',steps:[{field:'First',type:'text',question:'Please specify.'},{field:'Second',type:'text',question:'Please specify.'}],completion:'Please specify.'}]);
+ const calls=[],phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>repeated});
+ try{
+  for(const [index,text] of ['buy','first answer','second answer'].entries()){
+   const msg={id:'same-question'+index,from:phone,name:'Customer',text,timestamp:clock};
+   s.enqueue([msg,msg]);for(let k=0;k<100&&!s.idle();k++)await new Promise(r=>setImmediate(r));
+   assert.equal(s.idle(),true);
+  }
+  assert.deepEqual(calls,['Please specify.','Please specify.','Please specify.']);
+  const c=s.conversation(phone,true).customer;assert.equal(c.completed,1);assert.equal(c.paused,1);
+  assert.deepEqual(JSON.parse(c.fields),[{field:'First',value:'first answer'},{field:'Second',value:'second answer'}]);
+ }finally{s.close();}
+});
