@@ -117,3 +117,19 @@ test('video visual hints remain separate from customer text and never replace ca
   s.enqueue([msg('speech','222333444')]);await settle();assert.deepEqual(uploads,[config.url,speech.url]);assert.equal(s.conversation('222333444').inbound[0].body,'price');
  }finally{s.close();}
 });
+
+test('video connectivity test sends only a synthetic MP4 and does not change saved settings',async()=>{
+ const settings={...config,enabled:false,video:false};
+ let calls=0;
+ const result=await testVision(settings,async(url,opt)=>{
+  calls++;assert.equal(url,config.url);assert.equal(opt.redirect,'error');
+  const part=JSON.parse(opt.body).messages[1].content[1];assert.equal(part.type,'video_url');
+  const bytes=Buffer.from(part.video_url.url.split(',')[1],'base64');
+  assert.equal(bytes.length,902);assert.equal(bytes.toString('ascii',4,8),'ftyp');
+  assert.ok(bytes.includes(Buffer.from('moov')));assert.ok(bytes.includes(Buffer.from('mdat')));
+  return answer('unknown','blue frame','');
+ },'video');
+ assert.equal(result.ok,true);assert.equal(calls,1);assert.equal(settings.enabled,false);assert.equal(settings.video,false);
+ await assert.rejects(testVision(settings,async()=>new Response('unsupported',{status:400}),'video'),/视频识别接口请求失败/);
+ await assert.rejects(testVision(settings,async()=>{throw Error('unexpected request');},'audio'),/类型无效/);
+});

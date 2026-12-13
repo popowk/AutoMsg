@@ -43,18 +43,27 @@ async function classify(s,part,kind,fetchImpl){
   {role:'user',content:[{type:'text',text:'Classify the visible '+kind+' content.'},part]}
  ]};
  const res=await fetchImpl(s.url,{method:'POST',headers:{'Content-Type':'application/json',...(s.key?{Authorization:'Bearer '+s.key}:{})},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(45000)});
- if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error('图片识别接口请求失败');}
+ if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error(kind==='video'?'视频识别接口请求失败':'图片识别接口请求失败');}
  const chunks=[];let size=0;
- for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('图片识别响应过大');chunks.push(Buffer.from(chunk));}
+ for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('视觉识别响应过大');chunks.push(Buffer.from(chunk));}
  const response=JSON.parse(Buffer.concat(chunks).toString('utf8')),content=response?.choices?.[0]?.message?.content;
- if(typeof content!=='string')throw Error('图片识别响应格式无效');
+ if(typeof content!=='string')throw Error('视觉识别响应格式无效');
  const result=JSON.parse(content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));
- if(!result||!categories.has(result.category)||typeof result.description!=='string'||typeof result.model!=='string')throw Error('图片识别结果无效');
+ if(!result||!categories.has(result.category)||typeof result.description!=='string'||typeof result.model!=='string')throw Error('视觉识别结果无效');
  const clean=(v,n)=>v.replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,n);
  return {category:result.category,model:clean(result.model,120),description:clean(result.description,400)};
 }
 const withVisionSlot=withSpeechSlot;
-async function testVision(settings,fetchImpl=globalThis.fetch){
+// Synthetic 64x64 blue H.264 clip (1 second, no audio), generated offline.
+// No customer footage or external sample URL is needed.
+const TEST_VIDEO='AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMpbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlR0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHMbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABd21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATdzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraEJsBEAAAAwAQAAADAEDxImoBAARozg/IAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAAWgAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAIAACAAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAAAAAAAAIAAAAjAAAACgAAABRzdGNvAAAAAAAAAAEAAANZAAAAYXVkdGEAAABZbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAsaWxzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2MS43LjEwMwAAAAhmcmVlAAAANW1kYXQAAAAfZYiEOhGKAAIxccAAQ8o4AAgFycnJ1111111111114AAAAAZBmiAXoIw=';
+async function testVision(settings,fetchImpl=globalThis.fetch,kind='image'){
+ if(kind==='video'){
+  const start=Date.now(),data=Buffer.from(TEST_VIDEO,'base64');
+  await withVisionSlot(()=>classifyVideo({...settings,enabled:true,video:true},{data},fetchImpl));
+  return {ok:true,elapsedMs:Date.now()-start};
+ }
+ if(kind!=='image')throw Error('识别测试类型无效');
  // A synthetic tiny PNG: never send actual customer data for a connection test.
  const data=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=','base64'),start=Date.now();
  await withVisionSlot(()=>classifyImage({...settings,enabled:true},{data},fetchImpl));return {ok:true,elapsedMs:Date.now()-start};
