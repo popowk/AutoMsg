@@ -72,6 +72,18 @@ SUPERSEDED = {
     115: ("4395599d90df1993bee59e75fd15a0f70abf6a18", (116,)),
 }
 
+# Each reviewed branch was advanced by exactly one commit after its
+# original PR was merged. #19 supersedes the experimental statistics plans
+# and parity fixes; #41/#118 retire Electron, #117 retains package smoke tests.
+# Pin both the original merged PR head and the inspected advanced tip.
+REVIEWED_ADVANCED = {
+    8: ("d3f57433ad0c2c730140671bb178414811d8eb52", "c1e182d0fff0e0997c426859d2bab3cac91b7b88", (41, 117, 118)),
+    15: ("b2c236d8d8693e5b404cbb911a59347cdb7b216a", "8ab4506c7604b05a6170e886e955f26857c35004", (19,)),
+    16: ("2eecbb90cfa421ae4a16df61714083305ded222f", "654699f5c811249de7b5b1781759c37aa3e368de", (19,)),
+    17: ("532649d2e25651dddb5c68bc68ef9ad6403b6799", "4c5a8117849a980126989a2b246fe52b25e7cba9", (19,)),
+    18: ("b22e5135a81fc37d8fb184cc044255a8ac4c153f", "77f09a763564d50318e5fff30fac94ce391e26fd", (19,)),
+}
+
 def main():
     releases = pages("releases?per_page=100")
     stable = any(owned(r) and not r["prerelease"] for r in releases)
@@ -124,16 +136,21 @@ def removable_branch(branch, merged, opened):
            and p["head"]["sha"] == sha for p in merged):
         return True
     by_number = {p.get("number"): p for p in merged}
+    def verified(n):
+        p = by_number.get(n, {})
+        base = p.get("base") or {}
+        return (p.get("state") == "closed" and bool(p.get("merged_at"))
+                and base.get("ref") == "main" and (base.get("repo") or {}).get("full_name") == REPO
+                and (p.get("head", {}).get("repo") or {}).get("full_name") == REPO)
+    for number, (original, tip, replacements) in REVIEWED_ADVANCED.items():
+        old = by_number.get(number, {})
+        if (sha == tip and same_head(old, name) and verified(number)
+                and old["head"]["sha"] == original and all(verified(n) for n in replacements)):
+            return True
     for number, (old_sha, replacements) in SUPERSEDED.items():
         old = by_number.get(number, {})
         if sha != old_sha or not same_head(old, name) or old["head"]["sha"] != sha or old.get("state") != "closed":
             continue
-        def verified(n):
-            p = by_number.get(n, {})
-            base = p.get("base") or {}
-            return (p.get("state") == "closed" and bool(p.get("merged_at"))
-                    and base.get("ref") == "main" and (base.get("repo") or {}).get("full_name") == REPO
-                    and (p.get("head", {}).get("repo") or {}).get("full_name") == REPO)
         if all(verified(n) for n in replacements):
             return True
     return False
@@ -165,15 +182,17 @@ def artifact_eligible(artifact, run, repo_id, protected, now):
         age = now - max(created, updated)
     except (KeyError, TypeError, ValueError):
         return False
-    # Completed successful builds are disposable once their commit is
-    # no longer a release, main, or open PR head. Failed jobs retain a
-    # short diagnostic window; workflow logs themselves are not removed.
-    return age >= timedelta(hours=0 if conclusion == "success" else 48)
+    # Completed obsolete builds (including failed/cancelled attempts)
+    # are disposable once no release, live branch or open PR references
+    # their commit. Workflow logs remain available for diagnosis.
+    return age >= timedelta(0)
 
 def cleanup_artifacts():
     repo_id = json.loads(gh("api", f"repos/{REPO}"))["id"]
     releases = pages("releases?per_page=100")
-    protected = {api("branches/main")["commit"]["sha"]}
+    # Protect all live branch tips, including work without an open PR.
+    protected = {b["commit"]["sha"] for b in pages("branches?per_page=100")}
+    protected.add(api("branches/main")["commit"]["sha"])
     for release in releases:
         target = release.get("target_commitish", "")
         # GitHub-generated Lite releases record the exact commit. For a
@@ -213,6 +232,7 @@ def cleanup_artifacts():
             if live.get("run_attempt") != run.get("run_attempt") or live.get("status") != "completed":
                 continue
             live_protected = protected | {api("branches/main")["commit"]["sha"]}
+            live_protected.update(b["commit"]["sha"] for b in pages("branches?per_page=100"))
             # A branch can be reopened or reused while cleanup is running.
             branch = live.get("head_branch")
             if branch and branch != "main":
