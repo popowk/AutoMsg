@@ -32,7 +32,7 @@ jobs:
           path: package-lock.json
           if-no-files-found: error
           overwrite: true
-          retention-days: 14
+          retention-days: 3
   mac:
     needs: dependencies
     runs-on: macos-15
@@ -79,7 +79,7 @@ jobs:
           path: dist-lite/*.zip
           if-no-files-found: error
           overwrite: true
-          retention-days: 7
+          retention-days: 3
   windows:
     needs: dependencies
     runs-on: windows-2025
@@ -121,7 +121,7 @@ jobs:
           path: dist-lite/*.zip
           if-no-files-found: error
           overwrite: true
-          retention-days: 7
+          retention-days: 3
   publish:
     needs: [mac, windows]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -223,3 +223,10 @@ jobs:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
           CURRENT_TAG: ${{ steps.publish.outputs.tag }}
         run: python3 scripts/cleanup.py
+
+      - name: Clean historical build artifacts
+        if: steps.publish.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.publish.outputs.tag }}
+        run: python3 scripts/cleanup.py --artifacts-only

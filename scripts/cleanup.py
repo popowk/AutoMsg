@@ -1,5 +1,6 @@
 """Only prune complete AutoMsg releases; never remove unknown tags or unmerged branches."""
 import json, os, re, subprocess, urllib.parse
+from datetime import datetime, timedelta, timezone
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 CURRENT = os.environ["CURRENT_TAG"]
@@ -100,5 +101,99 @@ def removable_branch(branch, merged, opened):
     return any(p.get("merged_at") and same_head(p, name)
                and p["head"]["sha"] == branch["commit"]["sha"]
                for p in merged)
+# Historical build artifacts are not release assets. Only known build output
+# names from this repository's completed build.yml runs are eligible.
+BUILD_ARTIFACTS = {"dependency-lock", "mac-lite-build", "win-lite-build",
+                   "mac-lite-experimental", "win-lite-experimental", "mac-build", "win-build"}
+
+def artifact_eligible(artifact, run, repo_id, protected, now):
+    source = artifact.get("workflow_run") or {}
+    if artifact.get("name") not in BUILD_ARTIFACTS or artifact.get("expired"):
+        return False
+    if source.get("repository_id") != repo_id or source.get("head_repository_id") != repo_id:
+        return False
+    if source.get("head_sha") in protected or not source.get("head_sha"):
+        return False
+    if (source.get("id") != run.get("id") or source.get("head_sha") != run.get("head_sha")
+            or run.get("path") != ".github/workflows/build.yml"
+            or (run.get("repository") or {}).get("id") != repo_id
+            or (run.get("head_repository") or {}).get("id") != repo_id
+            or run.get("status") != "completed"):
+        return False
+    conclusion = run.get("conclusion")
+    if conclusion not in {"success", "failure", "cancelled", "timed_out"}:
+        return False
+    try:
+        created = datetime.fromisoformat(artifact["created_at"].replace("Z", "+00:00"))
+        updated = datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))
+        age = now - max(created, updated)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return age >= timedelta(hours=24 if conclusion == "success" else 48)
+
+def cleanup_artifacts():
+    repo_id = json.loads(gh("api", f"repos/{REPO}"))["id"]
+    releases = pages("releases?per_page=100")
+    protected = {api("branches/main")["commit"]["sha"]}
+    for release in releases:
+        target = release.get("target_commitish", "")
+        # GitHub-generated Lite releases record the exact commit. For a
+        # branch-targeted or unknown release, resolve its tag before pruning.
+        if not re.fullmatch(r"[0-9a-f]{40}", target):
+            try:
+                obj = api("git/ref/tags/" + urllib.parse.quote(release["tag_name"], safe=""))["object"]
+                target = obj["sha"]
+                if obj.get("type") != "commit" or not re.fullmatch(r"[0-9a-f]{40}", target):
+                    raise ValueError("unknown tag target")
+            except (subprocess.CalledProcessError, KeyError, ValueError):
+                print("Cannot verify release target; preserve all build artifacts.", flush=True)
+                return
+        protected.add(target)
+    protected.update(p["head"]["sha"] for p in pages("pulls?state=open&per_page=100") if p.get("head"))
+    rows = [a for page in api("actions/artifacts?per_page=100", "--paginate", "--slurp")
+            for a in page.get("artifacts", [])]
+    now = datetime.now(timezone.utc)
+    removed = bytes_removed = 0
+    groups = {}
+    for a in rows:
+        source = a.get("workflow_run") or {}
+        if (a.get("name") in BUILD_ARTIFACTS and not a.get("expired")
+                and source.get("repository_id") == repo_id
+                and source.get("head_repository_id") == repo_id
+                and source.get("head_sha") not in protected and source.get("id")):
+            try:
+                if now - datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")) < timedelta(hours=24):
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            groups.setdefault(source["id"], []).append(a)
+    for run_id, artifacts in groups.items():
+        try:
+            run = api(f"actions/runs/{run_id}")
+            eligible = [a for a in artifacts if artifact_eligible(a, run, repo_id, protected, now)]
+            if not eligible:
+                continue
+            # Recheck the run and current main before deleting a group; do
+            # not remove files needed by a newly queued retry/publication.
+            live = api(f"actions/runs/{run_id}")
+            if live.get("run_attempt") != run.get("run_attempt") or live.get("status") != "completed":
+                continue
+            live_protected = protected | {api("branches/main")["commit"]["sha"]}
+            for a in eligible:
+                if not artifact_eligible(a, live, repo_id, live_protected, now):
+                    continue
+                gh("api", "-X", "DELETE", f"repos/{REPO}/actions/artifacts/{a['id']}")
+                removed += 1
+                bytes_removed += a.get("size_in_bytes", 0)
+        except subprocess.CalledProcessError:
+            print("Preserve remaining artifacts for run:", run_id, flush=True)
+    print(f"Removed {removed} historical build artifacts ({bytes_removed / 1024**3:.2f} GiB)", flush=True)
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if sys.argv[1:] == ["--artifacts-only"]:
+        cleanup_artifacts()
+    elif not sys.argv[1:]:
+        main()
+    else:
+        raise SystemExit("Unknown cleanup mode")
