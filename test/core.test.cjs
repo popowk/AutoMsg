@@ -72,3 +72,23 @@ test('combined overview requires authentication and preserves existing read cont
  const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});assert.equal(create.status,200);
  for(const scope of ['', '?account=12345']){const r=await request('overview-view'+scope);assert.equal(r.status,200);const data=await r.json();assert.deepEqual(data.summary,await(await request('overview'+scope)).json());assert.deepEqual(data.stats,await(await request('stats'+scope)).json());}
 });
+
+test('combined recognition configuration validates atomically and never exposes keys',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-recognition-')),service=createServer({dataDir:dir,port:0});
+ const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ let cookie='';
+ const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
+ assert.equal((await request('recognition')).status,401);
+ await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
+ const speech={enabled:true,url:'https://example.test/v1/audio/transcriptions',model:'voice',key:'private-speech'},vision={enabled:true,url:'https://example.test/v1/chat/completions',model:'visual',key:'private-vision'};
+ const result=await request('recognition',{speech,vision});assert.equal(result.status,200);
+ const saved=await result.json();assert.equal(saved.speech.hasKey,true);assert.equal(saved.vision.hasKey,true);assert.doesNotMatch(JSON.stringify(saved),/private-speech|private-vision/);
+ assert.equal((await request('recognition',{speech:{...speech,model:'new'},vision:{...vision,url:'https://example.test/wrong'}})).status,400);
+ assert.deepEqual(await (await request('recognition')).json(),saved);
+ assert.equal((await request('recognition',{speech:{...speech,enabled:false,key:''}})).status,200);
+ const changed=await (await request('recognition')).json();assert.equal(changed.speech.enabled,false);assert.equal(changed.speech.hasKey,true);assert.deepEqual(changed.vision,saved.vision);
+ assert.deepEqual(await (await request('vision')).json(),saved.vision);
+ assert.equal((await request('recognition',{speech:{clear:true}})).status,200);
+ const cleared=await (await request('recognition')).json();assert.equal(cleared.speech.hasKey,false);assert.deepEqual(cleared.vision,saved.vision);
+ assert.equal((await request('recognition',{unknown:{}})).status,400);
+});

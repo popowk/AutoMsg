@@ -253,6 +253,23 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
          return ok(createNew?accounts.portableNewNative(value):accounts.portableImport(accountId,value));
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
       }
+      const publicRecognition=()=>({speech:publicSpeech(config.speech),vision:publicVision(config.vision)});
+      if(method==='GET'&&route==='/api/recognition')return ok(publicRecognition());
+      if(method==='POST'&&route==='/api/recognition'){
+        const input=await body(req);
+        if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||Object.keys(input).some(key=>!['speech','vision'].includes(key)))return json(res,400,{error:'识别配置无效'});
+        const next={...config};
+        // Validate both changed sections before committing either.
+        for(const [kind,validate] of [['speech',validateSpeech],['vision',validateVision]]){
+          if(!Object.hasOwn(input,kind))continue;
+          if(!input[kind]||typeof input[kind]!=='object'||Array.isArray(input[kind]))return json(res,400,{error:'识别配置无效'});
+          try{next[kind]=validate(input[kind],config[kind]||{});}catch(e){
+            const message=String(e.message||'');
+            return json(res,400,{error:(kind==='speech'?'语音：':'视觉：')+(/^(?:请填写完整|启用前请填写|模型或密钥无效|语音识别配置无效|图片识别配置无效)/u.test(message)?message:'请检查接口地址、模型及密钥')});
+          }
+        }
+        save(next);return ok(publicRecognition());
+      }
       if(method==='GET'&&route==='/api/vision')return ok(publicVision(config.vision));
       if(method==='POST'&&route==='/api/vision-test'){
         const input=await body(req),kind=input.testKind??'image';

@@ -141,3 +141,12 @@ test('step edits preserve conditional targets and invalidate reordered translate
  assert.deepEqual(a.branches,[{answer:'B',target:'@end'}]);
  assert.equal(rule.locales.zh.steps.length,1);
 });
+
+test('message recognition has one save form with independent test and clear controls',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ assert.match(html,/<form id="recognition-form">[\s\S]*?id="speech-form"[\s\S]*?id="vision-form"[\s\S]*?id="recognition-save"[\s\S]*?<\/form>/);
+ assert.doesNotMatch(html,/<form id="(?:speech|vision)-form"/);
+ for(const id of ['speech-test','vision-test','vision-test-video','speech-clear','vision-clear'])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(js,/globalApi\('recognition',changes\)/);
+ assert.match(css,/\.recognition-grid\{grid-template-columns:1fr\}/);
+});

@@ -28,8 +28,9 @@ async function api(path,data,params={},scope=account){
 // Global settings and application health must not depend on a selected WhatsApp account.
 const globalApi=(path,data)=>api(path,data,{},'');
 const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',update:'update-save-state'};
-function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');}
-function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');}
+function recognitionDirty(){const dirty=configDrafts.has('speech')||configDrafts.has('vision');$('recognition-save-state').textContent=dirty?'未保存':'';$('recognition-save-state').classList.toggle('is-dirty',dirty);}
+function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
+function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision']])$(id).addEventListener('input',()=>configChanged(key));
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
@@ -233,7 +234,7 @@ async function init(){
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();if(revision!==authRevision)return;
     // Independent global settings must not wait on one another.
-    const tasks=[['消息通知',loadNotification],['语音识别',loadSpeech],['图片识别',loadVision],['更新设置',loadUpdateSettings],['局域网',loadLan]];
+    const tasks=[['消息通知',loadNotification],['消息识别',loadRecognition],['更新设置',loadUpdateSettings],['局域网',loadLan]];
     const results=await Promise.allSettled(tasks.map(([,load])=>load()));
     if(revision!==authRevision)return;
     const failed=tasks.filter((_,i)=>results[i].status==='rejected').map(([name])=>name);
@@ -481,58 +482,51 @@ async function loadNotification(force=false){const auth=authRevision;if(configDr
 $('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await globalApi('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
 $('notification-form').onsubmit=action(async()=>{const form=$('notification-form');if(form.inert)return;const payload=getFields(noticeFields);form.inert=true;try{await globalApi('notification',payload);await loadNotification(true);$('error').textContent='已保存';}finally{form.inert=false;}});
 $('notify-clear').onclick=action(async()=>{if(!confirm('清除通知配置？'))return;await globalApi('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification(true);});
-const speechFields={enabled:['speech-enabled','checked'],video:['speech-video','checked'],url:'speech-url',model:'speech-model',key:'speech-key',clearKey:['speech-clear-key','checked']};
-function renderSpeech(s){
- putFields(speechFields,{...s,key:'',clearKey:false});
- $('speech-status').textContent=s.enabled?'已启用 · '+s.model+(s.hasKey?' · 密钥已保存':''):s.url?'已配置 · 未启用':'未配置';
- configSaved('speech');
+const recognitionFields=Object.fromEntries(['speech','vision'].map(kind=>[kind,{enabled:[kind+'-enabled','checked'],video:[kind+'-video','checked'],url:kind+'-url',model:kind+'-model',key:kind+'-key',clearKey:[kind+'-clear-key','checked']}]));
+const recognitionKinds=['speech','vision'];
+const recognitionNames={speech:'语音',vision:'视觉'};
+function renderRecognition(kind,value){
+ putFields(recognitionFields[kind],{...value,key:'',clearKey:false});
+ $(kind+'-status').textContent=value.enabled?'已启用 · '+value.model+(value.hasKey?' · 密钥已保存':''):value.url?'已配置 · 未启用':'未配置';
+ configSaved(kind);
 }
-async function loadSpeech(){
- if(configDrafts.has('speech'))return;
- const auth=authRevision,value=await globalApi('speech');if(auth===authRevision&&!configDrafts.has('speech'))renderSpeech(value);
+async function loadRecognition(){
+ const auth=authRevision,value=await globalApi('recognition');
+ if(auth!==authRevision)return;
+ for(const kind of recognitionKinds)if(!configDrafts.has(kind))renderRecognition(kind,value[kind]);
 }
-$('speech-form').onsubmit=action(async()=>{
- const form=$('speech-form');if(form.inert)return;
- const payload=getFields(speechFields);form.inert=true;
- try{renderSpeech(await globalApi('speech',payload));$('error').textContent='已保存';}finally{form.inert=false;}
-});
-$('speech-test').onclick=action(async()=>{
- const form=$('speech-form');if(form.inert)return;
- const payload=getFields(speechFields);form.inert=true;$('speech-status').textContent='正在测试识别接口…';
- try{const result=await globalApi('speech-test',payload);$('speech-status').textContent='连接成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
- catch(e){$('speech-status').textContent='连接失败';throw e;}finally{form.inert=false;}
-});
-$('speech-clear').onclick=action(async()=>{
- const form=$('speech-form');if(form.inert||!confirm('清除语音识别配置并停用？'))return;form.inert=true;
- try{renderSpeech(await globalApi('speech',{clear:true}));}finally{form.inert=false;}
-});
-const visionFields={enabled:['vision-enabled','checked'],video:['vision-video','checked'],url:'vision-url',model:'vision-model',key:'vision-key',clearKey:['vision-clear-key','checked']};
-function renderVision(s){
- putFields(visionFields,{...s,key:'',clearKey:false});
- $('vision-status').textContent=s.enabled?'已启用 · '+s.model+(s.hasKey?' · 密钥已保存':''):s.url?'已配置 · 未启用':'未配置';
- configSaved('vision');
+async function saveRecognition(){
+ const form=$('recognition-form');if(form.inert)return;
+ const changes=Object.fromEntries(recognitionKinds.filter(kind=>configDrafts.has(kind)).map(kind=>[kind,getFields(recognitionFields[kind])]));
+ if(!Object.keys(changes).length){$('error').textContent='没有未保存的识别设置';return;}
+ const auth=authRevision;form.inert=true;
+ try{
+  const result=await globalApi('recognition',changes);
+  if(auth!==authRevision)return;
+  for(const kind of Object.keys(changes))renderRecognition(kind,result[kind]);
+  $('error').textContent='识别设置已保存';
+ }finally{form.inert=false;}
 }
-async function loadVision(){
- if(configDrafts.has('vision'))return;
- const auth=authRevision,value=await globalApi('vision');if(auth===authRevision&&!configDrafts.has('vision'))renderVision(value);
+async function checkRecognition(kind,testKind){
+ const form=$('recognition-form');if(form.inert)return;
+ const auth=authRevision,label=kind==='speech'?'语音':testKind==='video'?'视频':'图片',payload=getFields(recognitionFields[kind]);
+ form.inert=true;$(kind+'-status').textContent='正在测试'+label+'…';
+ try{
+  const result=await globalApi(kind+'-test',kind==='vision'?{...payload,testKind}:payload);
+  if(auth===authRevision)$(kind+'-status').textContent=label+'测试成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';
+ }catch(e){if(auth===authRevision){$(kind+'-status').textContent=label+'测试失败';throw e;}}finally{form.inert=false;}
 }
-$('vision-form').onsubmit=action(async()=>{
- const form=$('vision-form');if(form.inert)return;
- const payload=getFields(visionFields);form.inert=true;
- try{renderVision(await globalApi('vision',payload));$('error').textContent='已保存';}finally{form.inert=false;}
-});
-async function checkVision(kind){
- const form=$('vision-form');if(form.inert)return;
- const payload=getFields(visionFields),label=kind==='video'?'视频':'图片',auth=authRevision;form.inert=true;$('vision-status').textContent='正在测试'+label+'…';
- try{const result=await globalApi('vision-test',{...payload,testKind:kind});if(auth===authRevision)$('vision-status').textContent=label+'测试成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
- catch(e){if(auth===authRevision)$('vision-status').textContent=label+'测试失败';throw e;}finally{form.inert=false;}
+async function clearRecognition(kind){
+ const form=$('recognition-form');if(form.inert||!confirm('清除'+recognitionNames[kind]+'识别配置并停用？'))return;
+ const auth=authRevision;form.inert=true;
+ try{const result=await globalApi('recognition',{[kind]:{clear:true}});if(auth===authRevision)renderRecognition(kind,result[kind]);}finally{form.inert=false;}
 }
-$('vision-test').onclick=action(()=>checkVision('image'));
-$('vision-test-video').onclick=action(()=>checkVision('video'));
-$('vision-clear').onclick=action(async()=>{
- const form=$('vision-form');if(form.inert||!confirm('清除视觉识别配置并停用？'))return;form.inert=true;
- try{renderVision(await globalApi('vision',{clear:true}));}finally{form.inert=false;}
-});
+$('recognition-form').onsubmit=action(saveRecognition);
+$('speech-test').onclick=action(()=>checkRecognition('speech'));
+$('vision-test').onclick=action(()=>checkRecognition('vision','image'));
+$('vision-test-video').onclick=action(()=>checkRecognition('vision','video'));
+$('speech-clear').onclick=action(()=>clearRecognition('speech'));
+$('vision-clear').onclick=action(()=>clearRecognition('vision'));
 function tab(name){
  if(name!==activePanel())resetPreview();
  if(name!=='accounts')clearQR();

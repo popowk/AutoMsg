@@ -40,10 +40,10 @@ test('independent startup settings are loaded together and failures identify onl
  const run=new Function('calls','finished',`
   let revision=1,authRevision=1;
   const load=name=>()=>{calls.push(name);return new Promise((resolve,reject)=>finished.push({resolve,reject}));};
-  const loadNotification=load('notify'),loadSpeech=load('speech'),loadVision=load('vision'),loadUpdateSettings=load('update'),loadLan=load('lan');
+  const loadNotification=load('notify'),loadRecognition=load('recognition'),loadUpdateSettings=load('update'),loadLan=load('lan');
   return (async()=>{${code}})();
  `);
- const task=run(calls,finished);assert.deepEqual(calls,['notify','speech','vision','update','lan']);
+ const task=run(calls,finished);assert.deepEqual(calls,['notify','recognition','update','lan']);
  finished[0].reject(Error('offline'));for(const f of finished.slice(1))f.resolve();
  await assert.rejects(task,/部分设置读取失败：消息通知。/);
 });
