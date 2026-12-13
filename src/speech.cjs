@@ -27,25 +27,30 @@ const speechLimiter=createSpeechLimiter();
 const withSpeechSlot=task=>speechLimiter.run(task);
 function validateSpeech(input,previous={}){
  if(!input||typeof input!=='object')throw Error('语音识别配置无效');
- if(input.clear===true)return {enabled:false,url:'',model:'',key:''};
+ if(input.clear===true)return {enabled:false,video:false,url:'',model:'',key:''};
  const enabled=input.enabled===true,url=String(input.url||previous.url||'').trim(),model=String(input.model||previous.model||'').trim(),key=input.clearKey===true?'':String(input.key||(url===previous.url?previous.key:'')||'').trim();
  if(url){const u=new URL(url);if(url.length>2048||u.username||u.password||u.hash||u.search||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))||!u.pathname.endsWith('/audio/transcriptions'))throw Error('请填写完整语音转文字接口（HTTPS 或本机 HTTP）');}
  if(model.length>128||key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
  if(enabled&&(!url||!model))throw Error('启用前请填写识别接口及模型');
- return {enabled,url,model,key};
+ return {enabled,video:input.video===undefined?previous.video===true:input.video===true,url,model,key};
 }
-function publicSpeech(s){return {enabled:s?.enabled===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
+function publicSpeech(s){return {enabled:s?.enabled===true,video:s?.video===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
 function audioAsset(raw){
  try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
  return null;
 }
+function videoAsset(raw){
+ try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='video'||/^video\/mp4(?:;|$)/i.test(a.mime||'')))return a;}catch{}
+ return null;
+}
+function speechAsset(raw,settings){return audioAsset(raw)||(settings?.video===true?videoAsset(raw):null);}
 async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false}={}){
  const s=validateSpeech(settings);
  if(!s.enabled||!asset?.data?.length||asset.data.length>MAX_AUDIO)throw Error('语音识别不可用或附件超限');
  const mime=String(asset.mime||'').split(';')[0].toLowerCase();
  const extensions={'audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/amr':'amr','audio/wav':'wav','audio/webm':'webm','audio/x-wav':'wav'};
- const ext=extensions[mime];if(!ext)throw Error('不支持的语音格式');
- const body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),'voice.'+ext);body.append('response_format','json');
+ const ext=extensions[mime]||(s.video&&mime==='video/mp4'?'mp4':'');if(!ext)throw Error('不支持的语音格式');
+ const body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');
  const res=await fetchImpl(s.url,{method:'POST',body,headers:s.key?{Authorization:'Bearer '+s.key}:{},redirect:'error',signal:AbortSignal.timeout(45000)});
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
   try{await res.body?.cancel?.();}catch{}
@@ -86,4 +91,4 @@ async function testSpeech(settings,fetchImpl=globalThis.fetch){
  const start=Date.now();await withSpeechSlot(()=>transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true}));
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateSpeech,publicSpeech,audioAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
+module.exports={validateSpeech,publicSpeech,audioAsset,videoAsset,speechAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
