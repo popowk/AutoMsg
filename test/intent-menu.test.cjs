@@ -223,3 +223,41 @@ test('separately delivered product and count within one hold window produce one 
   assert.deepEqual(JSON.parse(service.conversation(phone).customer.fields),[{field:'Product',value:'NVR'},{field:'Quantity',value:'4'}]);
  }finally{service.close();}
 });
+
+test('returning customers reuse enabled identity fields but never old purchase details',async()=>{
+ let now=clock;const calls=[],phone='123456789';
+ const configured=validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',question:'Which country?',type:'text',reuseKnown:true},{field:'Company',question:'Which company?',type:'text',reuseKnown:true}]}]);
+ const s=createReception({file:':memory:',now:()=>now,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>configured});
+ let id=0;const send=async(text)=>{s.enqueue([{id:'known'+(++id),from:phone,name:'Customer',text,timestamp:now}]);for(let k=0;k<100&&!s.idle();k++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  await send('Price for NVR 2 pcs');assert.match(calls.at(-1),/Which country/);
+  await send('Malaysia');await send('Example Trading');assert.equal(s.conversation(phone).customer.completed,1);
+  const saved=JSON.parse(s.conversation(phone).customer.known_customer);assert.equal(saved.country.value,'Malaysia');assert.equal(saved.company.value,'Example Trading');
+  now+=86400000;s.pause(phone,false);
+  await send('Price for 5 MP camera');assert.match(calls.at(-1),/How many/);await send('8');
+  const c=s.conversation(phone).customer;assert.equal(c.completed,1);assert.deepEqual(JSON.parse(c.fields),[{field:'Product',value:'5 MP camera'},{field:'Quantity',value:'8'},{field:'Country',value:'Malaysia'},{field:'Company',value:'Example Trading'}]);assert.equal(calls.at(-1),'Our team will follow up.');
+  assert.deepEqual(JSON.parse(c.known_customer),saved);
+  now=clock+31*86400000;s.pause(phone,false);await send('Price for NVR 9 pcs');assert.match(calls.at(-1),/Which country/);
+ }finally{s.close();}
+});
+test('identity reuse requires explicit rule opt-in, skips no attachment and preserves fresh identity information',()=>{
+ const {reuseKnown,start}=require('../src/flows.cjs'),known={country:{value:'Malaysia',at:clock},company:{value:'Example Trading',at:clock}};
+ const r=validateRules([{...purchase,steps:[{field:'Country',type:'text',question:'Which country?',reuseKnown:true}]}])[0];
+ assert.equal(reuseKnown(r,start(r,clock,account,'en'),known,clock).done,true);
+ assert.equal(reuseKnown(r,start(r,clock,account,'en'),known,clock,'Country: Vietnam').done,false);
+ assert.equal(reuseKnown(r,start(r,clock,account,'en'),known,clock+31*86400000).done,false);
+ const disabled=validateRules([{...r,steps:[{...r.steps[0],reuseKnown:false}]}])[0];
+ assert.equal(reuseKnown(disabled,start(disabled,clock,account,'en'),known,clock).done,false);
+ for(const step of [{field:'Quantity',type:'number',question:'Quantity?'},{field:'Destination country',type:'text',question:'Destination?'},{field:'Country',type:'text',question:'Country?',mediaId:'01234567-89ab-cdef-0123-456789abcdef'}]){
+  assert.throws(()=>validateRules([{...r,steps:[{...step,reuseKnown:true}]}]),/复用客户资料/);
+ }
+});
+
+test('new identity statement prevents stale reuse throughout the current flow',()=>{
+ const {reuseKnown,start,advance}=require('../src/flows.cjs');
+ const rule=validateRules([{...purchase,steps:[...purchase.steps,{field:'Country',type:'text',question:'Which country?',reuseKnown:true}]}])[0],known={country:{value:'Malaysia',at:clock}};
+ const a=reuseKnown(rule,start(rule,clock,account,'en'),known,clock,'Price; Country: Vietnam');
+ assert.equal(a.state.noReuseKnown,true);
+ const b=advance(rule,a.state,'NVR',clock),c=reuseKnown(rule,advance(rule,b.state,'4',clock),known,clock,'4');
+ assert.equal(c.done,false);assert.equal(c.reply,'Which country?');
+});

@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
-const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage}=require('./flows.cjs');
+const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {statement,cachedQuery,transaction,pendingStop,maintainWal}=require('./sql.cjs');
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
@@ -50,6 +50,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   db.exec("CREATE TABLE IF NOT EXISTS flows(phone TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leads(phone TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT 'normal', fields TEXT NOT NULL DEFAULT '[]', completed INTEGER NOT NULL DEFAULT 0);");
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='opted_out')){db.exec("BEGIN IMMEDIATE; ALTER TABLE contacts ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0; UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='opted_out'); COMMIT;");}
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='language'))db.exec("ALTER TABLE contacts ADD COLUMN language TEXT NOT NULL DEFAULT ''");
+  if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='known_customer'))db.exec("ALTER TABLE contacts ADD COLUMN known_customer TEXT NOT NULL DEFAULT ''");
   db.exec('DELETE FROM flows WHERE phone IN (SELECT phone FROM contacts WHERE paused=1)');
   const readFlow=statement(db,'SELECT state FROM flows WHERE phone=?');
   const clearFlow=statement(db,'DELETE FROM flows WHERE phone=?');
@@ -296,7 +297,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(!details||check.fields.length!==prefillCount(details)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
           prefillInput=group.input;
         }
-        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput};
+        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now())};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
@@ -307,6 +308,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
           if(Array.isArray(reason.candidates))trace.candidates=reason.candidates.slice(0,20).map(x=>String(x).slice(0,100));
+          const reused=plan?.reusedKnown||plan?.state?.reusedKnown;if(reused?.length)trace.reusedFields=reused.slice(0,20);
           saveDecision.run(JSON.stringify(trace),m.id);
         }
         if(!s?.enabled||s.archived||c.paused){
@@ -323,6 +325,10 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
           if(rule.steps?.length||switching)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
+          if(plan.done&&rule.steps?.some(step=>step.reuseKnown===true)){
+            const remembered=JSON.stringify(rememberKnown(rule,plan,c.known_customer,now()));
+            if(remembered!==c.known_customer)statement(db,'UPDATE contacts SET known_customer=? WHERE phone=?').run(remembered,m.phone);
+          }
           if(plan.handoff)pauseContact.run(1,m.phone);
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
