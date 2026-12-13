@@ -48,7 +48,9 @@ function splitProductQuantity(body){
  const quantity=positiveQuantity(m[2]);
  return quantity?{product,quantity}:null;
 }
-const productField=s=>s?.type==='text'&&/^(?:product|product name|product model|model|specification|specifications|产品|产品名称|产品型号|型号|规格)$/u.test(normalize(s.field));
+const namedProductField=s=>['text','choice'].includes(s?.type)&&/^(?:product|product name|product model|model|specification|specifications|产品|产品名称|产品型号|型号|规格)$/u.test(normalize(s.field));
+const productField=s=>s?.type==='text'&&namedProductField(s);
+const productKey=s=>normalize(s).replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').replace(/\s+/g,' ');
 const quantityField=s=>s?.type==='number'&&/^(?:qty|quantity|purchase quantity|order quantity|数量|采购数量|订购数量)$/u.test(normalize(s.field));
 const invalidCopy={ms:'Sila berikan jawapan yang sah.',id:'Silakan berikan jawaban yang valid.',vi:'Vui lòng cung cấp câu trả lời hợp lệ.',en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
 function answer(step,body){
@@ -60,7 +62,7 @@ function answer(step,body){
     return quantityField(step)?splitProductQuantity(v)?.quantity??null:null;
   }
   if(step.type==='choice'){
-    if(/^\d{1,2}$/.test(v)&&step.choices[Number(v)-1])return step.choices[Number(v)-1];
+    const n=normalize(v);if(/^\d{1,2}$/.test(n)&&step.choices[Number(n)-1])return step.choices[Number(n)-1];
     return step.choices.find(c=>normalize(c)===normalize(v))??null;
   }
   return v;
@@ -72,8 +74,13 @@ function start(rule,clock,account){
 function advance(rule,state,body,clock){
   if(!rule||rule.enabled===false||!rule.steps?.[state.index]||state.signature!==fingerprint(rule)||clock>=state.expires)return null;
   const step=rule.steps[state.index],nextStep=rule.steps[state.index+1];
-  const combined=productField(step)&&quantityField(nextStep)?splitProductQuantity(body):null;
-  const value=combined?combined.product:answer(step,body);
+  const pair=productField(step)&&quantityField(nextStep)?splitProductQuantity(body):null;
+  const combined=pair&&!nextStep.mediaId?pair:null;
+  const quantityPair=quantityField(step)?splitProductQuantity(body):null;
+  const previous=quantityPair?[...state.fields].reverse().find(f=>rule.steps.some(s=>namedProductField(s)&&s.field===f.field)):null;
+  // A different named product must not silently overwrite the quantity of the selected product.
+  const conflict=previous&&productKey(previous.value)!==productKey(quantityPair.product);
+  const value=conflict?null:pair?pair.product:answer(step,body);
   if(value===null)return {reply:(invalidCopy[state.lang]||invalidCopy.en)+'\n'+question(step),state:{...state,expires:clock+30*60000},fields:state.fields,done:false,handoff:false,invalid:true};
   const fields=[...state.fields,{field:step.field,value}];
   if(combined)fields.push({field:nextStep.field,value:combined.quantity});

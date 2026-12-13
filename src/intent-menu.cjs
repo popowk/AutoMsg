@@ -98,7 +98,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
  }
  const decision=matcher.decide(message,clock);
- if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},message);
+ if(decision.match){
+  const confirmation=waiting&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input.replace(/[?!。！？]+$/u,'').trim());
+  return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:message);
+ }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(label)}}:null;}
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting,null,lang);

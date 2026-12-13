@@ -134,3 +134,16 @@ test('directory and unmatched decisions remain distinct from real customer inten
   assert.deepEqual(JSON.parse(row.customer.fields),[]);
  }finally{s.close();}
 });
+
+test('standalone intent keyword confirms the purchase draft without overriding new request text',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ const draft=routeIntent(m,'5 MP 4 nos',opts).plan.state;
+ for(const input of ['price','buy','price?']){
+  const result=routeIntent(m,input,{state:draft,clock,account});
+  assert.equal(result.plan.done,true,input);
+  assert.deepEqual(result.plan.fields,[{field:'Product',value:'5 MP'},{field:'Quantity',value:'4'}]);
+ }
+ assert.deepEqual(routeIntent(m,'Price for NVR 2 pcs',{state:draft,clock,account}).plan.fields,[{field:'Product',value:'NVR'},{field:'Quantity',value:'2'}]);
+ const next=routeIntent(m,'price for 4MP',{state:draft,clock,account});assert.equal(next.plan.done,false);assert.deepEqual(next.plan.fields,[]);
+ const other=routeIntent(m,'warranty',{state:draft,clock,account});assert.equal(other.rule.id,'support');assert.deepEqual(other.plan.fields,[]);
+});
