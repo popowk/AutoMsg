@@ -89,3 +89,31 @@ test('a burst of captionless pictures does not repeat visual recognition or dire
   assert.equal(rows.filter(x=>x.state==='sent').length,1);assert.equal(rows.filter(x=>x.state==='cooldown').length,2);
  }finally{service.close();}
 });
+
+test('video visual classification is explicit opt-in and bounded to MP4 data URLs',async()=>{
+ const {classifyVideo}=require('../src/vision.cjs'),data=Buffer.from('000000186674797069736f6d0000020069736f6d6d703431','hex'),video={data,mime:'video/mp4'};
+ assert.equal(publicVision(config).video,false);
+ await assert.rejects(classifyVideo(config,video,async()=>{throw Error('unexpected upload');}),/不可用/);
+ await assert.rejects(classifyVideo({...config,video:true},{data:png},async()=>{throw Error('unexpected upload');}),/格式/);
+ assert.deepEqual(await classifyVideo({...config,video:true},video,async(url,opt)=>{
+  assert.equal(url,config.url);assert.equal(opt.redirect,'error');const body=JSON.parse(opt.body);
+  assert.equal(body.messages[1].content[1].type,'video_url');assert.match(body.messages[1].content[1].video_url.url,/^data:video\/mp4;base64,/);
+  return answer('product','visible camera','NVR-1');
+ }),{category:'product',description:'visible camera',model:'NVR-1'});
+});
+test('video visual hints remain separate from customer text and never replace caption or speech routing',async()=>{
+ const data=Buffer.from('000000186674797069736f6d0000020069736f6d6d703431','hex'),calls=[],uploads=[];
+ let vision={...config,video:true},speech=null;
+ const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>({data,mime:'video/mp4'})};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getVision:()=>vision,getSpeech:()=>speech,getRules:()=>rules,fetchImpl:async(url,opt)=>{uploads.push(url);return url===config.url?answer('product','price stop','NVR-1'):Response.json({text:'price'});}});
+ const msg=(id,from,text='')=>({id,from,text,name:'Customer',timestamp:clock,attachment:{provider:'native',kind:'video',mime:'video/mp4',name:'video.mp4'}});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  s.enqueue([msg('video','123456789')]);await settle();
+  const row=s.conversation('123456789',true);assert.equal(row.inbound[0].body,'');assert.equal(row.customer.intent,'');assert.equal(row.customer.opted_out,0);assert.equal(JSON.parse(row.inbound[0].attachment).vision.model,'NVR-1');assert.match(calls[0].text,/video/i);
+  s.enqueue([msg('caption','987654321','price')]);await settle();assert.equal(uploads.length,1);assert.equal(calls[1].text,rules[0].reply);
+  vision={...vision,video:false};s.enqueue([msg('disabled','111222333')]);await settle();assert.equal(uploads.length,1);
+  vision={...vision,video:true};speech={enabled:true,video:true,url:'https://speech.example/v1/audio/transcriptions',model:'test'};
+  s.enqueue([msg('speech','222333444')]);await settle();assert.deepEqual(uploads,[config.url,speech.url]);assert.equal(s.conversation('222333444').inbound[0].body,'price');
+ }finally{s.close();}
+});
