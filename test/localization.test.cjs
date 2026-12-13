@@ -31,3 +31,20 @@ test('customer language is remembered after a completed flow',async()=>{
   assert.equal(calls[0],'Gracias por su consulta');assert.equal(s.conversation('123456789').customer.language,'es');
  }finally{s.close();}
 });
+
+test('disabled account records language without a live account or flow',()=>{
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{s.enqueue([{id:'disabled',from:'123456789',name:'Customer',text:'Bonjour',timestamp:clock}]);assert.equal(s.conversation('123456789').customer.language,'fr');assert.equal(s.summary().messages[0].state,'disabled');assert.equal(s.diagnostics().length,0);}finally{s.close();}
+});
+test('choice matching prioritizes the displayed language',()=>{
+ const {choiceValue}=require('../src/localization.cjs');
+ const step={field:'Product',choices:['A','B']},rule={locales:{es:{steps:[{field:'Product',choices:['Uno','Dos']}]},fr:{steps:[{field:'Product',choices:['Deux','Uno']}]}}};
+ assert.equal(choiceValue(rule,step,'Uno','es','es'),'A');
+ assert.equal(choiceValue(rule,step,'Uno','fr','es'),'A');
+ assert.equal(choiceValue(rule,step,'Uno','en','en'),null);
+});
+test('simulation remembers language beyond completed replies',()=>{
+ const {simulate}=require('../src/reception-tools.cjs');
+ const turns=simulate([{...raw,steps:[],locales:{es:{reply:'Gracias'}}}],['precio','price']);
+ assert.deepEqual(turns.map(t=>[t.language,t.reply]),[['es','Gracias'],['es','Gracias']]);
+});

@@ -19,7 +19,8 @@ function validateLocales(input,rule){
    if(!step||fields.has(s.field))throw Error('多语言问答字段无效，请检查已修改或删除的步骤');
    fields.add(s.field);const entry={field:s.field};
    if(s.question!==undefined){const q=text(s.question,2000);if(q)entry.question=q;}
-   if(s.choices!==undefined&&s.choices.length){
+   if(s.choices!==undefined&&!Array.isArray(s.choices))throw Error('翻译选项无效');
+   if(s.choices?.length){
     if(step.type!=='choice'||!Array.isArray(s.choices)||s.choices.length!==step.choices.length)throw Error('翻译选项数量必须与原选项一致');
     entry.choices=s.choices.map(c=>text(c,120));
     if(entry.choices.some(c=>!c)||new Set(entry.choices.map(norm)).size!==entry.choices.length)throw Error('翻译选项无效');
@@ -36,8 +37,11 @@ function localStep(rule,step,lang){const s=variant(rule,lang).steps?.find(x=>x.f
 function choiceValue(rule,step,body,lang,previous){
  const v=norm(body),numeric=/^\d{1,2}$/.test(v)?step.choices[Number(v)-1]:null;
  if(numeric)return numeric;
+ const displayed=localStep(rule,step,previous||lang).choices||[];
+ const shown=displayed.findIndex(name=>norm(name)===v);
+ if(shown>=0)return step.choices[shown];
  const hits=new Set();
- for(const l of new Set([previous,lang,...languages,undefined])){
+ for(const l of new Set([...languages,undefined])){
   const names=localStep(rule,step,l).choices||[];
   names.forEach((name,i)=>{if(norm(name)===v)hits.add(step.choices[i]);});
  }

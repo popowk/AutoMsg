@@ -60,7 +60,7 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- const lang=language(message,valid?state.lang:previousLanguage),change=valid?switchRequest(message):null;
+ const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
  const continuation=current?advance(current,{...state,previousLang:state.lang,lang},message,clock):null;
  const choose=(rule,reason,prefill='')=>{const plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
@@ -130,7 +130,7 @@ function imageTextRoute(matcher,message,options){
 }
 function routeImage(matcher,message,options,category='unknown'){
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
- const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state?.account===account&&clock<state.expires?state.lang:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
+ const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?state.lang||previousLanguage:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];
  const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
@@ -148,7 +148,7 @@ const mediaCopy={
 };
 function callReply(lang){return (mediaCopy[lang]||mediaCopy.en)[2];}
 function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage},kind){
- const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
+ const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
  // No transcript: ask for text but do not advance, clear or fill an active flow.
  const reply=words[kind==='audio'?0:1];
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};

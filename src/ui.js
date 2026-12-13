@@ -63,7 +63,7 @@ function downloadBlob(name,blob){const url=URL.createObjectURL(blob),a=element('
 const levelNames={normal:'普通',medium:'中意向',high:'高意向'},stageNames={new:'待跟进',following:'跟进中',won:'已成交',closed:'已关闭'};
 const accountFields={kind:'wa-kind',networkMode:'network-mode',proxyProfile:'network-profile',networkProxy:'network-url',port:['gateway-port','number'],session:'gateway-session',key:'gateway-key',gatewaySecret:'gateway-secret',autoReconnect:['gateway-auto','checked'],label:'wa-label',phone:'wa-phone',version:'wa-version',token:'wa-token',secret:'wa-secret',verifyToken:'wa-verify',enabled:['wa-enabled','checked']};
 const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked']};
-let selectedRuleId='',expandedStep=null,ruleWritePending=false,localeEdit='zh';
+let selectedRuleId='',expandedStep=null,ruleWritePending=false,localeEdit='';
 const replyLanguages=[['en','English'],['zh','中文'],['ms','Bahasa Melayu'],['id','Bahasa Indonesia'],['vi','Tiếng Việt'],['es','Español'],['fr','Français'],['pt','Português'],['ar','العربية']];
 const modeNames={contains:'任一关键词',all:'全部关键词',exact:'完全匹配',welcome:'目录欢迎语',fallback:'默认回复'};
 function matchingRules(){const q=$('rule-search').value.trim().toLowerCase();return rules.filter(r=>!q||[r.intent,...r.keywords].some(v=>String(v).toLowerCase().includes(q)));}
@@ -75,7 +75,7 @@ function renderRuleList(){
  const fingerprint=JSON.stringify([account,selectedRuleId,rules.length,visible.map(r=>[r.id,r.intent,r.enabled!==false,r.mode,(r.steps||[]).length,r.menu!==false])]);
  if(fingerprint===ruleListFingerprint)return;
  ruleListFingerprint=fingerprint;const scroll=list.scrollTop,focused=document.activeElement?.closest?.('.rule-list-item')?.dataset.ruleId;list.replaceChildren();
- for(const r of visible){const row=button('',()=>{selectedRuleId=r.id;render();},{cls:'rule-list-item'});row.dataset.ruleId=r.id;row.setAttribute('aria-pressed',String(r.id===selectedRuleId));const title=element('span',r.intent||'未命名规则','rule-list-title');const status=element('small',r.enabled===false?'已停用':'已启用',r.enabled===false?'':'rule-enabled');const meta=element('small',modeNames[r.mode]+' · '+(r.steps||[]).length+' 步'+(r.menu!==false&&!['welcome','fallback'].includes(r.mode)?' · 目录':''),'rule-list-meta');row.append(title,status,meta);list.append(row);}
+ for(const r of visible){const row=button('',()=>{selectedRuleId=r.id;localeEdit='';render();},{cls:'rule-list-item'});row.dataset.ruleId=r.id;row.setAttribute('aria-pressed',String(r.id===selectedRuleId));const title=element('span',r.intent||'未命名规则','rule-list-title');const status=element('small',r.enabled===false?'已停用':'已启用',r.enabled===false?'':'rule-enabled');const meta=element('small',modeNames[r.mode]+' · '+(r.steps||[]).length+' 步'+(r.menu!==false&&!['welcome','fallback'].includes(r.mode)?' · 目录':''),'rule-list-meta');row.append(title,status,meta);list.append(row);}
  if(!visible.length)list.append(element('p',rules.length?'没有匹配的规则':'暂无规则，请新增','muted rule-empty'));
  if(focused){const target=[...list.querySelectorAll('.rule-list-item')].find(row=>row.dataset.ruleId===focused);target?.focus({preventScroll:true});}list.scrollTop=scroll;
 }
@@ -88,8 +88,34 @@ function render(){
   const i=rules.findIndex(r=>r.id===selectedRuleId);
   if(i<0){$('rules').append(element('p','选择或新增规则开始编辑','muted rule-empty'));return;}
   const r=rules[i],panel=element('div','','rule-edit-panel'),header=element('div','','rule-editor-heading');
-  header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{await api('rule-delete',{id:r.id},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);render();$('error').textContent='规则已删除';}finally{ruleWritePending=false;$('save').disabled=false;}}),{cls:'rule-delete'}));panel.append(header);
+  header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{await api('rule-delete',{id:r.id},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);render();$('error').textContent='规则已删除';}finally{ruleWritePending=false;$('save').disabled=false;}}),{cls:'rule-delete'}));panel.append(header);
   const editor=element('div','','rule-editor-body');
+  const languageBar=ruleGroup(editor,'话术语言'),configured=Object.keys(r.locales||{});
+  const picker=options(element('select'),[['','默认话术（编辑流程）'],...replyLanguages.map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
+  labeled(languageBar,'编辑内容',picker);
+  picker.onchange=()=>{localeEdit=picker.value;render();};
+  languageBar.append(element('p',localeEdit?'仅编辑当前语言文字；流程、附件和采集字段共用默认配置。':'客户语言自动识别；选择语言可编辑对应话术。','muted wide'));
+  if(localeEdit){
+    const localeGroup=ruleGroup(editor,'当前语言话术');
+    const form=element('div','','stack wide');localeGroup.append(form);
+    function localizedEditor(){
+      form.replaceChildren();const lang=localeEdit;
+      const current=()=>r.locales?.[lang]||{};
+      const put=(key,value)=>{r.locales??={};r.locales[lang]??={};r.locales[lang][key]=value;};
+      field(form,'目录名称',current().label||'',v=>put('label',v)).placeholder=r.intent;
+      const translated=field(form,'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
+      if(r.steps.length){const completion=field(form,'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
+      for(const step of r.steps.filter(s=>s.field)){
+        const read=()=>current().steps?.find(s=>s.field===step.field)||{};
+        const update=(key,value)=>{r.locales??={};const l=r.locales[lang]??={};l.steps??=[];let entry=l.steps.find(s=>s.field===step.field);if(!entry){entry={field:step.field};l.steps.push(entry);}entry[key]=value;};
+        const q=field(form,step.field+' · 提问',read().question||'',v=>update('question',v),'textarea');q.rows=2;q.placeholder=step.question;q.parentElement.classList.add('wide');
+        if(step.type==='choice'){const c=field(form,step.field+' · 选项（每行一个，顺序不变）',(read().choices||[]).join('\n'),v=>update('choices',v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)),'textarea');c.rows=3;c.placeholder=(step.choices||[]).join('\n');c.parentElement.classList.add('wide');}
+      }
+      form.append(button('恢复默认话术',()=>{if(r.locales?.[lang]){delete r.locales[lang];markRulesDirty();localizedEditor();}}));
+    }
+
+    localizedEditor();panel.append(editor);$('rules').append(panel);return;
+  }
   const node=ruleGroup(editor,'基本设置');
     field(node,'意向名称',r.intent,v=>{r.intent=v;header.querySelector('h3').textContent=v||'未命名规则';});
     const toggle=field(node,'启用规则',r.enabled!==false,v=>r.enabled=v,'checkbox');toggle.parentElement.classList.add('toggle');
@@ -131,26 +157,6 @@ function render(){
     const finish=ruleGroup(editor,'流程结束');
     const handoff=field(finish,'完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');handoff.parentElement.classList.add('toggle');
     if(r.steps.length){const completion=field(finish,'结束话术',r.completion||'',v=>r.completion=v,'textarea');completion.rows=2;completion.parentElement.classList.add('wide');mediaField(finish,'结束附件',r.completionMediaId,v=>r.completionMediaId=v);}
-    const localization=element('details','','rule-advanced');localization.append(element('summary','多语言话术'));editor.append(localization);
-    const localeGroup=ruleGroup(localization,'按客户语言自动回复');
-    const picker=options(element('select'),replyLanguages,localeEdit);labeled(localeGroup,'编辑语言',picker);
-    const form=element('div','','stack wide');localeGroup.append(form);
-    function localizedEditor(){
-      form.replaceChildren();const lang=localeEdit;
-      const current=()=>r.locales?.[lang]||{};
-      const put=(key,value)=>{r.locales??={};r.locales[lang]??={};r.locales[lang][key]=value;};
-      field(form,'目录名称',current().label||'',v=>put('label',v)).placeholder=r.intent;
-      const translated=field(form,'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
-      if(r.steps.length){const completion=field(form,'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
-      for(const step of r.steps.filter(s=>s.field)){
-        const read=()=>current().steps?.find(s=>s.field===step.field)||{};
-        const update=(key,value)=>{r.locales??={};const l=r.locales[lang]??={};l.steps??=[];let entry=l.steps.find(s=>s.field===step.field);if(!entry){entry={field:step.field};l.steps.push(entry);}entry[key]=value;};
-        const q=field(form,step.field+' · 提问',read().question||'',v=>update('question',v),'textarea');q.rows=2;q.placeholder=step.question;q.parentElement.classList.add('wide');
-        if(step.type==='choice'){const c=field(form,step.field+' · 选项（每行一个，顺序不变）',(read().choices||[]).join('\n'),v=>update('choices',v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)),'textarea');c.rows=3;c.placeholder=(step.choices||[]).join('\n');c.parentElement.classList.add('wide');}
-      }
-      form.append(button('清除该语言话术',()=>{if(r.locales?.[lang]){delete r.locales[lang];markRulesDirty();localizedEditor();}}));
-    }
-    picker.onchange=()=>{localeEdit=picker.value;localizedEditor();};localizedEditor();
     panel.append(editor);$('rules').append(panel);
 }
 $('rules').addEventListener('input',renderRuleList);
@@ -183,7 +189,7 @@ $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))
 const templateLocaleCopy={"zh":["采购询价","代理合作","技术支持","产品目录","感谢您的联系。","感谢咨询，我们的团队会跟进。","您需要什么产品？","需要多少台？","您在哪个国家？","您的公司名称是什么？","您的销售渠道是什么？","产品型号是什么？","请描述问题。"],"ms":["Pembelian","Pengedar","Sokongan teknikal","Katalog","Terima kasih kerana menghubungi kami.","Terima kasih. Pasukan kami akan menghubungi anda.","Apakah produk yang anda perlukan?","Berapa unit?","Anda berada di negara mana?","Apakah nama syarikat anda?","Apakah saluran jualan anda?","Apakah model produk?","Sila terangkan masalahnya."],"id":["Pembelian","Distributor","Dukungan teknis","Katalog","Terima kasih telah menghubungi kami.","Terima kasih. Tim kami akan menghubungi Anda.","Produk apa yang Anda butuhkan?","Berapa unit?","Anda berada di negara mana?","Apa nama perusahaan Anda?","Apa saluran penjualan Anda?","Apa model produknya?","Silakan jelaskan masalahnya."],"vi":["Mua hàng","Đại lý","Hỗ trợ kỹ thuật","Danh mục sản phẩm","Cảm ơn bạn đã liên hệ với chúng tôi.","Cảm ơn bạn. Đội ngũ của chúng tôi sẽ liên hệ lại.","Bạn cần sản phẩm nào?","Bạn cần bao nhiêu sản phẩm?","Bạn ở quốc gia nào?","Tên công ty của bạn là gì?","Kênh bán hàng của bạn là gì?","Mã sản phẩm là gì?","Vui lòng mô tả vấn đề."],"es":["Compra","Distribución","Soporte técnico","Catálogo","Gracias por contactarnos.","Gracias. Nuestro equipo se pondrá en contacto con usted.","¿Qué producto necesita?","¿Cuántas unidades necesita?","¿En qué país se encuentra?","¿Cuál es el nombre de su empresa?","¿Cuál es su canal de venta?","¿Cuál es el modelo del producto?","Describa el problema, por favor."],"fr":["Achat","Distribution","Assistance technique","Catalogue","Merci de nous avoir contactés.","Merci. Notre équipe vous recontactera.","De quel produit avez-vous besoin ?","Combien d’unités souhaitez-vous ?","Dans quel pays êtes-vous ?","Quel est le nom de votre entreprise ?","Quel est votre canal de vente ?","Quel est le modèle du produit ?","Veuillez décrire le problème."],"pt":["Compra","Distribuição","Suporte técnico","Catálogo","Obrigado por entrar em contato.","Agradecemos. Nossa equipe entrará em contato.","De qual produto você precisa?","Quantas unidades você precisa?","Em que país você está?","Qual é o nome da sua empresa?","Qual é o seu canal de vendas?","Qual é o modelo do produto?","Descreva o problema, por favor."],"ar":["شراء","توزيع","دعم فني","كتالوج","شكرًا لتواصلك معنا.","شكرًا لك. سيتواصل معك فريقنا.","ما المنتج الذي تحتاجه؟","كم وحدة تحتاج؟","في أي دولة أنت؟","ما اسم شركتك؟","ما قناة البيع لديك؟","ما طراز المنتج؟","يرجى وصف المشكلة."]};
 function templateLocales(intent,fields){const labels=['Purchase','Distributor','Support','Catalog'],questions=['Product','Quantity','Country','Company','Sales channel','Model','Issue'];return Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:c[labels.indexOf(intent)],reply:c[4],completion:c[5],steps:fields.map(field=>({field,question:c[6+questions.indexOf(field)]}))}]));}
 $('add-templates').onclick=()=>{if(!confirm('追加采购、代理、售后、目录四种多语言接待模板？不会覆盖现有规则。'))return;const definitions=[['Purchase',['buy','purchase','price','quotation'],'high',['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],'high',['Company','Country','Sales channel']],['Support',['support','broken','warranty'],'medium',['Model','Issue']],['Catalog',['catalog','brochure','datasheet'],'medium',['Product']]];for(const [intent,keywords,level,fields] of definitions){if(rules.some(r=>r.intent===intent))continue;rules.push({id:newId(),intent,keywords,level,mode:'contains',priority:10,enabled:true,reply:'Thank you for contacting us.',locales:templateLocales(intent,fields),steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text',choices:[]})),completion:'Thank you. Our team will follow up.',handoff:true});}dirty=true;$('rule-search').value='';render();};
-$('add').onclick=()=>{dirty=true;selectedRuleId=newId();$('rule-search').value='';rules.push({id:selectedRuleId,intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
+$('add').onclick=()=>{dirty=true;selectedRuleId=newId();localeEdit='';$('rule-search').value='';rules.push({id:selectedRuleId,intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
 $('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){dirty=false;renderRuleList();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
 function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('preview-form').onsubmit=action(async()=>{const saved=snapshot(),{turns}=await api('simulate',{rules,messages:[$('message').value]});if(!isCurrent(saved))return;const r=turns[0];$('result').textContent=(r.intent?'意向：'+r.intent+'\n':'')+(intentReason(r.reason)?intentReason(r.reason)+'\n':'')+(r.reply||'无匹配回复');});
@@ -296,7 +302,7 @@ async function loadConversation(){
  const pending=[...manualPendingIds].join(',');
  const data=await api('conversation',undefined,{phone,compact:'1',...(pending?{pending}:{})},current);if(!stillCurrent())return;
  for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current',String(b.dataset.phone===phone));
- $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
+ $('conversation').hidden=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('messages').replaceChildren();$('conversation-title').textContent=data.customer.name+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));$('customer-attribution').textContent=[data.customer.country||'国家未知',replyLanguages.find(([code])=>code===data.customer.language)?.[1],originLabel(data.customer),data.customer.ad?.headline,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
  renderCollectedFields(data.customer);
  if(!profileDirty||profilePhone!==phone){profilePhone=phone;profileDirty=false;$('profile-save-state').textContent='';$('profile-tags').value=JSON.parse(data.customer.tags||'[]').join(', ');$('profile-owner').value=data.customer.owner||'';$('profile-note').value=data.customer.note||'';$('profile-stage').value=data.customer.stage||'new';}
  const fingerprint=JSON.stringify([current,phone,data.inbound.map(({unread,...m})=>m),data.outgoing]);
@@ -587,7 +593,7 @@ $('clear-logs').onclick=action(async()=>{
  const current=snapshot(),control=$('clear-logs');if(control.disabled||!current.account||!confirm('清空当前账号异常日志？聊天记录不会删除。'))return;control.disabled=true;
  try{await api('log-clear',{},{},current.account);if(isCurrent(current))await loadDiagnostics();}finally{if(isCurrent(current))control.disabled=false;}
 });
-$('simulate-form').onsubmit=action(async()=>{const current=snapshot(),messages=$('simulation-input').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const result=await api('simulate',{rules,messages});if(!isCurrent(current))return;const root=$('simulation-result');root.replaceChildren();for(const t of result.turns){const row=document.createElement('div');row.className='entry';row.textContent='客户：'+t.message+'\n回复：'+(t.reply||'无回复')+(t.mediaId?' [附件]':'')+'\n状态：'+t.state+(t.intent?' · '+t.intent:'')+(intentReason(t.reason)?'\n'+intentReason(t.reason):'')+(t.fields?.length?' · '+t.fields.map(f=>f.field+'：'+f.value).join('，'):'');root.append(row);}});
+$('simulate-form').onsubmit=action(async()=>{const current=snapshot(),messages=$('simulation-input').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);const result=await api('simulate',{rules,messages});if(!isCurrent(current))return;const root=$('simulation-result');root.replaceChildren();for(const t of result.turns){const row=document.createElement('div');row.className='entry';row.textContent='客户：'+t.message+'\n回复：'+(t.reply||'无回复')+(t.mediaId?' [附件]':'')+'\n状态：'+t.state+(t.intent?' · '+t.intent:'')+(t.language?' · '+(replyLanguages.find(([code])=>code===t.language)?.[1]||t.language):'')+(intentReason(t.reason)?'\n'+intentReason(t.reason):'')+(t.fields?.length?' · '+t.fields.map(f=>f.field+'：'+f.value).join('，'):'');root.append(row);}});
 let heartbeatTimer=null;
 function disconnectEvents(){clearTimeout(heartbeatTimer);heartbeatTimer=null;events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;$('live-status').textContent='未连接';}
 function scheduleRefresh(){

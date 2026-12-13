@@ -260,7 +260,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(!last||now()-last>=86400000){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
-    const text=callReply(state?.account===s.phone&&now()<state.expires?state.lang:c.language);
+    const text=callReply(state&&state.account===s.phone&&now()<state.expires?state.lang||c.language:c.language);
     return (async()=>{
       set('sending',text);
       try{
@@ -284,7 +284,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
-        const lang=language(m.body,state?.account===s?.phone&&now()<state.expires?state.lang:c.language);
+        const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
         if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
