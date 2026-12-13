@@ -110,3 +110,34 @@ test('compact shared page spacing retains safety notices and usable controls',()
  assert.ok(html.includes('不发送真实消息'));
  assert.ok(html.includes('确认永久删除以上本地数据'));
 });
+
+test('basic rule configuration precedes optional advanced controls',()=>{
+ const js=read('ui.js');
+ assert.match(js,/ruleGroup\(editor,'识别客户需求'\)/);
+ assert.match(js,/ruleGroup\(advanced,'规则细节'\)/);
+ assert.match(js,/editor\.append\(advanced\);panel\.append\(editor\)/);
+ assert.match(js,/advanced\.open=advancedRuleOpen/);
+});
+test('step edits preserve conditional targets and invalidate reordered translated choices',()=>{
+ const js=read('ui.js'),start=js.indexOf('function canMoveStep('),end=js.indexOf('let advancedRuleId=',start);
+ assert.ok(start>=0&&end>start);
+ const {canMoveStep,renameStep,removeStep,updateStepChoices}=new Function(js.slice(start,end)+';return {canMoveStep,renameStep,removeStep,updateStepChoices};')();
+ const a={field:'Type',choices:['A','B'],branches:[{answer:'A',target:'Country'},{answer:'B',target:'@end'}]},b={field:'Country'},c={field:'Company'};
+ const rule={steps:[a,b,c],locales:{zh:{steps:[{field:'Type',question:'类型？',choices:['甲','乙']},{field:'Country',question:'国家？'}]}}};
+ assert.equal(canMoveStep(rule.steps,1,0),false);
+ assert.equal(canMoveStep(rule.steps,2,1),true);
+ assert.equal(renameStep(rule,b,'Company'),false);
+ assert.equal(renameStep(rule,b,'Region'),true);
+ assert.equal(a.branches[0].target,'Region');
+ assert.equal(rule.locales.zh.steps[1].field,'Region');
+ assert.equal(updateStepChoices(rule,a,['B','A']),true);
+ assert.equal(rule.locales.zh.steps[0].choices,undefined);
+ assert.equal(rule.locales.zh.steps[0].question,'类型？');
+ assert.equal(a.branches.length,2);
+ assert.equal(updateStepChoices(rule,a,['B','C']),true);
+ assert.deepEqual(a.branches,[{answer:'B',target:'@end'}]);
+ a.branches.push({answer:'C',target:'Region'});
+ assert.equal(removeStep(rule,b),true);
+ assert.deepEqual(a.branches,[{answer:'B',target:'@end'}]);
+ assert.equal(rule.locales.zh.steps.length,1);
+});
