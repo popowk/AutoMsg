@@ -81,3 +81,35 @@ test('combined verified contact channels preserve purchase state and complete a 
  const after=routeIntent(m,'Email and website?',{...opts,state:{postAttachment:true,account:opts.account,intent:'Purchase',lang:'en',expires:opts.clock+60000}});
  assert.match(after.plan.reply,/info@jovision\.com/);assert.equal(after.plan.handoff,true);assert.equal(after.plan.mediaId,'');assert.equal(after.plan.state,null);
 });
+
+test('multilingual special FAQs identify their language without an existing customer language',()=>{
+ const cases=[
+ ['ms','Alamat emel dan laman web rasmi','Di mana ibu pejabat anda?','Nombor sokongan teknikal','Berapakah kos penghantaran?','Laman web'],
+ ['id','Alamat email dan situs web resmi','Di mana kantor pusat perusahaan?','Nomor dukungan teknis','Apa metode pembayaran?','Situs web'],
+ ['vi','Địa chỉ email và trang web chính thức','Trụ sở chính của công ty ở đâu?','Số điện thoại hỗ trợ kỹ thuật','Phí vận chuyển là bao nhiêu?','Trang web'],
+ ['es','¿Puede enviarme su correo electrónico y su sitio web?','¿Dónde está su sede central?','Teléfono de soporte técnico','¿Cuánto cuesta el envío?','Sitio web'],
+ ['fr','Votre courriel et votre site web','Où se trouve votre siège social ?','Numéro de support technique','Quels sont les frais de livraison ?','Site web'],
+ ['pt','Seu e-mail e seu site oficial','Onde fica sua sede?','Telefone do suporte técnico','Qual é o prazo de entrega?','Site'],
+ ['ar','البريد الإلكتروني والموقع الإلكتروني','أين يقع مقر الشركة الرئيسي؟','رقم الدعم الفني','ما هي تكلفة الشحن؟','الموقع الإلكتروني'],
+ ['bn','আপনার ইমেইল ও ওয়েবসাইট','আপনাদের প্রধান কার্যালয় কোথায়?','টেকনিক্যাল সাপোর্ট নম্বর','ডেলিভারি খরচ কত?','ওয়েবসাইট'],
+ ['ne','तपाईंको इमेल र वेबसाइट','तपाईंको मुख्यालय कहाँ छ?','प्राविधिक सहायता फोन नम्बर','ढुवानी खर्च कति?','वेबसाइट']
+ ];
+ for(const [lang,both,hq,support,shipping,label] of cases){
+  const contact=specialRequest(both);assert.equal(contact?.kind,'contact_details',both);assert.equal(contact.lang,lang,both);assert.ok(contact.reply.includes(label+': '));assert.ok(contact.reply.includes('https://www.jovisionsecurity.com'));
+  for(const [message,kind] of [[hq,'headquarters'],[support,'support_contact'],[shipping,'special_followup']]){
+   const r=specialRequest(message);assert.equal(r?.kind,kind,message);assert.equal(r.lang,lang,message);assert.ok(r.reply);
+  }
+  assert.equal(specialRequest(shipping).handoff,true);
+ }
+ for(const [lang,message,place] of [['fr','Avez-vous un distributeur au Sénégal ?','Sénégal'],['es','¿Tienen un distribuidor en México?','México'],['pt','Tem distribuidor no Brasil?','Brasil'],['ms','Ada pengedar di Malaysia?','Malaysia'],['id','Ada agen di Indonesia?','Indonesia'],['vi','Có đại lý ở Việt Nam?','Việt Nam'],['ar','هل لديكم موزع في مصر؟','مصر']]){
+  const r=specialRequest(message,lang);assert.equal(r?.kind,'local_dealer',message);assert.equal(r.place,place,message);assert.equal(r.lang,lang,message);
+ }
+ for(const text of ['Je veux devenir distributeur au Sénégal','Quiero ser distribuidor en México','Saya ingin menjadi agen di Indonesia','My email and website','20 pcs solar cameras','Mon email est moi@example.com'])assert.notEqual(specialRequest(text)?.kind,'local_dealer',text);
+ const m=compileRules(validateRules([{id:'purchase',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Thanks',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],completion:'Thank you',handoff:true}]));
+ const opts={clock:1800000000000,account:'12345',first:true},state=routeIntent(m,'buy',opts).plan.state;
+ for(const [lang,both,,,,label] of cases){
+  const r=routeIntent(m,both,{...opts,state});assert.deepEqual(r.plan.state,state,both);assert.equal(r.plan.handoff,false);assert.ok(r.plan.reply.includes(label+': '),both);
+  const after=routeIntent(m,both,{...opts,state:{postAttachment:true,account:opts.account,intent:'Purchase',lang:'en',expires:opts.clock+60000}});
+  assert.equal(after.plan.handoff,true);assert.equal(after.plan.mediaId,'');assert.ok(after.plan.reply.includes(label+': '),both);
+ }
+});
