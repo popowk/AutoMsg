@@ -600,6 +600,7 @@ const recognitionKinds=['speech','vision'];
 const recognitionNames={speech:'语音',vision:'视觉'};
 function renderRecognition(kind,value){
  putFields(recognitionFields[kind],{...value,key:'',clearKey:false});
+ if(kind==='speech'){ $('speech-cloudflare-account').value='';showCloudflareSpeechAccount(value.url,value.model===cloudflareSpeechModel); }
  $(kind+'-status').textContent=value.enabled?'已启用 · '+value.model+(value.hasKey?' · 密钥已保存':''):value.url?'已配置 · 未启用':'未配置';
  configSaved(kind);
 }
@@ -611,6 +612,7 @@ async function loadRecognition(){
 async function saveRecognition(){
  const form=$('recognition-form');if(form.inert)return;
  const changes=Object.fromEntries(recognitionKinds.filter(kind=>configDrafts.has(kind)).map(kind=>[kind,getFields(recognitionFields[kind])]));
+ if(changes.speech?.model===cloudflareSpeechModel&&!cloudflareSpeechEndpoint($('speech-cloudflare-account').value))throw Error('请填写有效的 Cloudflare Account ID');
  if(!Object.keys(changes).length){$('error').textContent='没有未保存的识别设置';return;}
  const auth=authRevision;form.inert=true;
  try{
@@ -623,6 +625,7 @@ async function saveRecognition(){
 async function checkRecognition(kind,testKind){
  const form=$('recognition-form');if(form.inert)return;
  const auth=authRevision,label=kind==='speech'?'语音':testKind==='video'?'视频':'图片',payload=getFields(recognitionFields[kind]);
+ if(kind==='speech'&&payload.model===cloudflareSpeechModel&&!cloudflareSpeechEndpoint($('speech-cloudflare-account').value))throw Error('请填写有效的 Cloudflare Account ID');
  form.inert=true;$(kind+'-status').textContent='正在测试'+label+'…';
  try{
   const result=await globalApi(kind+'-test',kind==='vision'?{...payload,testKind}:payload);
@@ -635,6 +638,30 @@ async function clearRecognition(kind){
  try{const result=await globalApi('recognition',{[kind]:{clear:true}});if(auth===authRevision)renderRecognition(kind,result[kind]);}finally{form.inert=false;}
 }
 $('recognition-form').onsubmit=action(saveRecognition);
+const cloudflareSpeechModel='@cf/openai/whisper-large-v3-turbo';
+function cloudflareSpeechEndpoint(id){
+ const account=String(id||'').trim();return /^[a-f0-9]{32}$/i.test(account)?'https://api.cloudflare.com/client/v4/accounts/'+account+'/ai/run/'+cloudflareSpeechModel:'';
+}
+function showCloudflareSpeechAccount(url,selected=false){
+ const match=String(url||'').match(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([a-f0-9]{32})\/ai\/run\/@cf\/openai\/whisper-large-v3-turbo$/i);
+ $('speech-cloudflare-account-row').hidden=!match&&!selected;
+ if(match)$('speech-cloudflare-account').value=match[1];
+}
+function speechPreset(currentUrl,url,model){
+ return {url,model,clearDraftKey:String(currentUrl||'').trim()!==url};
+}
+function chooseSpeechPreset(url,model){
+ const preset=speechPreset($('speech-url').value,url,model);
+ if(preset.clearDraftKey){$('speech-key').value='';$('speech-clear-key').checked=false;}
+ $('speech-url').value=preset.url;$('speech-model').value=preset.model;
+ showCloudflareSpeechAccount(preset.url,model===cloudflareSpeechModel);
+ configChanged('speech');
+ $('speech-status').textContent='已选择在线服务 · 填写密钥并测试后保存';
+}
+$('speech-cloudflare').onclick=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
+$('speech-cloudflare-account').oninput=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
+$('speech-url').addEventListener('input',()=>showCloudflareSpeechAccount($('speech-url').value,$('speech-model').value===cloudflareSpeechModel));
+$('speech-siliconflow').onclick=()=>chooseSpeechPreset('https://api.siliconflow.cn/v1/audio/transcriptions','FunAudioLLM/SenseVoiceSmall');
 $('speech-test').onclick=action(()=>checkRecognition('speech'));
 $('vision-test').onclick=action(()=>checkRecognition('vision','image'));
 $('vision-test-video').onclick=action(()=>checkRecognition('vision','video'));

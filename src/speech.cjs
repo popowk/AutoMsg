@@ -2,7 +2,7 @@
 // OpenAI-compatible multipart transcription; explicitly configured by the owner.
 // Audio is sent only to the configured endpoint, never to a fallback provider.
 const {mediaKind}=require('./inbound-media.cjs');
-const {validateRecognition,publicRecognition}=require('./recognition-config.cjs');
+const {validateRecognition,publicRecognition,cloudflareSpeechUrl}=require('./recognition-config.cjs');
 const {readBounded,discardBody}=require('./bounded-body.cjs');
 const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
 // One shared budget for all accounts and connection tests. Reserve before
@@ -45,8 +45,10 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
  const mime=String(asset.mime||'').split(';')[0].toLowerCase();
  const extensions={'audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/amr':'amr','audio/wav':'wav','audio/webm':'webm','audio/x-wav':'wav'};
  const ext=extensions[mime]||(s.video&&mime==='video/mp4'?'mp4':'');if(!ext)throw Error('不支持的语音格式');
- const body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');
- const res=await fetchImpl(s.url,{method:'POST',body,headers:s.key?{Authorization:'Bearer '+s.key}:{},redirect:'error',signal:AbortSignal.timeout(45000)});
+ const cloudflare=cloudflareSpeechUrl(s.url),headers=s.key?{Authorization:'Bearer '+s.key}:{};let body;
+ if(cloudflare){headers['Content-Type']='application/json';body=JSON.stringify({audio:Buffer.from(asset.data).toString('base64'),task:'transcribe',vad_filter:true,condition_on_previous_text:false});}
+ else{body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');}
+ const res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(45000)});
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
   await discardBody(res);
   const error=Error('语音识别服务请求失败');
@@ -58,7 +60,7 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
   }
   throw error;
  }
- const result=JSON.parse((await readBounded(res.body,MAX_RESPONSE,'语音识别响应过大')).toString('utf8'));if(typeof result?.text!=='string')throw Error('语音识别响应格式无效');
+ const payload=JSON.parse((await readBounded(res.body,MAX_RESPONSE,'语音识别响应过大')).toString('utf8'));const result=cloudflare?(payload?.success===true?payload.result:null):payload;if(typeof result?.text!=='string')throw Error('语音识别响应格式无效');
  const text=result.text.trim().slice(0,8192);if(!text&&!allowEmpty)throw Error('未识别到有效语音');return text;
 }
 // Retry only a clear transient HTTP rejection, with the same downloaded

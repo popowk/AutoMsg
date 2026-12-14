@@ -282,3 +282,11 @@ test('account search is case-insensitive and keeps active accounts ahead of arch
  assert.deepEqual(visible(items,'').map(x=>x.label),['Sales Asia','海外销售','Sales EU','sales US']);
  assert.equal(items[0].label,'Sales EU');
 });
+
+test('online speech presets preserve same-provider draft keys and clear keys on service changes',()=>{
+ const fn=new Function(extract('function speechPreset(', 'function chooseSpeechPreset(')+';return speechPreset;')();
+ const custom='https://speech.example/v1/audio/transcriptions',sf='https://api.siliconflow.cn/v1/audio/transcriptions';
+ assert.deepEqual(fn(custom,custom,'whisper-test'),{url:custom,model:'whisper-test',clearDraftKey:false});
+ assert.deepEqual(fn(custom,sf,'FunAudioLLM/SenseVoiceSmall'),{url:sf,model:'FunAudioLLM/SenseVoiceSmall',clearDraftKey:true});
+ assert.equal(fn('',custom,'whisper-test').clearDraftKey,true);
+});
