@@ -160,3 +160,17 @@ test('system settings categories retain every form and expose a bounded delay ra
  assert.match(js,/payload\.replyDelay=\{min,max\}/);
  assert.doesNotMatch(js,/globalApi\('reply-delay'/);
 });
+
+test('account workspace prioritizes session controls and separates maintenance from everyday settings',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ const start=html.indexOf('<section data-panel="accounts"'),end=html.indexOf('<section data-panel="settings"',start),accountHtml=html.slice(start,end);
+ assert.match(accountHtml,/<aside class="account-sidebar"[\s\S]*?id="managed-accounts"[\s\S]*?<\/aside>/);
+ assert.ok(accountHtml.indexOf('id="gateway-controls"')<accountHtml.indexOf('id="wa-form"'));
+ assert.match(accountHtml,/<details id="account-lifecycle" hidden>[\s\S]*?id="archive-account"[\s\S]*?id="delete-account"[\s\S]*?<\/details>/);
+ assert.match(js,/\$\('account-lifecycle'\)\.hidden=!account/);
+ assert.match(js,/\$\('managed-account-count'\)\.textContent=accountChoices\.length/);
+ assert.match(js,/item\.archived\?'已停用':item\.enabled\?'自动回复开启':'自动回复关闭'/);
+ assert.match(js,/if\(id===account&&!accountLoadFailed\)return true/);
+ assert.match(css,/\.account-sidebar\{min-width:0/);
+ assert.match(css,/\.managed-account-title strong\{min-width:0;overflow-wrap:anywhere\}/);
+});
