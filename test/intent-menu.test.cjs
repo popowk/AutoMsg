@@ -270,3 +270,22 @@ test('greetings during active collection do not become customer answers',()=>{
   assert.equal(next.plan.state.index,a.plan.state.index);assert.deepEqual(next.plan.fields,a.plan.fields);
  }
 });
+
+test('catalogue product categories and concrete product counts enter purchase without a directory',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const product of ['Solar CCTV','ColorNext Pro','OculiNext','GreenNext','AI PoE Switch','VMS Server','LCD Video Wall Monitor','HD Analog Camera','Long Range Thermal Camera','LPR Camera','Fire Detection Camera','JVS-N47-AOR','JVS-ND7932-HV','JVS-S10-8P-120W','JVS-60W30AH-12V&5V']){
+  const route=routeIntent(m,product,opts);
+  assert.equal(route.rule.id,'purchase',product);assert.equal(route.reason.kind,'product',product);
+  assert.deepEqual(route.plan.fields,[{field:'Product',value:product}],product);
+  assert.match(route.plan.reply,/How many/);
+ }
+ for(const product of ['PoE Switch','JVS-N47-AOR','Thermal Camera']){
+  const route=routeIntent(m,product+' 12 pcs',opts);
+  assert.equal(route.rule.id,'purchase',product);assert.equal(route.plan.done,true);
+  assert.deepEqual(route.plan.fields,[{field:'Product',value:product},{field:'Quantity',value:'12'}]);
+ }
+ for(const input of ['4MP','4G','AI','H.265+','5 MP 4 nos','switch','server','I do not want a camera']){
+  assert.equal(routeIntent(m,input,opts).plan.menu,true,input);
+ }
+ assert.equal(routeIntent(m,'JVS-N47-AOR broken',opts).rule.id,'support');
+});

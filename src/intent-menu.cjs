@@ -112,7 +112,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
  }
- if(purchaseRule&&explicitProduct(message,true)&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
+ const pair=splitProductQuantity(message);
+ // A bare count is only a sales intent when the product itself is concrete;
+ // keep resolution-only pairs such as "5 MP 4 nos" in the existing guide.
+ if(purchaseRule&&(explicitProduct(message,true)||pair&&explicitProduct(pair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
  // Ad entrants are sales leads, not automatically retail purchasers.
  // Honor explicit requests first. Only an unclear sales lead gets one
  // focused purchase/distributor question, not the full business menu.
