@@ -196,3 +196,13 @@ test('desktop read forwards only explicit inbound message keys to the active nat
  try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.read('12345','123456789',['a','a','b']),true);assert.deepEqual(reads[0],[{remoteJid:'123456789@s.whatsapp.net',id:'a',fromMe:false},{remoteJid:'123456789@s.whatsapp.net',id:'b',fromMe:false}]);engine.stop('12345');assert.equal(await engine.read('12345','123456789',['c']),false);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native history diagnostics report batches without claiming complete phone history',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-history-status-')),ev=new EventEmitter(),rows=[],clock=1800000000000;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){}})};
+ const engine=createNative({root,load:async()=>lib,now:()=>clock,onMessage:(_id,m)=>rows.push(...m)});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').historySync.batches,0);
+ ev.emit('messaging-history.set',{messages:[{key:{id:'a',fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:clock/1000,message:{conversation:'hello'}}],isLatest:false});
+ ev.emit('messaging-history.set',{messages:[],isLatest:true});assert.deepEqual(engine.status('12345').historySync,{batches:2,received:1,lastAt:clock,latest:true});
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
