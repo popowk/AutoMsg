@@ -270,3 +270,13 @@ test('greetings during active collection do not become customer answers',()=>{
   assert.equal(next.plan.state.index,a.plan.state.index);assert.deepEqual(next.plan.fields,a.plan.fields);
  }
 });
+
+test('explicit company email requests are answered directly across supported languages without consuming active fields',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const text of ['Email','Your email address?','Can you send me your email?','请问你们的邮箱','Votre courriel','Correo electrónico','Seu e-mail','Alamat emel','Alamat email','Địa chỉ email','البريد الإلكتروني','ইমেইল ঠিকানা','इमेल ठेगाना']){
+  const r=routeIntent(m,text,opts);assert.equal(r?.plan.reply,'info@jovision.com',text);assert.equal(r.reason.kind,'email');
+ }
+ const active=routeIntent(m,'buy',opts).plan.state;
+ const r=routeIntent(m,'Your email?',{...opts,state:active});assert.deepEqual(r.plan.state,active);assert.deepEqual(r.plan.fields,[]);
+ for(const text of ['my email is me@example.com','email not working','I do not want your email','buy email cameras'])assert.notEqual(routeIntent(m,text,opts)?.reason?.kind,'email',text);
+});

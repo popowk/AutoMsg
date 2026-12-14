@@ -165,3 +165,15 @@ test('network recovery shortens backoff but never restarts terminal or pairing s
   address='10.0.0.4';engine.checkNetwork();assert.equal(engine.status('12345').state,'LOGGED_OUT');assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native history and append events import inbound rows separately from live notifications',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-history-')),ev=new EventEmitter(),rows=[];let options;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:o=>{options=o;return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,onMessage:(_id,m)=>rows.push(...m)});
+ const msg=id=>({key:{id,fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:1800000000,message:{conversation:'hello'}});
+ try{await engine.start('12345');assert.equal(options.syncFullHistory,true);
+ ev.emit('messaging-history.set',{messages:[msg('old')]});ev.emit('messages.upsert',{type:'append',messages:[msg('append')]});ev.emit('messages.upsert',{type:'notify',messages:[msg('new')]});
+ assert.deepEqual(rows.map(r=>[r.id,!!r.history]),[['old',true],['append',true],['new',false]]);
+ engine.stop('12345');ev.emit('messaging-history.set',{messages:[msg('stale')]});assert.equal(rows.length,3);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
