@@ -20,12 +20,12 @@ test('call adapters distinguish voice and video, deduplicate IDs, reject group a
  assert.match(payload({...voice,phone:voice.from,body:'',received:clock},'dingtalk').text.content,/语音来电/);
 });
 test('native call listener accepts live offers only and ignores stopped sockets',async()=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-call-')),ev=new EventEmitter(),rows=[];
- const engine=createNative({root,now:()=>clock,load:async()=>({useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,user:{id:'12345@s.whatsapp.net'},end(){}})}),onMessage:(id,items)=>rows.push(...items)});
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-call-')),ev=new EventEmitter(),rows=[],rejected=[];
+ const engine=createNative({root,now:()=>clock,load:async()=>({useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,user:{id:'12345@s.whatsapp.net'},rejectCall:async(id,from)=>rejected.push([id,from]),end(){}})}),onMessage:(id,items)=>rows.push(...items)});
  try{
   await engine.start(account);ev.emit('connection.update',{connection:'open'});
   ev.emit('call',[offer,{...offer,id:'b',status:'ringing'},{...offer,id:'c',isGroup:true},{...offer,id:'d',isVideo:true}]);
-  assert.deepEqual(rows.map(x=>x.attachment.kind),['voice_call','video_call']);
+  assert.deepEqual(rows.map(x=>x.attachment.kind),['voice_call','video_call']);await Promise.resolve();assert.deepEqual(rejected.map(x=>x[0]),['call-a','d']);
   engine.stop(account);ev.emit('call',[{...offer,id:'e'}]);assert.equal(rows.length,2);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -36,7 +36,7 @@ test('unrecognized media guidance preserves active questions and language',()=>{
  assert.deepEqual(guide.plan.state,state);assert.deepEqual(guide.plan.fields,[]);assert.match(guide.plan.reply,/语音留言/);assert.match(callReply('zh'),/来电/);
  assert.match(routeMedia(rules,{clock,account},'video').plan.reply,/video/);
 });
-test('call-only customer receives notice but no message; later call within chat window guides once',async()=>{
+test('native call-only customer receives apology and directory, preserving later chat flow',async()=>{
  const sent=[],notifications=[];let time=clock;
  const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{sent.push({to,text});return {ok:true,id:'out'+sent.length};}};
  const rules=[{id:'p',intent:'Price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?',steps:[{field:'qty',type:'number',question:'How many?'}],completion:'Thanks'}];
@@ -46,18 +46,18 @@ test('call-only customer receives notice but no message; later call within chat 
  const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
  try{
   const first=call('first');s.enqueue([first,first]);await settle();
-  assert.equal(sent.length,0);assert.equal(notifications.length,1);
-  assert.equal(s.conversation(phone,true).inbound[0].state,'call_received');
+  assert.equal(sent.length,1);assert.match(sent[0].text,/Sorry/);assert.match(sent[0].text,/1\. Price/);assert.equal(notifications.length,1);
+  assert.equal(s.conversation(phone,true) .inbound[0].state,'sent');
   assert.equal(callAsset(s.conversation(phone,true).inbound[0].attachment).kind,'voice_call');
   await assert.rejects(s.manualReply(phone,'Hello','1234567890abcdef','',true),/24 小时/);
   await assert.rejects(s.downloadAttachment(first.id),/附件不存在/);
-  time+=1000;s.enqueue([msg('p','price')]);await settle();assert.match(sent[0].text,/How many/);
-  time+=1000;const voice=call('second'),video=call('third',true);s.enqueue([voice,video,voice]);await settle();
-  assert.equal(sent.length,2);assert.match(sent[1].text,/Thank you for calling/);
+  time+=1000;s.enqueue([msg('p','price')]);await settle();assert.match(sent[1].text,/How many/);
+  time+=301000;const voice=call('second'),video=call('third',true);s.enqueue([voice,video,voice]);await settle();
+  assert.equal(sent.length,3);assert.match(sent[2].text,/Sorry/);
   assert.equal(s.conversation(phone).customer.name,'Customer');assert.equal(s.conversation(phone).customer.intent,'Price');
   assert.equal(s.conversation(phone).inbound.find(x=>x.id===video.id).state,'cooldown');
-  time+=1000;s.enqueue([msg('quantity','10 pcs')]);await settle();assert.equal(sent[2].text,'Thanks');
-  time+=86400001;s.enqueue([call('expired-window')]);await settle();assert.equal(sent.length,3);
+  time+=1000;s.enqueue([msg('quantity','10 pcs')]);await settle();assert.equal(sent[3].text,'Thanks');
+  time+=86400001;s.enqueue([call('expired-window')]);await settle();assert.equal(sent.length,5);
   assert.equal(notifications.filter(x=>x.message_type.endsWith('_call')).length,4);
  }finally{s.close();}
 });

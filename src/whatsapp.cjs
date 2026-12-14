@@ -10,7 +10,7 @@ const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisi
 const {sendNotification}=require('./notifications.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
-const {metadata,download,captionText,readAttachment,MAX,discardBody}=require('./inbound-media.cjs');
+const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
 const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
@@ -138,7 +138,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     });
     if(result.added||result.enriched)onChange();
     if(result.added)try{onInbound(result.added);}catch{}
-    if(cacheRoot&&result.added){for(const m of items)if(m.attachment&&['image','audio','video','sticker'].includes(m.attachment.kind)&&prefetchQueue.size<64&&!chatCache.get('media',m.id))prefetchQueue.add(m.id);void prefetchMedia();}
+    if(cacheRoot&&result.added){for(const m of items)if(m.attachment&&['image','audio','video','sticker'].includes(mediaKind(m.attachment))&&prefetchQueue.size<64&&!chatCache.get('media',m.id))prefetchQueue.add(m.id);void prefetchMedia();}
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
@@ -168,7 +168,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const id=prefetchQueue.values().next().value;prefetchQueue.delete(id);
         const row=statement(db,'SELECT attachment FROM messages WHERE id=?').get(id);
         if(!row?.attachment||chatCache.get('media',id))continue;
-        try{const asset=JSON.parse(row.attachment);if(['image','video','audio','sticker'].includes(asset.kind))await cachedDownload(id,asset,getSettings());}catch{}
+        try{const asset=JSON.parse(row.attachment);if(['image','video','audio','sticker'].includes(mediaKind(asset)))await cachedDownload(id,asset,getSettings());}catch{}
       }
     }finally{prefetchRunning=false;finish();}
   }
@@ -303,7 +303,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const set=(state,reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
     if(!c||!s?.enabled||s.archived||c.paused||c.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>120000){set('call_received');return;}
     const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND received<=? AND (body<>'' OR attachment<>'') AND "+notCall).get(m.phone,m.received).last;
-    if(!last||now()-last>=86400000){set('call_received');return;}
+    if(s.kind!=='native'&&(!last||now()-last>=86400000)){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
     const options={state,clock:now(),account:s.phone,previousLanguage:c.language};
@@ -314,7 +314,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const result=await deliver({settings:s,phone:m.phone,text,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
         if(result.cancelled)set('call_received');
         else if(!result.ok)set('failed',text,'','HTTP '+result.status);
-        else {if(result.id&&route.plan.state&&!state)saveFlow.run(m.phone,JSON.stringify(route.plan.state));set(result.id?'sent':'uncertain',text,result.id||'');}
+        else {if(result.id&&route.plan.state&&(!state||state.expires<=now()))saveFlow.run(m.phone,JSON.stringify(route.plan.state));set(result.id?'sent':'uncertain',text,result.id||'');}
       }catch{set('uncertain',text,'','请求中断，避免重复发送');}
     })();
   }
@@ -325,7 +325,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(m.body.trim())){statement(db,'UPDATE contacts SET opted_out=1,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_out');return;}
         if(/^(start|subscribe|重新订阅)$/i.test(m.body.trim())&&c.opted_out){statement(db,'UPDATE contacts SET opted_out=0,paused=1 WHERE phone=?').run(m.phone);clearFlow.run(m.phone);set('opted_in');return;}
         if(c.opted_out){set('opted_out_hold');return;}
-        const image=imageAsset(m.attachment),audio=audioAsset(m.attachment);let video=false;try{const a=JSON.parse(m.attachment||'null');video=a?.kind==='video'||/^video\//i.test(a?.mime||'');}catch{}
+        const image=imageAsset(m.attachment),audio=audioAsset(m.attachment);let video=false;try{const a=JSON.parse(m.attachment||'null');video=mediaKind(a)==='video'||/^video\//i.test(a?.mime||'');}catch{}
         if(!m.body&&!image&&!audio&&!video){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const rules=matcher(),existing=readFlow.get(m.phone);

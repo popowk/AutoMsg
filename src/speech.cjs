@@ -1,6 +1,7 @@
 'use strict';
 // OpenAI-compatible multipart transcription; explicitly configured by the owner.
 // Audio is sent only to the configured endpoint, never to a fallback provider.
+const {mediaKind}=require('./inbound-media.cjs');
 const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
 // One shared budget for all accounts and connection tests. Reserve before
 // downloading media so waiting jobs do not retain large audio buffers.
@@ -36,11 +37,11 @@ function validateSpeech(input,previous={}){
 }
 function publicSpeech(s){return {enabled:s?.enabled===true,video:s?.video===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
 function audioAsset(raw){
- try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
+ try{const a=JSON.parse(raw||'null');if(a&&(mediaKind(a)==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
  return null;
 }
 function videoAsset(raw){
- try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='video'||/^video\/mp4(?:;|$)/i.test(a.mime||'')))return a;}catch{}
+ try{const a=JSON.parse(raw||'null');if(a&&(mediaKind(a)==='video'||/^video\/mp4(?:;|$)/i.test(a.mime||'')))return a;}catch{}
  return null;
 }
 function speechAsset(raw,settings){return audioAsset(raw)||(settings?.video===true?videoAsset(raw):null);}

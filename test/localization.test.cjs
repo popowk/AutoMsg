@@ -165,3 +165,13 @@ test('legacy native captions and image types remain recognizable',()=>{
  const a={kind:'imageMessage',provider:'native',raw:JSON.stringify({message:{ephemeralMessage:{message:{imageMessage:{caption:'Here is my menu'}}}}})};
  assert.equal(mediaKind(a),'image');assert.equal(captionText('',a),'Here is my menu');assert.equal(unwrapMessage({ephemeralMessage:{message:{viewOnceMessage:{message:{imageMessage:{}}}}}}),null);
 });
+
+test('OEM/ODM template remains independently selectable and localized',()=>{
+ const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const source=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
+ const make=new Function(source+';return customizationTemplate;')();
+ const rule=validateRules([make('custom')])[0];
+ assert.equal(rule.menu,true);assert.equal(Object.keys(rule.locales).length,10);
+ const route=routeIntent(compileRules([rule]),'OEM',{first:true,clock,account,previousLanguage:'bn',advertisement:true});
+ assert.equal(route.rule.id,'custom');assert.match(route.plan.reply,/কাস্টমাইজ/);
+});

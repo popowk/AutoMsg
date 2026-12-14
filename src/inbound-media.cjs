@@ -24,7 +24,7 @@ function unwrapMessage(m){
 function captionText(body,raw){
  const text=typeof body==='string'?body:'';
  let a=raw;try{if(typeof raw==='string')a=JSON.parse(raw);}catch{return text;}
- if(!a||typeof a!=='object'||!['image','video','document'].includes(mediaKind(a)))return text;
+ if(!a||typeof a!=='object'||!['image','video'].includes(mediaKind(a)))return text;
  let caption=typeof a.caption==='string'?a.caption.trim():'';
  if(!caption&&a.provider==='native'&&typeof a.raw==='string'&&a.raw.length<=256*1024)try{const content=unwrapMessage(JSON.parse(a.raw).message);const item=content?.imageMessage||content?.videoMessage||content?.documentMessage;caption=typeof item?.caption==='string'?item.caption.trim():'';}catch{}
  return (text.trim()||caption).slice(0,8192);
