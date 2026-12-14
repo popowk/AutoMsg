@@ -271,3 +271,14 @@ test('terminal uncertain send can be explicitly retried with a new ID while infl
  await h.send();assert.equal(calls.length,1);assert.equal(prompts.length,1);assert.equal(button.disabled,false);
  allow=true;await h.send();assert.equal(calls.length,2);assert.notEqual(calls[0].id,calls[1].id);assert.equal(calls[1].mediaId,'pdf');assert.equal(controls['manual-media'].value,'');assert.equal(h.manualPendingIds.size,0);
 });
+
+test('account search is case-insensitive and keeps active accounts ahead of archived accounts without mutating the original list',()=>{
+ const code=extract('function visibleManagedAccounts(items,query){','function renderAccountChoices(){');
+ const visible=new Function(code+';return visibleManagedAccounts;')();
+ const items=[{label:'Sales EU',archived:true},{label:'Sales Asia',archived:false},{label:'海外销售',archived:false},{label:'sales US',archived:true}];
+ assert.deepEqual(visible(items,' SALES ').map(x=>x.label),['Sales Asia','Sales EU','sales US']);
+ assert.deepEqual(visible(items,'海外').map(x=>x.label),['海外销售']);
+ assert.deepEqual(visible(items,'not found'),[]);
+ assert.deepEqual(visible(items,'').map(x=>x.label),['Sales Asia','海外销售','Sales EU','sales US']);
+ assert.equal(items[0].label,'Sales EU');
+});
