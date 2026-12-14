@@ -16,8 +16,9 @@ function publicTranslation(s){return {enabled:s?.enabled===true,region:s?.region
 function retryDelay(response,attempt){
  const raw=String(response.headers?.get('retry-after')||'').trim();
  const requested=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
+ if(Number.isFinite(requested)&&requested>2500)return null;
  const delay=Number.isFinite(requested)&&requested>0?requested:[350,900][attempt]||900;
- return Math.min(2500,Math.max(150,delay));
+ return Math.max(150,delay);
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function requestTranslation(settings,text,fetchImpl){
@@ -34,7 +35,7 @@ async function requestTranslation(settings,text,fetchImpl){
   if(!response.ok||!response.body){
    const status=response.status;const delay=retryDelay(response,attempt);
    await discardBody(response);
-   if(attempt<1&&[429,500,502,503,504].includes(status)){await sleep(delay);continue;}
+   if(attempt<1&&delay!==null&&[429,500,502,503,504].includes(status)){await sleep(delay);continue;}
    const error=Error('翻译接口请求失败');error.status=status;throw error;
   }
   const data=JSON.parse((await readBounded(response.body,128*1024,'翻译响应过大')).toString('utf8'));
