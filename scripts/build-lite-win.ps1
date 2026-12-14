@@ -15,7 +15,6 @@ node scripts/hot-package.cjs prepare lite
 if ($LASTEXITCODE -ne 0) { throw 'Compatibility metadata generation failed' }
 Copy-Item src (Join-Path $resources 'app/src') -Recurse
 Copy-Item scripts/lite-host.cjs (Join-Path $resources 'app/scripts/')
-Copy-Item (Get-Command node.exe).Source (Join-Path $resources 'node.exe')
 node scripts/xray-release.cjs $resources
 if ($LASTEXITCODE -ne 0) { throw 'Xray installation failed' }
 node scripts/lite-dependencies.cjs (Join-Path $resources 'app')
@@ -59,6 +58,7 @@ if ($env:WIN_CSC_LINK) {
     Remove-Item $pfx -Force -ErrorAction SilentlyContinue
   }
 }
+if (Test-Path (Join-Path $resources 'node.exe')) { throw 'Unexpected bundled Node.js runtime' }
 $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw 'Windows Lite packaged self-test failed' }
 node scripts/package-size.cjs $app
@@ -71,6 +71,7 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('automsg-lite-' + [guid]::NewGuid(
 try {
   Expand-Archive -LiteralPath $archive -DestinationPath $temp
   $unpacked = Join-Path $temp 'AutoMsg Lite/AutoMsgLite.exe'
+  if (Test-Path (Join-Path $temp 'AutoMsg Lite/resources/node.exe')) { throw 'Unexpected bundled Node.js in ZIP' }
   if ($signed -and (Get-AuthenticodeSignature $unpacked).Status -ne 'Valid') { throw 'Extracted Windows signature invalid' }
   $p = Start-Process -FilePath $unpacked -ArgumentList '--self-test' -Wait -PassThru
   if ($p.ExitCode -ne 0) { throw 'Extracted Windows ZIP startup failed' }

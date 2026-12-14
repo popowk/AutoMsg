@@ -37,9 +37,61 @@ func masterKey(profile: URL) throws -> Data {
     guard saved == errSecSuccess else { throw LiteError(text: "无法保存钥匙串密钥 (" + String(saved) + ")") }
     return key
 }
+// Finder-launched apps do not inherit a terminal's full PATH. Probe
+// installed executables directly, without a shell or a bundled fallback.
+func nodeEnvironment() -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    env.removeValue(forKey: "NODE_OPTIONS")
+    env.removeValue(forKey: "NODE_PATH")
+    return env
+}
+func systemNode() throws -> URL {
+    let fm = FileManager.default
+    let env = nodeEnvironment()
+    let home = fm.homeDirectoryForCurrentUser.path
+    var candidates: [String] = []
+    if let bin = env["NVM_BIN"], bin.hasPrefix("/") { candidates.append(bin + "/node") }
+    for dir in (env["PATH"] ?? "").split(separator: ":") where dir.hasPrefix("/") {
+        candidates.append(String(dir) + "/node")
+    }
+    candidates += ["/opt/homebrew/opt/node@24/bin/node", "/opt/homebrew/bin/node",
+                   "/usr/local/opt/node@24/bin/node", "/usr/local/bin/node", "/usr/bin/node",
+                   home + "/.volta/bin/node", home + "/.local/share/mise/shims/node",
+                   home + "/.asdf/shims/node"]
+    for root in [env["NVM_DIR"] ?? home + "/.nvm", home + "/.local/share/fnm"] where root.hasPrefix("/") {
+        for folder in [root + "/versions/node", root + "/node-versions"] {
+            let versions = (try? fm.contentsOfDirectory(atPath: folder)) ?? []
+            for v in versions.filter({ $0.hasPrefix("v24.") }).sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) {
+                candidates += [folder + "/" + v + "/bin/node", folder + "/" + v + "/installation/bin/node"]
+            }
+        }
+    }
+    let bundled = Bundle.main.bundleURL.standardizedFileURL.path + "/"
+    var seen = Set<String>()
+    for path in candidates where seen.insert(path).inserted {
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard !url.path.hasPrefix(bundled), fm.isExecutableFile(atPath: url.path) else { continue }
+        let probe = Process()
+        probe.executableURL = url
+        probe.environment = env
+        probe.currentDirectoryURL = URL(fileURLWithPath: home, isDirectory: true)
+        probe.arguments = ["-e", "if(process.versions.node.split('.')[0]!=='24'||process.arch!=='arm64')process.exit(1);require('node:sqlite')"]
+        probe.standardOutput = FileHandle.nullDevice
+        probe.standardError = FileHandle.nullDevice
+        do {
+            try probe.run()
+            let deadline = Date().addingTimeInterval(3)
+            while probe.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.025) }
+            if probe.isRunning { probe.terminate(); continue }
+            if probe.terminationStatus == 0 { return url }
+        } catch { continue }
+    }
+    throw LiteError(text: "未找到可用的 Node.js 24 (Apple Silicon)。请安装 Node.js 24 后重新打开 AutoMsg。Homebrew: brew install node@24")
+}
 func launchHost(resources: URL, profile: URL, key: Data, port: Int, output: Pipe?) throws -> Process {
     let child = Process()
-    child.executableURL = resources.appendingPathComponent("node")
+    child.executableURL = try systemNode()
+    child.environment = nodeEnvironment()
     child.arguments = [resources.appendingPathComponent("app/scripts/lite-host.cjs").path,
                        "--data-dir", profile.path, "--key-stdin", "--port", String(port), "--managed"]
     child.currentDirectoryURL = resources.appendingPathComponent("app")
@@ -188,10 +240,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--self-test") {
     guard let resources = Bundle.main.resourceURL else { exit(1) }
     let child = Process()
-    child.executableURL = resources.appendingPathComponent("node")
-    child.arguments = [resources.appendingPathComponent("app/scripts/lite-host.cjs").path, "--self-test"]
-    do { try child.run(); child.waitUntilExit(); exit(child.terminationStatus) }
-    catch { fputs("Lite self-test failed\n", stderr); exit(1) }
+    do {
+        child.executableURL = try systemNode()
+        child.environment = nodeEnvironment()
+        child.arguments = [resources.appendingPathComponent("app/scripts/lite-host.cjs").path, "--self-test"]
+        try child.run(); child.waitUntilExit(); exit(child.terminationStatus)
+    } catch { fputs(error.localizedDescription + "\n", stderr); exit(1) }
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
