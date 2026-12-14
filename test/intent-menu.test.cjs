@@ -299,3 +299,19 @@ test('catalogue product categories and concrete product counts enter purchase wi
  }
  assert.equal(routeIntent(m,'JVS-N47-AOR broken',opts).rule.id,'support');
 });
+
+test('explicit multi-product orders preserve every item and quantity and send the configured catalogue',()=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ const m=compileRules(validateRules([{...purchase,completionMediaId:id},support,welcome]));
+ const input='JVS-N47-AOR 12 pcs\nAI PoE Switch 4 pcs\nThermal Camera 2 units';
+ const r=routeIntent(m,input,{first:true,clock,account});
+ assert.equal(r.reason.kind,'product_list');assert.equal(r.plan.done,true);assert.equal(r.plan.handoff,true);assert.equal(r.plan.mediaId,id);
+ assert.deepEqual(r.plan.fields,[{field:'Product',value:'JVS-N47-AOR × 12\nAI PoE Switch × 4\nThermal Camera × 2'},{field:'Quantity',value:'18'}]);
+ const countryRule={...purchase,steps:[...purchase.steps,{field:'Country',question:'Which country?',type:'text'}],completionMediaId:id};
+ const c=compileRules(validateRules([countryRule,support,welcome]));
+ assert.equal(routeIntent(c,input,{first:true,clock,account}).plan.state.index,2);
+ assert.equal(routeIntent(c,input,{first:true,clock,account,phoneCountry:'Malaysia'}).plan.mediaId,id);
+ assert.equal(routeIntent(c,input+'\nCountry: Kenya',{first:true,clock,account}).plan.fields.at(-1).value,'Kenya');
+ assert.notEqual(routeIntent(m,'4MP 2 pcs\n4G 3 pcs',{first:true,clock,account})?.reason?.kind,'product_list');
+ assert.notEqual(routeIntent(m,'JVS-N47-AOR 12 pcs\nbroken camera',{first:true,clock,account})?.reason?.kind,'product_list');
+});

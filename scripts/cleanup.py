@@ -18,10 +18,12 @@ def version(tag):
 def complete(r):
     v = r["tag_name"].removesuffix("-preview")[1:]
     names = {a["name"] for a in r["assets"] if a["size"] > 0 and a["state"] == "uploaded"}
-    # Native-only releases have a distinct title and must contain both platforms.
-    if (r["name"] or "").startswith("AutoMsg Lite "):
-        required = {f"AutoMsg-Lite-{v}-mac-arm64.zip", f"AutoMsg-Lite-{v}-win-x64.zip", f"AutoMsg-Lite-{v}-hot.json"}
-        return required <= names
+    # Branding is independent of the backwards-compatible native asset names.
+    # Any native asset requires the full native trio; never mistake a partial
+    # native release for a valid legacy package.
+    native = {f"AutoMsg-Lite-{v}-mac-arm64.zip", f"AutoMsg-Lite-{v}-win-x64.zip", f"AutoMsg-Lite-{v}-hot.json"}
+    if native & names or (r["name"] or "").startswith("AutoMsg Lite "):
+        return native <= names
     # New packages are ARM64-only; keep legacy releases eligible for the
     # normal retention policy until a replacement has been published.
     mac_arch = "arm64" if f"AutoMsg-{v}-mac-arm64.dmg" in names else "universal"

@@ -178,6 +178,41 @@ function purchaseDetails(message){
  }
  return pair?{...pair,country}:null;
 }
+// Parse an explicit itemized list without guessing the quantities in prose.
+function purchaseList(message){
+ const input=String(message??'').normalize('NFKC').trim();if(!input||input.length>1800)return null;
+ const lines=input.split(/[\r\n;；]+/u).map(x=>x.trim()).filter(Boolean);
+ if(lines.length<2||lines.length>13)return null;
+ let country='';
+ const destination=lines.at(-1).match(/^(?:country|destination country|国家|目的国)\s*[:：]\s*([\p{L}][\p{L}\p{M} .’'-]{1,59})$/iu);
+ if(destination){country=destination[1];lines.pop();}
+ if(lines.length<2||lines.length>12)return null;
+ const items=[];
+ for(const line of lines){
+  const text=line.replace(/^(?:[-•]\s+|\d{1,2}[.)]\s+)/u,'');
+  const pair=purchaseAnswer(text);
+  if(!pair||!explicitProduct(pair.product,true))return null;
+  items.push(pair);
+ }
+ const quantity=items.reduce((n,x)=>n+Number(x.quantity),0);
+ if(!Number.isSafeInteger(quantity))return null;
+ return {items,quantity:String(quantity),country};
+}
+function startPurchaseList(rule,clock,account,details,lang){
+ const steps=rule?.steps||[];
+ if(!details||!rule?.handoff||!canPrefillPurchase(rule)||steps.length<2||steps.length>3||steps.length===3&&!countryField(steps[2])||steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice'))return null;
+ const initial=start(rule,clock,account,lang);
+ const fields=[{field:steps[0].field,value:details.items.map(x=>x.product+' × '+x.quantity).join('\n')},{field:steps[1].field,value:details.quantity}];
+ let plan;
+ if(steps.length===3){
+  const state={...initial.state,index:2,fields};
+  plan=details.country?advance(rule,state,details.country,clock):{reply:question(localStep(rule,steps[2],lang)),mediaId:'',state,fields,done:false,handoff:false};
+ }else plan={reply:localized(rule,lang,'completion'),mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:true};
+ if(!plan||plan.invalid)return null;
+ const reply=[localized(rule,lang,'reply'),plan.reply].filter(Boolean).join('\n\n');
+ if(reply.length>(plan.mediaId?1024:4096))return null;
+ return {...plan,reply};
+}
 function purchasePrefill(message){
  const pair=purchaseDetails(message);
  if(pair)return pair;
@@ -230,4 +265,4 @@ function reuseKnown(rule,plan,raw,clock,message='',phoneCountry=''){
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply:reply.trimEnd()};
 }
-module.exports={explicitProduct,validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};
+module.exports={purchaseList,startPurchaseList,explicitProduct,validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};

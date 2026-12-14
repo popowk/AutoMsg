@@ -1,14 +1,14 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {createAuthStore}=require('./auth-store.cjs');
 const {MAX,mediaLimit,readNativeAttachment,unwrapMessage}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const {callRecord}=require('./call-events.cjs');
 const jid=id=>toJid(id,'s.whatsapp.net');
-function parse(msg,lib){
+function parse(msg,lib,outgoing=false){
  const key=msg?.key,remote=key?.remoteJid||'',m=msg?.message;
- if(!m||key.fromMe!==false||typeof key.id!=='string')return null;
+ if(!m||key?.fromMe!==outgoing||typeof key.id!=='string')return null;
  const from=fromJid(remote,'s.whatsapp.net');if(!from)return null;
  const ts=Number(msg.messageTimestamp)*1000;if(!Number.isFinite(ts)||ts<=0)return null;
  const content=unwrapMessage(m);if(!content)return null;
@@ -24,7 +24,7 @@ function parse(msg,lib){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt)||phoneFromJid(key.senderPn),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
+function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
  function networkKey(){
   try{
@@ -34,7 +34,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
   }catch{return null;}
  }
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
   cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
@@ -102,7 +102,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    socket.ev.on('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){clearHandshake(s);s.qr=u.qr;s.state='SCAN_QR_CODE';}
-    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.attempts=0;s.networkLost=false;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
+    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;s.networkLost=false;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       const isReason=(name,fallback)=>code===fallback||(code!==undefined&&code===lib.DisconnectReason?.[name]);
@@ -123,17 +123,25 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg call reception failed');}
    });
    const recentAds=new Map();
-   function ingestMessages(messages,historical=false){
+   function ingestMessages(messages,historical=false,append=false){
     if(!current()||!Array.isArray(messages))return;
     const rows=[];
     for(const msg of messages)try{
-      if(msg?.key?.fromMe===true){if(historical)continue;const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));if(from&&ad?.type==='ad'){if(recentAds.size>=500)recentAds.delete(recentAds.keys().next().value);recentAds.set(from,{ad,at:now()});}continue;}
+      if(msg?.key?.fromMe===true){
+       const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));
+       if(!historical&&from&&ad?.type==='ad'){if(recentAds.size>=500)recentAds.delete(recentAds.keys().next().value);recentAds.set(from,{ad,at:now()});}
+       if(s.localIds.has(msg.key.id))continue;
+       const row=parse(msg,lib,true);if(!row||(!row.text&&!row.attachment))continue;
+       const freshAppend=append&&s.openedAt>0&&row.timestamp>=Math.floor(s.openedAt/1000)*1000&&Math.abs(now()-row.timestamp)<=60000;
+       rows.push({...row,outgoing:true,history:historical&&!freshAppend});continue;
+      }
       const row=parse(msg,lib);if(!row)continue;if(historical){rows.push({...row,history:true});continue;}const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}rows.push(row);
     }catch{}
     if(rows.length)try{for(let i=0;i<rows.length;i+=200)onMessage(id,rows.slice(i,i+200));void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from).slice(0,500)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
    }
-   socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append');});
+   socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
    socket.ev.on('messaging-history.set',event=>ingestMessages(event?.messages,true));
+   socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}}});
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  // Called by the existing account monitor; no extra per-account timers.
@@ -171,7 +179,13 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
-  s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
+  const messageId=typeof s.lib?.generateMessageIDV2==='function'?s.lib.generateMessageIDV2(s.socket.user?.id):crypto.randomBytes(16).toString('hex').toUpperCase();
+  const remember=value=>{if(!value)return;s.localIds.add(value);while(s.localIds.size>4096)s.localIds.delete(s.localIds.values().next().value);};remember(messageId);
+  s.busy++;try{const m=await s.socket.sendMessage(to,payload,{messageId});remember(m?.key?.id);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
+ }
+ async function read(id,phone,ids){
+  const s=get(id),remoteJid=jid(phone);if(!remoteJid||!status(id).ok||typeof s.socket?.readMessages!=='function'||!Array.isArray(ids)||!ids.length)return false;
+  const socket=s.socket;s.busy++;try{await socket.readMessages([...new Set(ids)].slice(0,200).map(id=>({remoteJid,id,fromMe:false})));return true;}catch{return false;}finally{s.busy--;}
  }
  async function avatar(id,customer){
   const s=get(id),to=jid(customer);
@@ -191,6 +205,6 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    },asset.mime,asset.name,45000,limit);
   }finally{s.busy--;}
  }
- return {start,stop,forget,action,qr,status,send,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
+ return {start,stop,forget,action,qr,status,send,read,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
 }
 module.exports={createNative,parse,jid};

@@ -1,5 +1,5 @@
 'use strict';
-const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct}=require('./flows.cjs');
+const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct,purchaseList,startPurchaseList}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
@@ -87,6 +87,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  if(requestsEmail(message)){const reply='info@jovision.com',rule={intent:'Email'};return {rule,match:{intent:rule.intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:!valid,handoff:false,menu:!!valid},reason:{kind:'email'}};}
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
+ const list=purchaseList(message);
+ const listRule=list?matcher.purchaseFor?.(message,clock):null;
+ if(listRule&&(!current||current.id===listRule.id&&state.index<2)){
+  const decision=matcher.decide(message,clock);
+  if((!decision.match||decision.match.id===listRule.id)&&!decision.candidates.length){
+   let plan=startPurchaseList(listRule,clock,account,list,lang);
+   if(plan){plan=reuseKnown(listRule,plan,knownCustomer,clock,message,phoneCountry);return {rule:listRule,match:{id:listRule.id,intent:listRule.intent,reply:listRule.reply},plan,reason:{kind:'product_list'}};}
+  }
+ }
  const continuation=current?advance(current,{...state,previousLang:state.lang,lang},isGreeting(message)?'':message,clock):null;
  const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
@@ -115,10 +124,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // already enable human takeover. Never invent quantities or a company name.
  const projectText=String(message||'').trim();
  const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
- const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.completionMediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
+ const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
  if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
-  return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
+  return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:purchaseRule.completionMediaId||'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
  }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
