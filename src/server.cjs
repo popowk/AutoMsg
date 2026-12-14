@@ -23,7 +23,7 @@ const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
-const {validateTranslation,publicTranslation,testTranslation}=require('./translation.cjs');
+const {activateTranslation,migrateTranslationConfig,publicTranslation,testTranslation}=require('./translation.cjs');
 const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
@@ -89,7 +89,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   // Legacy enabled configs get a fresh watermark: never backfill old chats.
-  if(config.translation?.enabled===true&&(!Number.isSafeInteger(config.translation.enabledAt)||config.translation.enabledAt<0||config.translation.enabledAt>Date.now()+60000))save({...config,translation:{...config.translation,enabledAt:Date.now()}});
+  const migratedTranslation=migrateTranslationConfig(config.translation);
+  if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
@@ -290,8 +291,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
       if(method==='POST'&&route==='/api/translation'){
         try{
-          const previous=config.translation||{},next=validateTranslation(await body(req),previous);
-          next.enabledAt=next.enabled?(previous.enabled===true&&Number.isSafeInteger(previous.enabledAt)?previous.enabledAt:Date.now()):0;
+          const previous=config.translation||{},next=activateTranslation(await body(req),previous);
           save({...config,translation:next});return ok(publicTranslation(next));
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
