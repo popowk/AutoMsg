@@ -197,7 +197,7 @@ function callReply(lang){return (apologies[lang]||apologies.en)[1];}
 function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage,advertisement=false},kind){
  const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':kind==='call'?'来电引导':'视频引导';
  const apology=kind==='call'?callReply(lang):kind==='audio'?apologies[lang][0]:words[1];
- if((advertisement||valid&&state.adChoice)&&!(valid&&!state.menu)){const route=routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});if(route)return {...route,rule:{intent},match:{intent,reply:apology+'\n\n'+route.plan.reply},plan:{...route.plan,reply:apology+'\n\n'+route.plan.reply}};}
+ if((advertisement||valid&&state.adChoice)&&!(valid&&!state.menu)){const route=routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});if(route){const reply=apology+'\n\n'+route.plan.reply;return route.plan.menu?{...route,rule:{intent},match:{intent,reply},plan:{...route.plan,reply}}:{...route,plan:{...route.plan,reply}};}}
  if(!valid&&(kind==='call'||kind==='audio')){const route=guide(matcher,clock,account,false,null,lang);if(route)return {...route,rule:{intent},match:{intent,reply:apology+'\n\n'+route.plan.reply},plan:{...route.plan,reply:apology+'\n\n'+route.plan.reply}};}
  // No transcript: ask for text but do not advance, clear or fill an active flow.
  const reply=apology;
