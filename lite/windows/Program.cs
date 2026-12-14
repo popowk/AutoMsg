@@ -98,7 +98,7 @@ sealed class TrayContext : ApplicationContext
         open.Enabled = false; status.Enabled = false;
         menu.Items.Add(open); menu.Items.Add(status); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(quit);
         open.Click += delegate { OpenPanel(); }; quit.Click += delegate { Quit(); };
-        tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application; tray.Text = "AutoMsg Lite"; tray.ContextMenuStrip = menu; tray.Visible = true;
+        tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application; tray.Text = "AutoMsg"; tray.ContextMenuStrip = menu; tray.Visible = true;
         tray.DoubleClick += delegate { OpenPanel(); };
         dispatcher.BeginInvoke(new Action(StartHost));
     }
@@ -128,7 +128,7 @@ sealed class TrayContext : ApplicationContext
                 try { p.StandardInput.Close(); } catch {}
                 try { if (p.HasExited) { if (child == p) child = null; p.Dispose(); } } catch { if (child == p) child = null; p.Dispose(); }
             }
-            MessageBox.Show("无法启动 AutoMsg Lite，请检查系统密钥及数据目录。", "AutoMsg Lite", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("无法启动 AutoMsg，请检查系统密钥及数据目录。", "AutoMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
         } finally { if (key != null) Array.Clear(key, 0, key.Length); }
     }
 

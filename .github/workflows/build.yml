@@ -199,7 +199,7 @@ jobs:
           node scripts/hot-package.cjs bundle "$channel" lite
           files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
           for f in "${files[@]}"; do test -s "$f"; done
-          notes="Native Lite only. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED; Windows signed: $WIN_SIGNED."
+          notes="Native desktop release. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED; Windows signed: $WIN_SIGNED."
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
             if [[ "$(jq -r .isDraft <<< "$info")" == true ]]; then
@@ -212,7 +212,7 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "AutoMsg Lite $version" --notes "$notes" "${args[@]}" --draft
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "AutoMsg $version" --notes "$notes" "${args[@]}" --draft
           fi
           gh release edit "$tag" --draft=false
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

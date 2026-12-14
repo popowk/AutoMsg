@@ -14,7 +14,7 @@ function keyVault(key){
   const data=Buffer.concat([c.update(value,'utf8'),c.final()]);
   return Buffer.concat([Buffer.from([1]),iv,c.getAuthTag(),data]);
  },decrypt(bytes){
-  if(bytes.length<29||bytes[0]!==1)throw Error('Lite 凭据格式无效');
+  if(bytes.length<29||bytes[0]!==1)throw Error('AutoMsg 凭据格式无效');
   const d=crypto.createDecipheriv('aes-256-gcm',key,bytes.subarray(1,13));
   d.setAuthTag(bytes.subarray(13,29));
   return Buffer.concat([d.update(bytes.subarray(29)),d.final()]).toString('utf8');
@@ -34,10 +34,10 @@ function claim(root){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const marker=path.join(root,'.automsg-lite-v1'),lock=path.join(root,'.running');
  if(!fs.existsSync(marker)){
-  if(fs.readdirSync(root).length)throw Error('Lite 必须使用独立空目录，不允许直接打开现有数据');
+  if(fs.readdirSync(root).length)throw Error('AutoMsg 必须使用独立空目录，不允许直接打开现有数据');
   try{fs.writeFileSync(marker,'AutoMsg Lite\n',{flag:'wx',mode:0o600});}catch(e){if(e.code!=='EEXIST')throw e;}
  }
- if(fs.lstatSync(marker).isSymbolicLink()||fs.readFileSync(marker,'utf8')!=='AutoMsg Lite\n')throw Error('Lite 数据目录标记无效');
+ if(fs.lstatSync(marker).isSymbolicLink()||fs.readFileSync(marker,'utf8')!=='AutoMsg Lite\n')throw Error('AutoMsg 数据目录标记无效');
  try{fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')throw Error('数据目录已锁定，请确认原进程退出后再清理锁文件');throw e;}
  let released=false;
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
@@ -45,7 +45,7 @@ function claim(root){
 async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{},loadNative=nativeLoader}){
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
- if(trust&&trust.target!=='lite')throw Error('无效 Lite 更新配置');
+ if(trust&&trust.target!=='lite')throw Error('无效 AutoMsg 更新配置');
  const readReleaseRows=createReleaseReader(fetchImpl);
  const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
  let update={state:trust?'初始化':'开发模式'};
@@ -85,7 +85,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    if(result.state==='staged'){
     staged=result;
     update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
-   }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 Lite 安装包':'热更新不可用',version:result.version};}
+   }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 AutoMsg 安装包':'热更新不可用',version:result.version};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
   finally{busy=false;queueAutomatic(staged?2000:30000);if(recheck&&!stopped){clearTimeout(recheckTimer);recheckTimer=setTimeout(()=>{recheckTimer=null;void check();},0);recheckTimer.unref?.();}}
   return update;

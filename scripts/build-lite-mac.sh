@@ -41,7 +41,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>pet.tmd.automsg.lite</string>
-<key>CFBundleName</key><string>AutoMsg Lite</string>
+<key>CFBundleName</key><string>AutoMsg</string>
+<key>CFBundleDisplayName</key><string>AutoMsg</string>
 <key>CFBundleIconFile</key><string>AutoMsg.icns</string>
 <key>CFBundleExecutable</key><string>AutoMsgLite</string>
 <key>CFBundlePackageType</key><string>APPL</string>
