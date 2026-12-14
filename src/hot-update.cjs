@@ -93,7 +93,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   const pending=load(state.pending),staged=pending&&compare(pending.version,current)>0&&(channel==='preview'||pending.channel==='stable')&&(!state.rejected||compare(pending.version,state.rejected)>0)?pending:null;
   const stagedResult=()=>({state:'staged',version:staged.version,channel:staged.channel});
   const blocked=state.blocked&&version(state.blocked.version)&&compare(state.blocked.version,current)>0&&(channel==='preview'||state.blocked.channel==='stable')?state.blocked:null;
-  const blockedResult=b=>({state:b.state,version:b.version,...(staged?{cachedVersion:staged.version}:{})});
+  const blockedResult=b=>({state:b.state,version:b.version,...(staged?{cachedVersion:staged.version}:{}),...(channel==='preview'&&b.channel==='stable'?{releaseChannel:'stable'}:{})});
   if(state.pending&&!staged){clear(state.pending);state.pending=null;state.approved=null;save();}
   // An approved or trial runtime is immutable until the next boot resolves it.
   if(staged&&(state.approved===staged.version||state.trial===staged.version))return stagedResult();

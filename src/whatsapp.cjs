@@ -158,6 +158,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral) VALUES(?,?,?,?,?,?,?,?,?)");
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
+  const enrichContent=statement(db,"UPDATE messages SET body=CASE WHEN body='' THEN ? ELSE body END,attachment=CASE WHEN attachment='' THEN ? ELSE attachment END WHERE id=? AND phone=? AND ((body='' AND ?<>'') OR (attachment='' AND ?<>''))");
+  const enrichDevice=statement(db,"UPDATE outgoing SET attachment=? WHERE remote_id=? AND phone=? AND state IN ('device_sent','device_history') AND attachment=''");
   const enrichContact=statement(db,"UPDATE contacts SET phone_number=CASE WHEN phone_number='' THEN ? ELSE phone_number END,referral=CASE WHEN referral='' THEN ? ELSE referral END WHERE phone=? AND ((phone_number='' AND ?<>'') OR (referral='' AND ?<>'')) AND EXISTS(SELECT 1 FROM messages WHERE id=? AND phone=contacts.phone)");
   db.exec("CREATE INDEX IF NOT EXISTS messages_remote ON messages(remote_id) WHERE remote_id<>''; CREATE INDEX IF NOT EXISTS outgoing_remote ON outgoing(remote_id) WHERE remote_id<>''");
   const externalOutgoing=statement(db,"INSERT OR IGNORE INTO outgoing(id,phone,body,created,state,remote_id,attachment) VALUES(?,?,?,?,?,?,?)");
@@ -182,7 +184,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       for(const m of items){
         const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
         if(m.outgoing){
-          if(!m.id||knownOutbound.get(m.id,m.id))continue;
+          if(!m.id)continue;
+          if(knownOutbound.get(m.id,m.id)){if(m.attachment)enriched+=Number(enrichDevice.run(JSON.stringify(m.attachment),m.id,m.from).changes);continue;}
           const body=m.attachment?'[附件] '+String(m.attachment.name||'attachment').slice(0,120)+(m.text?'\n'+m.text:''):m.text;if(!body)continue;
           const id='device-'+crypto.createHash('sha256').update(m.id).digest('hex');
           if(externalOutgoing.run(id,m.from,body,m.timestamp,m.history?'device_history':'device_sent',m.id,m.attachment?JSON.stringify(m.attachment):'').changes){
@@ -194,11 +197,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
         if(insert.run(m.id,m.from,name,captionText(m.text,m.attachment),m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta).changes){
           added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history){liveAdded++;if(notificationEnabled)queueNotification.run(m.id);}
-        }else if(phone||meta){
+        }else{
+          // Fill only absent fields. Do not re-open processed messages,
+          // change unread flags or overwrite an existing transcription.
+          const body=captionText(m.text,m.attachment),asset=m.attachment?JSON.stringify(m.attachment):'';
+          if(body||asset)enriched+=Number(enrichContent.run(body,asset,m.id,m.from,body,asset).changes);
           // Replay may contain metadata that was absent on the first delivery.
           // Only fill missing values for the same message and routing address.
           if(meta)enriched+=Number(enrichMessage.run(meta,m.id,m.from).changes);
-          enriched+=Number(enrichContact.run(phone,meta,m.from,phone,meta,m.id).changes);
+          if(phone||meta)enriched+=Number(enrichContact.run(phone,meta,m.from,phone,meta,m.id).changes);
         }
       }
       return {added,enriched,liveAdded,takeovers};

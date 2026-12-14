@@ -176,3 +176,12 @@ test('customer category filtering and note-only editing preserve legacy metadata
   const row=wb.contactRow('12345');assert.equal(row.owner,'Sales');assert.equal(row.stage,'won');assert.equal(row.note,'new');assert.deepEqual(JSON.parse(row.tags),['VIP']);
  }finally{db.close();}
 });
+
+test('manual statistics include deduplicated linked-device sends and their original history dates',()=>{
+ const clock=1800000000000,phone='123456789',s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{const msg={from:phone,name:'Customer',text:'Manual reply',timestamp:clock,outgoing:true};
+ s.enqueue([{...msg,id:'device-a'},{...msg,id:'device-a'},{...msg,id:'device-b',timestamp:clock-86400000,history:true}]);
+ assert.equal(s.stats().all.manual,2);assert.equal(s.stats().today.manual,1);
+ assert.equal(s.conversation(phone).outgoing.length,2);
+ }finally{s.close();}
+});

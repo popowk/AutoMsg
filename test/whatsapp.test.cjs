@@ -157,3 +157,15 @@ test('reconnect reception waits for recovered manual takeover before sending pen
  assert.equal(calls.length,0);assert.equal(s.conversation(phone).inbound[0].state,'paused');
  }finally{s.close();}
 });
+
+test('message replay fills missing content and device media without repeating automation or unread counts',()=>{
+ const clock=1800000000000,phone='123456789',asset={kind:'image',name:'phone.png',mime:'image/png',provider:'native',raw:'private-envelope',caption:'Photo'};
+ let inbound=0;const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],onInbound:n=>inbound+=n});
+ const msg={id:'history-a',from:phone,name:'Customer',text:'',timestamp:clock,history:true};
+ try{s.enqueue([msg]);s.enqueue([{...msg,text:'Photo',attachment:asset},{...msg,text:'Different caption',attachment:asset}]);
+ const row=s.conversation(phone,true).inbound[0];assert.equal(row.body,'Photo');assert.equal(row.state,'history');assert.equal(row.unread,0);assert.equal(JSON.parse(row.attachment).name,'phone.png');
+ const outgoing={...msg,id:'phone-a',outgoing:true,text:'From phone'};s.enqueue([outgoing]);s.enqueue([{...outgoing,attachment:asset}]);
+ assert.equal(s.conversation(phone,true).outgoing.length,1);assert.equal(JSON.parse(s.conversation(phone,true).outgoing[0].attachment).name,'phone.png');
+ assert.equal(inbound,0);
+ }finally{s.close();}
+});
