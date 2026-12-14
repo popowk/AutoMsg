@@ -183,6 +183,10 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   const remember=value=>{if(!value)return;s.localIds.add(value);while(s.localIds.size>4096)s.localIds.delete(s.localIds.values().next().value);};remember(messageId);
   s.busy++;try{const m=await s.socket.sendMessage(to,payload,{messageId});remember(m?.key?.id);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
+ async function read(id,phone,ids){
+  const s=get(id),remoteJid=jid(phone);if(!remoteJid||!status(id).ok||typeof s.socket?.readMessages!=='function'||!Array.isArray(ids)||!ids.length)return false;
+  const socket=s.socket;s.busy++;try{await socket.readMessages([...new Set(ids)].slice(0,200).map(id=>({remoteJid,id,fromMe:false})));return true;}catch{return false;}finally{s.busy--;}
+ }
  async function avatar(id,customer){
   const s=get(id),to=jid(customer);
   if(!to||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof s.socket.profilePictureUrl!=='function')throw Error('头像不可用');
@@ -201,6 +205,6 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    },asset.mime,asset.name,45000,limit);
   }finally{s.busy--;}
  }
- return {start,stop,forget,action,qr,status,send,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
+ return {start,stop,forget,action,qr,status,send,read,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
 }
 module.exports={createNative,parse,jid};

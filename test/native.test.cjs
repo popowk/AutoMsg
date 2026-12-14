@@ -188,3 +188,11 @@ test('linked-device sends are collected while reserved local send IDs never trig
  ev.emit('messages.update',[{key:msg('in',false).key,update:{status:4}},{key:msg('out').key,update:{status:4}}]);assert.deepEqual(reads,[['12345','123456789',['in']]]);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('desktop read forwards only explicit inbound message keys to the active native session',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-read-')),ev=new EventEmitter(),reads=[];
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},readMessages:async keys=>reads.push(keys)})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.read('12345','123456789',['a','a','b']),true);assert.deepEqual(reads[0],[{remoteJid:'123456789@s.whatsapp.net',id:'a',fromMe:false},{remoteJid:'123456789@s.whatsapp.net',id:'b',fromMe:false}]);engine.stop('12345');assert.equal(await engine.read('12345','123456789',['c']),false);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});

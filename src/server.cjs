@@ -202,7 +202,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }
         if(method==='POST'){
           const writes={
-            read:({phone,ids})=>({changed:service().markRead(phone,ids)}),
+            read:({phone,ids})=>({changed:service().markRead(phone,ids,true)}),
             profile:({phone,...profile})=>{service().profile(phone,profile);events.emit(accountId);},
             quick:({items})=>{service().utilities.setQuick(items);},
             'log-settings':({days})=>{service().utilities.setRetention(days);},
