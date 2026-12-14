@@ -97,3 +97,14 @@ test('history sync is idempotent and never triggers old automatic replies or web
  service.enqueue([{...msg,id:'new',history:false,timestamp:clock}]);for(let i=0;i<20&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);assert.equal(inbound,1);
  }finally{service.close();}
 });
+
+test('external live messages pause reception, history does not, and remote echo is deduplicated',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'auto-id'}]})};}});
+ const msg={from:phone,name:'Customer',text:'Price?',timestamp:clock};
+ try{s.enqueue([{...msg,id:'in'}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
+ s.enqueue([{...msg,id:'auto-id',outgoing:true},{...msg,id:'old-device',outgoing:true,history:true}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.conversation(phone).outgoing.length,1);
+ const sent={...msg,id:'phone-send',text:'Manual reply',outgoing:true};s.enqueue([sent,sent]);assert.equal(s.contactRow(phone).paused,1);assert.equal(s.conversation(phone).outgoing.length,2);
+ s.enqueue([{...msg,id:'after'}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
+ }finally{s.close();}
+});

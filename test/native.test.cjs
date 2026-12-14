@@ -177,3 +177,14 @@ test('native history and append events import inbound rows separately from live 
  engine.stop('12345');ev.emit('messaging-history.set',{messages:[msg('stale')]});assert.equal(rows.length,3);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('linked-device sends are collected while reserved local send IDs never trigger takeover',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-device-')),ev=new EventEmitter(),rows=[],reads=[],clock=1800000000000;
+ const msg=(id,fromMe=true)=>({key:{id,fromMe,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:clock/1000,message:{conversation:'hello'}});
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),generateMessageIDV2:()=> 'local-id',default:()=>({ev,end(){},sendMessage:async(_to,_payload,opts)=>{ev.emit('messages.upsert',{type:'append',messages:[msg(opts.messageId)]});return {key:{id:opts.messageId}};}})};
+ const engine=createNative({root,load:async()=>lib,now:()=>clock,onMessage:(_id,m)=>rows.push(...m),onRead:(...args)=>reads.push(args)});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});await engine.send('12345','123456789','hello');assert.equal(rows.length,0);
+ ev.emit('messages.upsert',{type:'append',messages:[msg('phone')]});ev.emit('messaging-history.set',{messages:[msg('old')]});assert.deepEqual(rows.map(r=>[r.id,r.outgoing,r.history]),[['phone',true,false],['old',true,true]]);
+ ev.emit('messages.update',[{key:msg('in',false).key,update:{status:4}},{key:msg('out').key,update:{status:4}}]);assert.deepEqual(reads,[['12345','123456789',['in']]]);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
