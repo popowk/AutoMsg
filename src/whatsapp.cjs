@@ -214,14 +214,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const result=transaction(db,()=>{
       let added=0,enriched=0,liveAdded=0;const takeovers=new Set();
       for(const m of items){
-        const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
+        const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from)||(m.outgoing?digits(storedNumber.get(m.from)?.phone_number):'');
         if(m.outgoing){
           if(!m.id)continue;
           if(knownOutbound.get(m.id,m.id)){
             // A history batch and its realtime echo may use different routing
             // addresses. Only reconcile an exact, known number mapping; retain
             // the original conversation and never treat an automated echo as human.
-            const canonical=phone||digits(storedNumber.get(m.from)?.phone_number);
+            const canonical=phone;
             const echoes=deviceEcho.all(m.id);
             for(const echo of echoes){
               const original=digits(echo.phone)||digits(echo.phone_number);
