@@ -1,7 +1,7 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
-const {routeIntent,language}=require('./intent-menu.cjs');
+const {routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages,{advertisement=false}={}){
@@ -15,8 +15,9 @@ function simulate(rules,messages,{advertisement=false}={}){
   previousLanguage=language(message,previousLanguage);
   const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
-  state=plan.state;paused=plan.handoff;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
-  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  const post=postAttachmentState(rule,plan,'simulation',previousLanguage,clock+i);
+  state=post||plan.state;paused=plan.handoff&&!post;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
+  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:post?'awaiting_followup':paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

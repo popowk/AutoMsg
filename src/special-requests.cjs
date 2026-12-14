@@ -121,4 +121,5 @@ function specialRequest(message,lang='en'){
  const answerLang=cues.find(([,re])=>re.test(t))?.[0]||lang;
  return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],reply:followup[answerLang]||followup.en,handoff:true};
 }
-module.exports={specialRequest,requestsEmail,localDealerRequest,dealerReply};
+function pendingReply(lang){return followup[lang]||followup.en;}
+module.exports={specialRequest,requestsEmail,localDealerRequest,dealerReply,pendingReply};
