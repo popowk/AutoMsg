@@ -2,6 +2,7 @@
 const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct,purchaseList,startPurchaseList}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
+const {specialRequest,requestsEmail}=require('./special-requests.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
@@ -80,16 +81,12 @@ function adGuide(rules,clock,account,lang,draft){
 }
 // Explicit requests for our contact address only; never interpret a
 // customer's own email, a quoted address, or unrelated email problems as a request.
-function requestsEmail(message){
- const t=norm(message).replace(/[?!？。！.]+$/u,'').trim();
- if(!t||t.length>180||t.includes('@')||/[\r\n]/.test(t))return false;
- return /^(?:e-?mail(?: address)?(?: please)?|(?:your|company|sales|contact|official) e-?mail(?: address)?|(?:what(?: is|'s)|may i have|can i (?:have|get)|could i have|(?:please )?(?:send|share|provide|give)(?: me)?|(?:can|could) you (?:send|share|provide|give)(?: me)?|i (?:need|want)) (?:your |the |company |sales |contact |official )*e-?mail(?: address)?(?: please)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方|联系)?(?:邮箱|电子邮箱|电子邮件地址)(?:是多少|是什么|地址|吗)?|(?:votre |adresse )?(?:e-mail|email|courriel)(?: professionnel)?(?: s'il vous plaît)?|(?:quelle est |donnez-moi )votre adresse (?:e-mail|email|courriel)|(?:su |tu |el )?correo(?: electrónico)?(?: por favor)?|(?:cuál es|cual es) (?:su|tu) correo(?: electrónico)?|(?:seu |o )?e-mail(?: por favor)?|qual é o seu e-mail|(?:alamat )?emel(?: anda)?|(?:alamat )?email(?: anda| perusahaan)?|(?:cho tôi )?(?:địa chỉ )?email(?: của bạn)?|(?:البريد الإلكتروني|بريدكم الإلكتروني|ما هو بريدكم الإلكتروني)|(?:ইমেইল|ইমেল|আপনার ইমেইল|ইমেইল ঠিকানা)|(?:इमेल|ईमेल|तपाईंको इमेल|इमेल ठेगाना))$/iu.test(t);
-}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- if(requestsEmail(message)){const reply='info@jovision.com',rule={intent:'Email'};return {rule,match:{intent:rule.intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:!valid,handoff:false,menu:!!valid},reason:{kind:'email'}};}
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
+ const special=specialRequest(message,lang);
+ if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
  if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
@@ -189,6 +186,7 @@ function imageTextRoute(matcher,message,options){
  }
  const input=norm(message);
  if(!input)return null;
+ if(specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
  if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);
  return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
