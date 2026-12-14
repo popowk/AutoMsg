@@ -242,3 +242,22 @@ test('native media sends use explicit MIME and upload timeout, classify pre-rela
   failure='Connection closed';await assert.rejects(engine.send('12345','123456789','',pdf),/Connection closed/);assert.equal(calls.length,3);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('offline reconnect defers socket and proxy creation until a usable network returns',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-offline-guard-')),timers=new Map(),sockets=[];
+ let seq=0,clock=1800000000000,address='10.0.0.1',transports=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:options=>{const ev=new EventEmitter();sockets.push({ev,options});return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>address?{eth:[{family:4,address,internal:false}]}:{},network:async()=>{transports++;return {agent:{proxy:true},dispatcher:{proxy:true},close(){}};},onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const fire=async delay=>{assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;timers.delete(id);assert.equal(t.delay,delay);clock+=delay;t.fn();await new Promise(r=>setImmediate(r));};
+ try{
+  await engine.start('12345');sockets[0].ev.emit('connection.update',{connection:'open'});
+  address='';sockets[0].ev.emit('connection.update',{connection:'close'});
+  await fire(2000);assert.equal(sockets.length,1);assert.equal(transports,1);assert.equal(engine.status('12345').state,'RECONNECTING');
+  await fire(5000);assert.equal(sockets.length,1);assert.equal(transports,1);
+  address='10.0.0.2';engine.checkNetwork();await fire(1000);
+  assert.equal(sockets.length,2);assert.equal(transports,2);assert.equal(sockets[1].options.agent.proxy,true);
+  sockets[1].ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);
+  address='';sockets[1].ev.emit('connection.update',{connection:'close'});await fire(2000);
+  engine.stop('12345');address='10.0.0.3';engine.checkNetwork();assert.equal(timers.size,0);assert.equal(sockets.length,2);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
