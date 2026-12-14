@@ -461,7 +461,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const commitPlan=()=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
-          if(plan.sideReply){if(plan.handoff){statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent=''").run(rule.intent,m.phone);pauseContact.run(1,m.phone);clearFlow.run(m.phone);}return;}
+          if(plan.sideReply){
+            if(plan.dealerLocation&&plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));
+            if(plan.handoff){
+              statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent=''").run(rule.intent,m.phone);
+              if(plan.dealerLocation&&plan.fields?.length){const lead=statement(db,'SELECT level,fields,completed FROM leads WHERE phone=?').get(m.phone);let fields=[];try{fields=JSON.parse(lead?.fields||'[]');}catch{}if(!Array.isArray(fields))fields=[];const keys=new Set(plan.fields.map(f=>f.field));saveLead.run(m.phone,lead?.level||'medium',JSON.stringify([...fields.filter(f=>!keys.has(f.field)),...plan.fields]),lead?.completed||0);}
+              pauseContact.run(1,m.phone);clearFlow.run(m.phone);
+            }return;}
           if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);

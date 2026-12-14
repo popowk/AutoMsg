@@ -9,8 +9,8 @@ function requestsEmail(message){
 
 // Only verified public corporate details. No inferred local offices,
 // commercial commitments, bank details, stock, prices or technical specs.
-// Sources: https://ke.jovision.com/contact.html and /about_us.html.
-const facts={email:'info@jovision.com',website:'https://www.jovision.com/',support:'+86 136 9860 6826'};
+// Overseas website and headquarters confirmed by the account administrator.
+const facts={email:'info@jovision.com',website:'https://www.jovisionsecurity.com',support:'+86 136 9860 6826'};
 const headquarters={
  en:'Our headquarters is in Jinan, Shandong, China.',
  zh:'我们的总部位于中国山东省济南市。',
@@ -61,6 +61,45 @@ const topics=[
  ['commercial',/^(?:quantidade mínima|pedido mínimo|formas? de pagamento|conditions de paiement|quantité minimale|cantidad mínima|formas? de pago|minimum order quantity|jumlah minimum|ขั้นต่ำ|số lượng tối thiểu|الحد الأدنى للطلب|طريقة الدفع|সর্বনিম্ন অর্ডার|न्यूनतम अर्डर)$/iu],
  ['logistics',/^(?:frais de livraison|délai de livraison|tiempo de entrega|costo de envío|coste de envío|prazo de entrega|frete|ongkos kirim|biaya pengiriman|kos penghantaran|phí vận chuyển|thời gian giao hàng|تكلفة الشحن|مدة التسليم|ডেলিভারি খরচ|ढुवानी खर्च)$/iu]
 ];
+const dealerCopy={
+ en:['Which country and city are you located in? We will check for a suitable local distributor.','Which city are you located in? We will check for a suitable local distributor.','Thank you. We will check for a suitable distributor in your area and get back to you.'],
+ zh:['请问您在哪个国家和城市？我们会帮您确认合适的当地代理商。','请问您在哪个城市？我们会帮您确认合适的当地代理商。','感谢您的咨询，我们会根据您的所在地确认合适的代理商，再尽快回复您。'],
+ ms:['Di negara dan bandar manakah anda berada? Kami akan menyemak pengedar yang sesuai.','Di bandar manakah anda berada? Kami akan menyemak pengedar yang sesuai.','Terima kasih. Kami akan menyemak pengedar di kawasan anda dan menghubungi anda semula.'],
+ id:['Anda berada di negara dan kota mana? Kami akan mencari distributor yang sesuai.','Anda berada di kota mana? Kami akan mencari distributor yang sesuai.','Terima kasih. Kami akan memeriksa distributor di wilayah Anda dan segera menghubungi Anda kembali.'],
+ vi:['Bạn ở quốc gia và thành phố nào? Chúng tôi sẽ kiểm tra đại lý phù hợp.','Bạn ở thành phố nào? Chúng tôi sẽ kiểm tra đại lý phù hợp.','Cảm ơn bạn. Chúng tôi sẽ kiểm tra đại lý phù hợp tại khu vực của bạn và phản hồi.'],
+ es:['¿En qué país y ciudad se encuentra? Buscaremos un distribuidor adecuado.','¿En qué ciudad se encuentra? Buscaremos un distribuidor adecuado.','Gracias. Consultaremos qué distribuidor puede atenderle en su zona y le responderemos.'],
+ fr:['Dans quel pays et quelle ville êtes-vous ? Nous vérifierons quel distributeur peut vous aider.','Dans quelle ville êtes-vous ? Nous vérifierons quel distributeur peut vous aider.','Merci. Nous vérifierons quel distributeur peut vous aider dans votre région et vous répondrons.'],
+ pt:['Em que país e cidade você está? Vamos verificar um distribuidor adequado.','Em que cidade você está? Vamos verificar um distribuidor adequado.','Obrigado. Vamos verificar um distribuidor adequado na sua região e retornar o contato.'],
+ ar:['في أي دولة ومدينة أنت؟ سنتحقق من الموزع المناسب لك.','في أي مدينة أنت؟ سنتحقق من الموزع المناسب لك.','شكرًا لك. سنتحقق من الموزع المناسب في منطقتك ونرد عليك.'],
+ bn:['আপনি কোন দেশ ও শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','আপনি কোন শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','ধন্যবাদ। আমরা আপনার এলাকার উপযুক্ত পরিবেশক যাচাই করে জানাব।'],
+ ne:['तपाईं कुन देश र सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','तपाईं कुन सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','धन्यवाद। हामी तपाईंको क्षेत्रमा उपयुक्त वितरकबारे जाँच गरेर जवाफ दिनेछौँ।']
+};
+const becomingDealer=t=>/(?:\b(?:become|be|work as|apply (?:as|to be)|want to be|want to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
+function localDealerRequest(raw,lang='en'){
+ const t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
+ if(!t||t.length>500||/[\r\n@]/.test(t))return null;
+ // Becoming a distributor is a different sales intent from finding one.
+ if(becomingDealer(t))return null;
+ const cues=[
+ ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country))\b/iu],
+ ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|怎么找)(?:你们的|当地)?(?:代理商|经销商)|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|有)[\p{L}]{2,25}(?:的)?(?:代理商|经销商)(?:吗|呢)?$/u],
+ ['fr',/\b(?:distributeur|revendeur) (?:local|près de chez moi|dans mon pays|à |en )/iu],
+ ['es',/\b(?:distribuidor|revendedor) (?:local|cerca de mí|en mi país|en )/iu],
+ ['pt',/\b(?:distribuidor|revendedor) (?:local|perto de mim|no meu país|em )/iu],
+ ['vi',/(?:đại lý|nhà phân phối) (?:địa phương|gần tôi|ở )/iu],
+ ['ms',/(?:pengedar|ejen) (?:tempatan|berdekatan|di )/iu],
+ ['id',/(?:distributor|agen) (?:lokal|terdekat|di )/iu],
+ ['ar',/(?:موزع محلي|وكيل محلي|موزع في|وكيل في|أقرب موزع)/u],
+ ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার)/u],
+ ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर)/u]];
+ const hit=cues.find(([,re])=>re.test(t));if(!hit)return null;
+ const language=hit[0]==='en'?lang:hit[0],copy=dealerCopy[language]||dealerCopy.en;
+ // Only keep explicitly stated place text, never infer an actual dealer.
+ const en=String(raw).trim().match(/\b(?:dealer|distributor|agent|reseller|store)\s+(?:in|near)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu);
+ const place=en?.[1]?.trim().replace(/[.]+$/u,'')||'';
+ return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place:/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city))$/iu.test(place)?'':place};
+}
+function dealerReply(lang,index){return (dealerCopy[lang]||dealerCopy.en)[index];}
 function specialRequest(message,lang='en'){
  const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
@@ -68,11 +107,12 @@ function specialRequest(message,lang='en'){
  if(website.test(t))return {kind:'website',intent:'Website',reply:facts.website};
  if(technical.test(t)&&!/微信/u.test(t))return {kind:'support_contact',intent:'Technical support contact',reply:'WhatsApp: '+facts.support};
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',reply:headquarters[code]||headquarters.en};
+ const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;
  const topic=topics.find(([,re])=>re.test(t));
- if(!topic)return null;
+ if(!topic||topic[0]==='local'&&becomingDealer(t))return null;
  const question=/[?？]/u.test(raw)||/^(?:what|where|when|which|how|can|could|do|does|is|are|will|please|may|would|i (?:need|want|would like)|tell me|send|share|请问|请提供|能否|可以|是否|有没有|多久|多少)/iu.test(t);
  // Avoid consuming a normal product/quantity answer mentioning a preference.
  const short=t.length<=80&&!/\b(?:pcs|units|pieces|nos)\b|\d+\s*台/iu.test(t);
@@ -81,4 +121,4 @@ function specialRequest(message,lang='en'){
  const answerLang=cues.find(([,re])=>re.test(t))?.[0]||lang;
  return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],reply:followup[answerLang]||followup.en,handoff:true};
 }
-module.exports={specialRequest,requestsEmail};
+module.exports={specialRequest,requestsEmail,localDealerRequest,dealerReply};
