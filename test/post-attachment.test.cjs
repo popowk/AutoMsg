@@ -18,3 +18,17 @@ test('sales attachment allows one responsive text then handoff; expires silently
   const sim=simulate(rules,['buy','Solar CCTV 20 pcs','OK, thank you.','price']);assert.equal(sim[1].state,'awaiting_followup');assert.equal(sim[1].mediaId,doc.id);assert.equal(sim[2].state,'handoff');assert.equal(sim[2].mediaId,'');assert.equal(sim[3].state,'paused');
  }finally{s.close();}
 });
+
+test('failed or missing catalogue preserves sales fields and hands off without replaying automation',async()=>{
+ const clock=1800000000000,calls=[],rules=[],phone='254712345678',other='254712345679',third='254712345680';let mode='fail';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async(p,text,asset)=>{calls.push({p,text,asset});if(mode==='throw')throw Error('transport');return {ok:false,error:'upload failed'};}}),getRules:()=>rules});
+ let n=0;const push=async(p,text)=>{s.enqueue([{id:'fail'+(++n),from:p,name:'Customer',text,timestamp:clock}]);for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
+ try{
+  const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
+  rules.push({id:'p',intent:'Purchase',priority:20,mode:'contains',keywords:['buy','price'],reply:'Thanks',steps:[{field:'Product',question:'Which product?',type:'text'},{field:'Quantity',question:'How many?',type:'number'}],completion:'Our team will follow up.',completionMediaId:doc.id,handoff:true});
+  await push(phone,'Buy NVR 12 pcs');assert.equal(calls.length,1);assert.equal(s.contactRow(phone).paused,1);assert.match(s.contactRow(phone).fields,/NVR/);assert.match(s.contactRow(phone).fields,/12/);assert.equal(s.conversation(phone).awaitingFollowup,false);assert.equal(s.conversation(phone).inbound[0].state,'failed');
+  await push(phone,'price');assert.equal(calls.length,1);
+  mode='throw';await push(other,'Buy NVR 8 pcs');assert.equal(s.contactRow(other).paused,1);assert.match(s.contactRow(other).fields,/8/);assert.equal(s.conversation(other).inbound[0].state,'uncertain');
+  s.media.remove(doc.id);await push(third,'Buy NVR 5 pcs');assert.equal(calls.length,2);assert.equal(s.contactRow(third).paused,1);assert.match(s.contactRow(third).fields,/5/);assert.equal(s.conversation(third).inbound[0].state,'failed');
+ }finally{s.close();}
+});

@@ -97,7 +97,7 @@ function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCount
   const country=String(phoneCountry||'').trim().slice(0,80),fields=[{field:'Customer location request',value:'Check for a suitable local distributor'}];
   if(special.place)fields.unshift({field:'Requested dealer location',value:special.place});
   if(country)fields.push({field:'Phone country (unconfirmed)',value:country});
-  const reply=special.place?dealerReply(lang,2):dealerReply(lang,country?1:0,country,phoneCountryCode);
+  const reply=dealerReply(special.lang||lang,special.place||country?2:0);
   const localIntent='Local distributor inquiry';
   return {rule:{intent:localIntent},match:{intent:localIntent,reply},plan:{reply,mediaId:'',state:null,fields,done:true,handoff:true,sideReply:true,postAttachment:true,dealerLocation:true},reason:{kind:'post_attachment',followup:'local_dealer'}};
  }
@@ -117,9 +117,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const country=String(phoneCountry||'').trim().slice(0,80),replyLang=special.lang||lang,fields=[];
   if(special.place)fields.push({field:'Requested dealer location',value:special.place});
   if(country)fields.push({field:'Phone country (unconfirmed)',value:country});
-  if(special.place)return dealerPlan(dealerReply(replyLang,2),null,fields,true);
-  if(current)return dealerPlan(dealerReply(replyLang,country?1:0,country,phoneCountryCode),null,[{field:'Customer location request',value:'Check for a suitable local distributor'},...fields],true);
-  return dealerPlan(dealerReply(replyLang,country?1:0,country,phoneCountryCode),{localDealer:true,account,lang:replyLang,phoneCountry:country,phoneCountryCode,expires:clock+30*60000});
+  if(!special.place)fields.unshift({field:'Customer location request',value:'Check for a suitable local distributor'});
+  // Existing overseas dealer matching is always a human task. Ask for
+  // location only if unknown, without keeping an automated collection flow.
+  return dealerPlan(dealerReply(replyLang,special.place||country?2:0),null,fields,true);
  }
  if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
  if(valid&&state.localDealer){

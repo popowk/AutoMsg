@@ -474,7 +474,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
         if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
-        const commitPlan=()=>{
+        const commitPlan=(delivered=true)=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
           if(plan.sideReply){
@@ -484,7 +484,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
               if(plan.dealerLocation&&plan.fields?.length){const lead=statement(db,'SELECT level,fields,completed FROM leads WHERE phone=?').get(m.phone);let fields=[];try{fields=JSON.parse(lead?.fields||'[]');}catch{}if(!Array.isArray(fields))fields=[];const keys=new Set(plan.fields.map(f=>f.field));saveLead.run(m.phone,lead?.level||'medium',JSON.stringify([...fields.filter(f=>!keys.has(f.field)),...plan.fields]),lead?.completed||0);}
               pauseContact.run(1,m.phone);clearFlow.run(m.phone);if(plan.postAttachment)armHandoff();
             }return;}
-          const post=postAttachmentState(rule,plan,s.phone,lang,now());
+          const post=delivered?postAttachmentState(rule,plan,s.phone,lang,now()):null;
           if(post||plan.state)saveFlow.run(m.phone,JSON.stringify(post||plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
@@ -498,7 +498,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
         if(plan.mediaId)saveReplyMedia.run(plan.mediaId,m.id);
-        if(plan.mediaId&&!asset){set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
+        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
         const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);return;}
@@ -506,18 +506,19 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // valid continuation must advance, while invalid answers and
         // repeated standalone responses retain the ordinary cooldown.
         const advancing=route?.reason?.kind==='flow'&&!plan.invalid&&!plan.menu;
-        if(!plan.postAttachment&&!advancing&&!switching&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
+        if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
         return (async()=>{
         set('sending',match.intent,reply);
         try{
           const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
           if(result.cancelled){set('paused',match.intent,reply);return;}
-          if(!result.ok){if(plan.postAttachment)commitPlan();set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
+          if(!result.ok){if(plan.handoff)commitPlan(false);set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
-          else if(plan.menu||plan.handoff||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(plan.handoff)commitPlan(false);
+          else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
-        }catch{if(plan.menu||plan.handoff||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
+        }catch{if(plan.handoff)commitPlan(false);else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
