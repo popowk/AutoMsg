@@ -261,7 +261,7 @@ test('terminal uncertain send can be explicitly retried with a new ID while infl
  const setup=new Function('controls','calls','prompts','random','approve',`
   let account='A',selectedCustomer='12345',accountRevision=1;
   const $=id=>controls[id],action=fn=>fn,messageState=s=>s,loadConversation=async()=>{};
-  const confirm=message=>{prompts.push(message);return approve();},crypto={getRandomValues:random};
+  const sessionStorage={getItem:()=>null,setItem:()=>{}},confirm=message=>{prompts.push(message);return approve();},crypto={getRandomValues:random};
   const api=async(path,data,params,scope)=>{calls.push({scope,...data});return {state:calls.length===1?'uncertain':'sent'};};
   ${code}
   return {send:controls['manual-form'].onsubmit,manualPendingIds};

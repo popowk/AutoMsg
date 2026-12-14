@@ -51,6 +51,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }else data=readConversation(phone,false);
   if(!data)return null;
   data.manualWindowRequired=getSettings()?.kind!=='native';
+  const flow=statement(db,'SELECT state FROM flows WHERE phone=?').get(phone);try{const state=JSON.parse(flow?.state||'null');data.awaitingFollowup=!data.customer.paused&&state?.postAttachment===true&&state.expires>now();}catch{data.awaitingFollowup=false;}
   const {outgoing}=data;
   // Recover only explicitly supplied request IDs, scoped to this customer and database.
   if(Array.isArray(pendingIds)&&pendingIds.length<=64){

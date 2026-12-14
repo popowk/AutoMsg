@@ -98,7 +98,7 @@ test('catalogue completion sends the original PDF on native accounts, including 
  rules.push({id:'purchase',intent:'Purchase',priority:20,mode:'contains',keywords:['buy'],reply:'Thank you',steps:[{field:'Product',question:'Which product?',type:'text'},{field:'Quantity',question:'How many?',type:'number'}],completion:'Here is our catalogue.',completionMediaId:doc.id,handoff:true},{id:'catalogue',intent:'Catalog',priority:10,mode:'contains',keywords:['catalog'],reply:'Here is our catalogue.',steps:[],completionMediaId:doc.id,handoff:true});
  const enqueue=async(id,p,text)=>{clock+=1000;s.enqueue([{id,from:p,name:'Customer',text,timestamp:clock}]);await tick();};
  await enqueue('a',phone,'buy');await enqueue('b',phone,'NVR');await enqueue('c',phone,'12');
- assert.equal(calls.length,3);assert.equal(calls[2].asset.name,'Product Manual.pdf');assert.deepEqual(Buffer.from(calls[2].asset.data),bytes);assert.equal(calls[2].asset.kind,'document');assert.equal(s.contactRow(phone).paused,1);assert.equal(s.conversation(phone,true).inbound[0].reply_media_id,doc.id);
+ assert.equal(calls.length,3);assert.equal(calls[2].asset.name,'Product Manual.pdf');assert.deepEqual(Buffer.from(calls[2].asset.data),bytes);assert.equal(calls[2].asset.kind,'document');assert.equal(s.contactRow(phone).paused,0);assert.equal(s.conversation(phone,true).awaitingFollowup,true);assert.equal(s.conversation(phone,true).inbound[0].reply_media_id,doc.id);
  await enqueue('d','987654321','catalog');assert.equal(calls.length,4);assert.equal(calls[3].asset.name,'Product Manual.pdf');
  }finally{s.close();}
 });

@@ -2,7 +2,8 @@
 const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct,purchaseList,startPurchaseList}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
-const {specialRequest,requestsEmail}=require('./special-requests.cjs');
+const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
+const {templateLocaleCopy}=require('./sales-templates.js');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
@@ -81,12 +82,43 @@ function adGuide(rules,clock,account,lang,draft){
 }
 // Explicit requests for our contact address only; never interpret a
 // customer's own email, a quoted address, or unrelated email problems as a request.
+// A successful sales completion with an attachment permits one short
+// follow-up, never another attachment or another round of data collection.
+const FOLLOWUP_MS=10*60000;
+function postAttachmentState(rule,plan,account,lang,clock){
+ if(!plan?.done||!plan.handoff||!plan.mediaId||plan.sideReply||!/^(?:purchase|distributor|oem\/odm|采购订购|采购询价|代理合作)$/iu.test(String(rule?.intent||'').trim()))return null;
+ return {postAttachment:true,account,intent:rule.intent,lang:lang||'en',expires:clock+FOLLOWUP_MS};
+}
+function postAttachmentRoute(message,state,clock,lang){
+ const intent=state.intent||'Sales',rule={intent},special=specialRequest(message,lang);
+ const clauses=norm(message).split(/[,，;；]+/u).filter(x=>x.trim());
+ const thanks=isAcknowledgement(message)||clauses.length>1&&clauses.every(isAcknowledgement);
+ const reply=clock>=state.expires?'':special&&!special.handoff&&['email','website','location','support_contact'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
+ return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
+ if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(message,state,clock,lang);
  const special=specialRequest(message,lang);
+ const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
+ if(special?.kind==='local_dealer'){
+  if(special.place)return dealerPlan(special.copy[2],null,[{field:'Requested dealer location',value:special.place}],true);
+  const country=String(phoneCountry||'').trim().slice(0,80);
+  return dealerPlan(special.copy[country?1:0],{localDealer:true,account,lang:special.lang,phoneCountry:country,expires:clock+30*60000});
+ }
  if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
+ if(valid&&state.localDealer){
+  const value=String(message??'').trim();
+  if(isAcknowledgement(value)||isGreeting(value)||!value)return dealerPlan(dealerReply(state.lang||lang,state.phoneCountry?1:0),state);
+  if(!change&&!matcher.decide(message,clock).match&&!explicitProduct(message,true)&&!splitProductQuantity(message)&&value.length<=120&&!/[?？\r\n@]/u.test(value)&&/\p{L}/u.test(value)&&!/^(?:yes|no|ok|sure|not sure|unknown|不知道|不清楚)$/iu.test(value)){
+   return dealerPlan(dealerReply(state.lang||lang,2),null,[{field:'Requested dealer location',value},...(state.phoneCountry?[{field:'Phone country (unconfirmed)',value:state.phoneCountry}]:[])],true);
+  }
+  // Avoid endless location questioning. A different explicit sales intent is
+  // handled below; ambiguous answers go to a person without guessing a city.
+  if(!matcher.decide(message,clock).match&&!change)return dealerPlan(dealerReply(state.lang||lang,2),null,[],true);
+ }
  if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
@@ -223,4 +255,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,isGreeting,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};
+module.exports={language,isGreeting,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
