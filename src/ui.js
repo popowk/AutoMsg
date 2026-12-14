@@ -661,8 +661,6 @@ function chooseSpeechPreset(url,model){
 $('speech-cloudflare').onclick=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
 $('speech-cloudflare-account').oninput=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
 $('speech-url').addEventListener('input',()=>showCloudflareSpeechAccount($('speech-url').value,$('speech-model').value===cloudflareSpeechModel));
-$('speech-groq').onclick=()=>chooseSpeechPreset('https://api.groq.com/openai/v1/audio/transcriptions','whisper-large-v3');
-$('speech-groq-turbo').onclick=()=>chooseSpeechPreset('https://api.groq.com/openai/v1/audio/transcriptions','whisper-large-v3-turbo');
 $('speech-siliconflow').onclick=()=>chooseSpeechPreset('https://api.siliconflow.cn/v1/audio/transcriptions','FunAudioLLM/SenseVoiceSmall');
 $('speech-test').onclick=action(()=>checkRecognition('speech'));
 $('vision-test').onclick=action(()=>checkRecognition('vision','image'));
