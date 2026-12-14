@@ -253,3 +253,21 @@ test('chat history patches only changed bubbles and drops rows from previous con
  patch(history,'A',[c,a],render);assert.equal(renders,4);assert.deepEqual(children.map(n=>n.text),['price','hello']);
  patch(history,'B',[a],render);assert.equal(renders,5);assert.notEqual(children[0],original);
 });
+
+test('terminal uncertain send can be explicitly retried with a new ID while inflight requests remain idempotent',async()=>{
+ const code=extract('const manualRequests=new Map()',"$('check-account').onclick");
+ const calls=[],prompts=[],button={disabled:false},controls={'manual-text':{value:''},'manual-media':{value:'pdf'},'manual-form':{querySelector:()=>button},'manual-reconcile':{},error:{textContent:''}};
+ let n=0,allow=false;
+ const setup=new Function('controls','calls','prompts','random','approve',`
+  let account='A',selectedCustomer='12345',accountRevision=1;
+  const $=id=>controls[id],action=fn=>fn,messageState=s=>s,loadConversation=async()=>{};
+  const confirm=message=>{prompts.push(message);return approve();},crypto={getRandomValues:random};
+  const api=async(path,data,params,scope)=>{calls.push({scope,...data});return {state:calls.length===1?'uncertain':'sent'};};
+  ${code}
+  return {send:controls['manual-form'].onsubmit,manualPendingIds};
+ `);
+ const h=setup(controls,calls,prompts,a=>a.fill(++n),()=>allow);
+ await h.send();assert.equal(calls.length,1);assert.equal(controls['manual-media'].value,'pdf');
+ await h.send();assert.equal(calls.length,1);assert.equal(prompts.length,1);assert.equal(button.disabled,false);
+ allow=true;await h.send();assert.equal(calls.length,2);assert.notEqual(calls[0].id,calls[1].id);assert.equal(calls[1].mediaId,'pdf');assert.equal(controls['manual-media'].value,'');assert.equal(h.manualPendingIds.size,0);
+});
