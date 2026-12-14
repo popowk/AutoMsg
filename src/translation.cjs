@@ -1,7 +1,7 @@
 'use strict';
 const {readBounded,discardBody}=require('./bounded-body.cjs');
 const {createSpeechLimiter}=require('./speech.cjs');
-const limiter=createSpeechLimiter({limit:3,maxQueue:120,waitMs:2500});
+const limiter=createSpeechLimiter({limit:3,maxQueue:120,waitMs:15000});
 const ENDPOINT='https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans';
 function validateTranslation(input,previous={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('翻译配置无效');
@@ -13,20 +13,41 @@ function validateTranslation(input,previous={}){
  return {enabled,key,region};
 }
 function publicTranslation(s){return {enabled:s?.enabled===true,region:s?.region||'',hasKey:!!s?.key};}
-async function translate(settings,text,fetchImpl=globalThis.fetch){
- const s=validateTranslation(settings);const input=String(text??'').trim();
- if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- return limiter.run(async()=>{
-  const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':s.key};
-  if(s.region&&s.region!=='global')headers['Ocp-Apim-Subscription-Region']=s.region;
-  const r=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:input}]),redirect:'error',signal:AbortSignal.timeout(6500)});
-  if(!r.ok||!r.body){await discardBody(r);throw Error('翻译接口请求失败');}
-  const data=JSON.parse((await readBounded(r.body,128*1024,'翻译响应过大')).toString('utf8'));
+function retryDelay(response,attempt){
+ const raw=String(response.headers?.get('retry-after')||'').trim();
+ const requested=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
+ const delay=Number.isFinite(requested)&&requested>0?requested:[350,900][attempt]||900;
+ return Math.min(2500,Math.max(150,delay));
+}
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function requestTranslation(settings,text,fetchImpl){
+ for(let attempt=0;;attempt++){
+  let response;
+  try{
+   const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':settings.key};
+   if(settings.region&&settings.region!=='global')headers['Ocp-Apim-Subscription-Region']=settings.region;
+   response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
+  }catch(error){
+   if(attempt<1){await sleep(350);continue;}
+   throw Error('翻译服务暂不可用');
+  }
+  if(!response.ok||!response.body){
+   const status=response.status;const delay=retryDelay(response,attempt);
+   await discardBody(response);
+   if(attempt<1&&[429,500,502,503,504].includes(status)){await sleep(delay);continue;}
+   const error=Error('翻译接口请求失败');error.status=status;throw error;
+  }
+  const data=JSON.parse((await readBounded(response.body,128*1024,'翻译响应过大')).toString('utf8'));
   const item=data?.[0],output=item?.translations?.find(x=>x.to==='zh-Hans')?.text;
   if(typeof output!=='string'||!output.trim())throw Error('翻译响应无效');
   const lang=String(item.detectedLanguage?.language||'').slice(0,24);
-  return {text:lang==='zh-Hans'||output.trim()===input?'':output.trim().slice(0,8192),language:lang};
- });
+  return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
+ }
+}
+async function translate(settings,text,fetchImpl=globalThis.fetch){
+ const s=validateTranslation(settings),input=String(text??'').trim();
+ if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
+ return limiter.run(()=>requestTranslation(s,input,fetchImpl));
 }
 async function testTranslation(settings,fetchImpl=globalThis.fetch){
  const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl);
