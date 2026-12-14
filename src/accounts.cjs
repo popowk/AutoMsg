@@ -79,7 +79,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     lastUsed.set(phone,now());
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
-      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:(asset,maxBytes)=>native.download(phone,asset,maxBytes)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),
+      getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:(asset,maxBytes)=>native.download(phone,asset,maxBytes),nativeAvatar:customer=>native.avatar(phone,customer)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),cacheRoot:path.join(dataDir,'chat-cache',phone),
       getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
     }));
     return services.get(phone);
@@ -133,7 +133,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const instance=services.get(phone);if(!native.idle(phone)||!monitor.idle(phone)||gatewayActions.has(phone)||(instance&&!instance.idle()))throw Error('账号正在处理消息');
     const resumeNative=a.kind==='native'&&!a.archived&&a.nativeRunning&&['WORKING','STARTING','SCAN_QR_CODE','RECONNECTING'].includes(native.status(phone).state);
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite');
-    const sources=[file,file+'-wal',file+'-shm',path.join(dataDir,'backups',phone),path.join(dataDir,'native-sessions',phone)];
+    const sources=[file,file+'-wal',file+'-shm',path.join(dataDir,'backups',phone),path.join(dataDir,'native-sessions',phone),path.join(dataDir,'chat-cache',phone)];
     const trash=fs.mkdtempSync(path.join(dataDir,'.deleted-account-')),moved=[];
     try{
      if(a.kind==='native')native.stop(phone);releaseTransport(phone);monitor.reset(phone);instance?.close();services.delete(phone);lastUsed.delete(phone);

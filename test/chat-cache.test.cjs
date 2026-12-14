@@ -1,0 +1,45 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {createChatCache,inlineTypes,mediaRange}=require('../src/chat-cache.cjs');
+test('local media cache is durable, scoped, path safe and bounded',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-'));
+ try{const a=createChatCache(path.join(root,'a')),b=createChatCache(path.join(root,'b')),asset={data:Buffer.from('image'),mime:'image/png',name:'test'};
+ assert.equal(a.put('media','../../file',asset),true);assert.deepEqual(createChatCache(path.join(root,'a')).get('media','../../file'),asset);assert.equal(b.get('media','../../file'),null);assert.equal(a.get('avatar','../../file'),null);
+ assert.ok(fs.readdirSync(path.join(root,'a')).every(n=>/^[a-f0-9]{64}\.cache$/.test(n)));
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('inline media supports single byte ranges and rejects executable content types',()=>{
+ assert.deepEqual(mediaRange('bytes=0-2',10),{start:0,end:2});assert.deepEqual(mediaRange('bytes=-3',10),{start:7,end:9});assert.deepEqual(mediaRange('bytes=3-',10),{start:3,end:9});assert.equal(mediaRange('bytes=10-',10),false);assert.equal(mediaRange('bytes=0-1,4-5',10),false);assert.equal(inlineTypes.has('text/html'),false);assert.equal(inlineTypes.has('image/svg+xml'),false);
+});
+
+test('cache size limit removes oldest copies without touching unrelated files',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-limit-'));
+ try{const cache=createChatCache(root,{limit:160}),asset={data:Buffer.alloc(55),mime:'image/png',name:'a'};
+ cache.put('media','old',asset);const file=fs.readdirSync(root).find(x=>x.endsWith('.cache'));fs.utimesSync(path.join(root,file),new Date(1000),new Date(1000));fs.writeFileSync(path.join(root,'keep.txt'),'untouched');
+ cache.put('media','new',asset);assert.equal(cache.get('media','old'),null);assert.ok(cache.get('media','new'));assert.equal(fs.readFileSync(path.join(root,'keep.txt'),'utf8'),'untouched');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('received media is prefetched once and remains playable after restart while offline',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-media-prefetch-'));
+ const file=path.join(root,'messages.sqlite'),cacheRoot=path.join(root,'cache'),asset={data:Buffer.from('voice sample'),mime:'audio/ogg',name:'voice.ogg'};
+ let downloads=0,online=true,s;
+ const settings={kind:'native',phone:'12345',enabled:false,nativeReady:()=>online,nativeDownload:async()=>{downloads++;if(!online)throw Error('offline');return asset;}};
+ const open=()=>createReception({file,cacheRoot,getSettings:()=>settings,getRules:()=>[]});
+ try{
+  s=open();
+  s.enqueue([{id:'audio-1',from:'123456789',name:'Customer',text:'',timestamp:Date.now(),attachment:{provider:'native',raw:'{}',kind:'audio',mime:'audio/ogg',name:'voice.ogg'}}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(downloads,1);assert.deepEqual(await s.downloadAttachment('audio-1'),asset);assert.equal(downloads,1);
+  s.close();online=false;s=open();assert.deepEqual(await s.downloadAttachment('audio-1'),asset);assert.equal(downloads,1);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('native avatar cache uses account-provided endpoint and avoids repeat remote downloads',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-'));let urls=0,fetches=0,s;
+ try{
+  s=createReception({file:':memory:',cacheRoot:root,getSettings:()=>({kind:'native',phone:'12345',enabled:false,nativeReady:()=>true,nativeAvatar:async phone=>{assert.equal(phone,'123456789');urls++;return 'https://pps.whatsapp.net/photo';}}),getRules:()=>[],fetchImpl:async url=>{assert.equal(url,'https://pps.whatsapp.net/photo');fetches++;return new Response(Buffer.from('photo'),{headers:{'Content-Type':'image/jpeg'}});}});
+  s.enqueue([{id:'hello',from:'123456789',name:'Customer',text:'hi',timestamp:Date.now()}]);
+  const [a,b]=await Promise.all([s.customerAvatar('123456789'),s.customerAvatar('123456789')]);assert.equal(a.data.toString(),'photo');assert.deepEqual(a,b);assert.deepEqual(await s.customerAvatar('123456789'),a);assert.equal(urls,1);assert.equal(fetches,1);
+  await assert.rejects(s.customerAvatar('00000'),/客户不存在/);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});

@@ -57,6 +57,10 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  const stages=['new','following','won','closed'];
  function profile(phone,input){
   if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
+  const prior=statement(db,'SELECT tags,owner,stage FROM profiles WHERE phone=?').get(phone);
+ if(input&&typeof input.note==='string'&&input.tags===undefined&&input.stage===undefined&&input.owner===undefined){
+  input={...input,tags:JSON.parse(prior?.tags||'[]'),stage:prior?.stage||'new',owner:prior?.owner||''};
+ }
   if(!input||!Array.isArray(input.tags)||input.tags.length>30||input.tags.some(t=>typeof t!=='string'||!t.trim()||t.length>60)||typeof input.note!=='string'||input.note.length>4000||!stages.includes(input.stage))throw Error('客户资料无效');
   const owner=input.owner??statement(db,'SELECT owner FROM profiles WHERE phone=?').get(phone)?.owner??'';if(typeof owner!=='string'||owner.length>100)throw Error('跟进人无效');
   const tags=[...new Set(input.tags.map(t=>t.trim()))];
@@ -76,9 +80,9 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // Cache just the most recent query for this connection. Never reuse results
  // after a write, a different search, or an uncommitted transaction.
  let searchKey='',searchRows=null;
- function search(q,stage='',level='',page=1,unread=false){
+ function search(q,stage='',level='',page=1,unread=false,category=''){
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
-  const key=JSON.stringify([t,stage,level,offset,!!unread]);
+  const key=JSON.stringify([t,stage,level,offset,!!unread,category]);
   if(key!==searchKey||!searchRows){
    const clauses=[],args=[];
    if(t){
@@ -89,6 +93,8 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
     matches.push('instr(lower(c.intent),lower(?))>0',"instr(lower(COALESCE(p.tags,'')),lower(?))>0","instr(lower(COALESCE(p.owner,'')),lower(?))>0");args.push(t,t,t);
     clauses.push('('+matches.join(' OR ')+')');
    }
+   if(category==='__unclassified__')clauses.push("COALESCE(c.intent,'')=''");
+   else if(category){clauses.push('c.intent=?');args.push(String(category).slice(0,200));}
    if(stage){clauses.push("COALESCE(p.stage,'new')=?");args.push(stage);}
    if(level){clauses.push("COALESCE(l.level,'normal')=?");args.push(level);}
    if(unread)clauses.push('EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)');
@@ -99,6 +105,8 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // Callers must not mutate the cached data (including nested referral metadata).
   return structuredClone(searchRows());
  }
+ function categories(){return statement(db,"SELECT intent,COUNT(*) AS count FROM contacts GROUP BY intent ORDER BY count DESC,intent LIMIT 500").all();}
+ function contactRow(phone){const row=statement(db,base+' WHERE c.phone=?').get(phone);return row?attribution(row):null;}
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all().map(attribution);
@@ -153,6 +161,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,stats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,search,categories,contactRow,stats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};

@@ -192,15 +192,17 @@ test('manual attachment downloads hold the account busy and archive releases the
   accounts.put({phone:'12345',version:'v25.0',token:'test',secret:'secret-a',verifyToken:'verify-a',enabled:false});
   const service=accounts.service('12345'),phone='123456789';
   service.enqueue([{id:'video',from:phone,name:'Customer',text:'',timestamp:Date.now(),attachment:{id:'123',kind:'video',mime:'video/mp4',name:'video.mp4'}}]);
-  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
-  assert.equal(service.idle(),true);
-  download=service.downloadAttachment('video');await entered;
+  // Receipt now starts a background download; the manual read shares it.
+  await entered;
+  download=service.downloadAttachment('video');
   assert.equal(service.idle(),false);assert.equal(accounts.idle(),false);
   assert.throws(()=>accounts.archive('12345',true),/正在处理/);
   assert.throws(()=>accounts.deleteAccount('12345'),/正在处理/);
   assert.equal(service.maintain(),false);
   unblock(new Response(new Uint8Array([1,2,3])));assert.deepEqual((await download).data,Buffer.from([1,2,3]));download=null;
+  for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));
   assert.equal(service.idle(),true);assert.equal(requests,2);
+  assert.deepEqual((await service.downloadAttachment('video')).data,Buffer.from([1,2,3]));assert.equal(requests,2);
   accounts.archive('12345',true);
   assert.equal(accounts.find('12345').archived,true);
   assert.throws(()=>service.health());
