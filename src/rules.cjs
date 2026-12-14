@@ -9,13 +9,13 @@ function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().t
 const groups=[
 ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce','harga','berapa harga','berapa harganya','berapa harga satu unit','giá bao nhiêu','giá bán','preço','quanto custa','combien ça coûte','بكم','السعر',"দাম","মূল্য","কত দাম","দাম কত","मूल्य","कति पर्छ","दाम"],
 ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton','sebut harga','penawaran harga','báo giá','طلب عرض سعر','عرض سعر','cotação','orçamento',"মূল্য জানতে চাই","দরপত্র","মূল্যতালিকা","कोटेशन","मूल्य विवरण"],
-['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra',"কিনতে চাই","ক্রয়","অর্ডার","खरिद","किन्न चाहन्छु","अर्डर"],
+['buy','purchase','purchasing','procurement','procurement project','want to buy','place an order','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra',"কিনতে চাই","ক্রয়","অর্ডার","खरिद","किन्न चाहन्छु","अर्डर"],
 ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog','katalog','katalog produk','daftar produk','danh mục sản phẩm','danh mục','catalogue produits','catalogue de produits','catálogo de produtos','قائمة المنتجات',"ক্যাটালগ","পণ্যের তালিকা","क्याटलग","उत्पादन सूची"],
 ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商','pengedar','đại lý','nhà phân phối','distribuidor autorizado','موزع','وكيل','代理合作','代理','distribusi','đăng ký đại lý','devenir distributeur','distribuição','distribución',"ডিলার","পরিবেশক","ডিস্ট্রিবিউটর","ডিলারশিপ","डिलर","वितरक","डिलरशिप"],
 ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发','borong','grosir','bán sỉ','bán buôn','atacado','جملة',"পাইকারি","थोक"],
 ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修','jaminan','garansi','bảo hành','ضمان',"ওয়ারেন্টি","ওয়ারেন্টি","গ্যারান্টি","वारेन्टी","वारेन्टी अवधि","वारन्टी"],
 ['repair','repairs','repairing','reparación','reparacion','réparation','维修','pembaikan','perbaikan','sửa chữa','reparo','إصلاح',"মেরামত","मर्मत"],
-['support','technical support','customer support','technical assistance','售后','技术支持','sokongan teknikal','dukungan teknis','hỗ trợ kỹ thuật','soporte técnico','suporte técnico','assistance technique','دعم فني',"প্রযুক্তিগত সহায়তা","টেকনিক্যাল সাপোর্ট","प्राविधिक सहायता","प्राविधिक सहयोग"],
+['support','technical support','customer support','technical assistance','mobile view','remote viewing','connect to cloudsee','add device to cloudsee','忘记密码','手机远程查看','售后','技术支持','sokongan teknikal','dukungan teknis','hỗ trợ kỹ thuật','soporte técnico','suporte técnico','assistance technique','دعم فني',"প্রযুক্তিগত সহায়তা","টেকনিক্যাল সাপোর্ট","प्राविधिक सहायता","प्राविधिक सहयोग"],
 ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用','tidak berfungsi','tak berfungsi','không hoạt động','não funciona','لا يعمل',"নষ্ট","কাজ করছে না","बिग्रिएको","काम गर्दैन"],
 ["reset","factory reset","reset device","restablecer","reiniciar","réinitialiser","reinitialiser","redefinir","resetar","重置","恢复出厂设置","set semula","atur ulang","pengaturan ulang","đặt lại","khôi phục cài đặt gốc","إعادة ضبط","إعادة تعيين","রিসেট","রিসেট করুন","रिसेट","फ्याक्ट्री रिसेट"],
 ["password","forgot password","contraseña","contrasena","mot de passe","senha","密码","忘记密码","kata laluan","kata sandi","mật khẩu","كلمة المرور","পাসওয়ার্ড","পাসওয়ার্ড","पासवर्ड"],
@@ -24,7 +24,7 @@ const groups=[
 ['datasheet','data sheet','spec sheet','technical datasheet','规格书','技术参数','参数表','lembar data','helaian data','spesifikasi teknikal','spesifikasi teknis','bảng thông số','tài liệu kỹ thuật','fiche technique','ficha técnica','ficha tecnica','ورقة المواصفات','المواصفات الفنية',"স্পেসিফিকেশন","প্রযুক্তিগত তথ্য","प्राविधिक विवरण","स्पेसिफिकेसन"],
 ['camera','cameras','caméra','cámara','camara','摄像机','摄像头','kamera','máy ảnh','camera giám sát','كاميرا',"ক্যামেরা","क्यामेरा"],
 ['shipping','freight','delivery cost','shipping cost','运费','运输费用','kos penghantaran','ongkos kirim','biaya pengiriman','phí vận chuyển','frete','frais de livraison','تكلفة الشحن',"পরিবহন খরচ","ढुवानी खर्च"],
- ['oem','original equipment manufacturer','贴牌','代工'],
+ ['oem','original equipment manufacturer','贴牌','代工','private label','custom logo','custom brand','customization','customisation','定制'],
  ['odm','original design manufacturer','定制设计']
 ];
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
@@ -68,6 +68,7 @@ function compileRules(rules=[]){
    }
    let literal=0,expanded=0;const evidence=[];
    for(const spec of terms){
+    if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;
     if(phrasePresent(input,spec)){literal++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:spec.term,kind:'literal'});}
     else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias){expanded++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:alias.term,kind:'alias'});}}
    }
@@ -90,7 +91,7 @@ function compileRules(rules=[]){
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
- return {match,direct,decide,adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
+ return {match,direct,decide,purchaseFor:(message,clock)=>{const input={raw:normalize(message),words:' '+lexical(message)+' '};return entries.find(({rule,exclusions})=>rule.mode==='contains'&&adRole(rule)==='purchase'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)))?.rule;},adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
 }
 function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {

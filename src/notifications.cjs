@@ -1,6 +1,6 @@
 'use strict';
 const {createHmac}=require('node:crypto');
-const {captionText}=require('./inbound-media.cjs');
+const {captionText,mediaKind}=require('./inbound-media.cjs');
 const {digits,country,referral}=require('./customer-attribution.cjs');
 function dingURL(value){
  const u=new URL(value);
@@ -28,7 +28,7 @@ function sourceType(raw){
 function messageType(message){
  let a;try{a=typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment;}catch{}
  if(a){
-  if(['image','audio','video','document','sticker','voice_call','video_call'].includes(a.kind))return a.kind;
+  const kind=mediaKind(a);if(['image','audio','video','document','sticker','voice_call','video_call'].includes(kind))return kind;
   const mime=String(a.mime||'').toLowerCase();
   for(const type of ['image','audio','video'])if(mime.startsWith(type+'/'))return type;
   return 'attachment';

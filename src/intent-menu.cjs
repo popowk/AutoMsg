@@ -1,5 +1,5 @@
 'use strict';
-const {start,advance,startFromMessage,splitProductQuantity,reuseKnown}=require('./flows.cjs');
+const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
@@ -75,12 +75,12 @@ function adGuide(rules,clock,account,lang,draft){
  const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
  return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
  const continuation=current?advance(current,{...state,previousLang:state.lang,lang},message,clock):null;
- const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
+ const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
   if(route)return {...route,reason:{kind:'directory'}};
@@ -97,10 +97,22 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    }
   }
   if(continuation.state)continuation.state={...continuation.state,lang};
-  return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:reuseKnown(current,continuation,knownCustomer,clock,message),reason:{kind:'flow'}};
+  return {rule:current,match:{id:current.id,intent:current.intent,reply:current.reply},plan:reuseKnown(current,continuation,knownCustomer,clock,message,phoneCountry),reason:{kind:'flow'}};
  }
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
+ const decision0=matcher.decide(message,clock),purchaseRule=matcher.purchaseFor?.(message,clock);
+ // A structured project inquiry already contains actionable detail. Keep the
+ // original brief intact and only auto-handoff standard sales flows that
+ // already enable human takeover. Never invent quantities or a company name.
+ const projectText=String(message||'').trim();
+ const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
+ const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.completionMediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
+ if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
+  const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
+  return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
+ }
+ if(purchaseRule&&explicitProduct(message,true)&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
  // Ad entrants are sales leads, not automatically retail purchasers.
  // Honor explicit requests first. Only an unclear sales lead gets one
  // focused purchase/distributor question, not the full business menu.
@@ -180,12 +192,15 @@ const mediaCopy={
  pt:['Obrigado pela mensagem de voz. Descreva seu pedido por escrito.','Obrigado pelo vídeo. Descreva sua necessidade por escrito.','Obrigado pela ligação. Envie seu pedido por mensagem.'],
  ar:['شكرًا على رسالتك الصوتية. يرجى توضيح طلبك كتابةً.','شكرًا على الفيديو. يرجى توضيح احتياجك كتابةً.','شكرًا لاتصالك. يرجى إرسال طلبك في رسالة.']
 };
-function callReply(lang){return (mediaCopy[lang]||mediaCopy.en)[2];}
+const apologies={"en":["Sorry, we cannot listen to voice messages right now. Please tell us what you need in text.","Sorry, we cannot take voice or video calls right now. Please send us a message."],"zh":["抱歉，目前无法收听语音留言，请用文字告诉我们您的需求。","抱歉，暂时无法接听语音或视频来电，请发送文字消息。"],"ms":["Maaf, kami tidak dapat mendengar mesej suara buat masa ini. Sila nyatakan keperluan anda secara bertulis.","Maaf, kami tidak dapat menerima panggilan suara atau video buat masa ini. Sila hantar mesej."],"id":["Maaf, saat ini kami tidak dapat mendengarkan pesan suara. Silakan jelaskan kebutuhan Anda melalui teks.","Maaf, saat ini kami tidak dapat menerima panggilan suara atau video. Silakan kirim pesan."],"vi":["Xin lỗi, hiện tại chúng tôi chưa thể nghe tin nhắn thoại. Vui lòng nhắn tin về nhu cầu của bạn.","Xin lỗi, hiện tại chúng tôi không thể nghe cuộc gọi thoại hoặc video. Vui lòng gửi tin nhắn."],"es":["Lo sentimos, ahora no podemos escuchar mensajes de voz. Indíquenos por escrito qué necesita.","Lo sentimos, ahora no podemos atender llamadas de voz o vídeo. Envíenos un mensaje."],"fr":["Désolés, nous ne pouvons pas écouter les messages vocaux pour le moment. Décrivez votre demande par écrit.","Désolés, nous ne pouvons pas répondre aux appels audio ou vidéo pour le moment. Envoyez-nous un message."],"pt":["Desculpe, não podemos ouvir mensagens de voz no momento. Informe sua necessidade por escrito.","Desculpe, não podemos atender chamadas de voz ou vídeo no momento. Envie uma mensagem."],"ar":["نعتذر، لا يمكننا الاستماع إلى الرسائل الصوتية حاليًا. يرجى كتابة طلبك.","نعتذر، لا يمكننا الرد على المكالمات الصوتية أو المرئية حاليًا. يرجى إرسال رسالة."],"bn":["দুঃখিত, এখন আমরা ভয়েস মেসেজ শুনতে পারছি না। অনুগ্রহ করে লিখে আপনার প্রয়োজন জানান।","দুঃখিত, এখন আমরা ভয়েস বা ভিডিও কল ধরতে পারছি না। অনুগ্রহ করে মেসেজ পাঠান।"],"ne":["माफ गर्नुहोस्, अहिले हामी भ्वाइस सन्देश सुन्न सक्दैनौँ। कृपया आफ्नो आवश्यकता लेखेर पठाउनुहोस्।","माफ गर्नुहोस्, अहिले हामी भ्वाइस वा भिडियो कल उठाउन सक्दैनौँ। कृपया सन्देश पठाउनुहोस्।"]};
+function callReply(lang){return (apologies[lang]||apologies.en)[1];}
 function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage,advertisement=false},kind){
- if(advertisement||state?.adChoice)return routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});
- const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
+ const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':kind==='call'?'来电引导':'视频引导';
+ const apology=kind==='call'?callReply(lang):kind==='audio'?apologies[lang][0]:words[1];
+ if((advertisement||valid&&state.adChoice)&&!(valid&&!state.menu)){const route=routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});if(route){const reply=apology+'\n\n'+route.plan.reply;return route.plan.menu?{...route,rule:{intent},match:{intent,reply},plan:{...route.plan,reply}}:{...route,plan:{...route.plan,reply}};}}
+ if(!valid&&(kind==='call'||kind==='audio')){const route=guide(matcher,clock,account,false,null,lang);if(route)return {...route,rule:{intent},match:{intent,reply:apology+'\n\n'+route.plan.reply},plan:{...route.plan,reply:apology+'\n\n'+route.plan.reply}};}
  // No transcript: ask for text but do not advance, clear or fill an active flow.
- const reply=words[kind==='audio'?0:1];
+ const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
 module.exports={language,isGreeting,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply};

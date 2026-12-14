@@ -1,6 +1,7 @@
 'use strict';
 // Vision only classifies customer-provided visual content. Model output is never
 // executed, sent to the customer, or treated as the customer's own text.
+const {mediaKind}=require('./inbound-media.cjs');
 const {withSpeechSlot}=require('./speech.cjs');
 const MAX_IMAGE=5*1024*1024,MAX_RESPONSE=64*1024;
 const categories=new Set(['product','technical_issue','document','unknown']);
@@ -15,7 +16,7 @@ function validateVision(input,previous={}){
 }
 function publicVision(s){return {enabled:s?.enabled===true,video:s?.video===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
 function imageAsset(raw){
- try{const a=JSON.parse(raw||'null');if(a&&(a.kind==='image'||/^image\/(jpeg|png|webp)(?:;|$)/i.test(a.mime||'')))return a;}catch{}
+ try{const a=JSON.parse(raw||'null');if(a&&(mediaKind(a)==='image'||/^image\/(jpeg|png|webp)(?:;|$)/i.test(a.mime||'')))return a;}catch{}
  return null;
 }
 function visualCandidate(asset,kind){

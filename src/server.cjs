@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
 const {routeIntent}=require('./intent-menu.cjs');
+const {publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
@@ -188,7 +189,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
       const currentRules=account?.rules||config.rules;
       const service=()=>accounts.service(accountId),ok=value=>json(res,200,value),q=key=>url.searchParams.get(key);
-      const endpoint=route.slice(5),accountSettings=()=>({...publicSettings(account),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
+      const endpoint=route.slice(5),accountSettings=()=>({...publicSettings(account),replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(route.startsWith('/api/')){
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});

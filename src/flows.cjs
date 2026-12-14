@@ -142,12 +142,12 @@ function purchaseAnswer(message){
 }
 // A specification alone (4MP, 16CH, 4G) is not a complete product.
 // Require a concrete device category or a structured model containing digits.
-function explicitProduct(message){
+function explicitProduct(message,allowBare=false){
  const request=requestProductText(message);
- if(!request||!request.wrapped||!request.text)return null;
+ if(!request||!request.text||!allowBare&&!request.wrapped)return null;
  const tokens=request.text.replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').split(/\s+/);
  if(tokens.length>8||!tokens.every(t=>productToken.test(t)))return null;
- if(!tokens.some(t=>/^(?:nvr|dvr|xvr|cameras?|cam|bullet|dome|turret|摄像机|摄像头|球机|枪机|录像机)$/iu.test(t)||/^[a-z]{2,12}-[a-z0-9-]*\d[a-z0-9-]*$/iu.test(t)))return null;
+ if(!tokens.some(t=>/^(?:nvr|dvr|xvr|cctv|cameras?|cam|bullet|dome|turret|摄像机|摄像头|球机|枪机|录像机)$/iu.test(t)||/^[a-z]{2,12}-[a-z0-9-]*\d[a-z0-9-]*$/iu.test(t)))return null;
  return request.text;
 }
 // Recognize only explicit product/count expressions and an optional
@@ -174,7 +174,7 @@ function purchaseDetails(message){
 function purchasePrefill(message){
  const pair=purchaseDetails(message);
  if(pair)return pair;
- const product=explicitProduct(String(message??'').normalize('NFKC').trim().split(/[\r\n;；]+/u).map(s=>s.trim()).filter(Boolean).join(' '));
+ const product=explicitProduct(String(message??'').normalize('NFKC').trim().split(/[\r\n;；]+/u).map(s=>s.trim()).filter(Boolean).join(' '),true);
  return product?{product,quantity:'',country:''}:null;
 }
 const prefillCount=details=>details?.quantity?(details.country?3:2):details?.product?1:0;
@@ -200,7 +200,7 @@ function startFromMessage(rule,clock,account,message,lang){
 }
 // Skip only adjacent explicitly enabled identity steps, after a real
 // intent match or continuation. Preserve any opening greeting and attachment.
-function reuseKnown(rule,plan,raw,clock,message=''){
+function reuseKnown(rule,plan,raw,clock,message='',phoneCountry=''){
  if(!plan?.state||plan.menu)return plan;
  // Keep the suppression for the whole request, not only the message
  // containing a new identity statement.
@@ -211,8 +211,8 @@ function reuseKnown(rule,plan,raw,clock,message=''){
  if(!plan.reply.endsWith(initialQuestion))return plan;
  const prefix=plan.reply.slice(0,plan.reply.length-initialQuestion.length);
  while(plan.state&&!plan.mediaId){
-  const step=rule.steps[plan.state.index],key=reusableKey(step),value=known[key]?.value;
-  if(!key||step.reuseKnown!==true||!value)break;
+  const step=rule.steps[plan.state.index],key=reusableKey(step),fromPhone=key==='country'&&phoneCountry,value=(step.reuseKnown===true?known[key]?.value:'')||fromPhone;
+  if(!key||!value)break;
   const reusedKnown=[...(plan.state.reusedKnown||[]),step.field];
   const next=advance(rule,{...plan.state,reusedKnown},value,clock);
   if(!next||next.invalid)break;
@@ -223,4 +223,4 @@ function reuseKnown(rule,plan,raw,clock,message=''){
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply:reply.trimEnd()};
 }
-module.exports={validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};
+module.exports={explicitProduct,validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};

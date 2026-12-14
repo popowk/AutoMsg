@@ -28,10 +28,10 @@ function referral(value){
  return {type:type==='post'?'post':type==='ad'||clickId||opaque?'ad':'unknown',sourceId,headline:clean(value.headline||value.title,300),body:clean(value.body,1000),sourceApp:clean(value.sourceApp||value.source_app,64),clickId};
 }
 function nativeReferral(content){
- for(const key of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage']){
-  const context=content?.[key]?.contextInfo;if(!context)continue;
+ for(const key of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage','messageContextInfo']){
+  const context=key==='messageContextInfo'?content?.[key]:content?.[key]?.contextInfo;if(!context)continue;
   const ad=context.externalAdReply||{};
-  const result=referral({...ad,ctwaClid:ad.ctwaClid||context.ctwaClid,ctwaPayload:ad.ctwaPayload||context.ctwaPayload});
+  const result=referral({...ad,ctwaClid:ad.ctwaClid||context.ctwaClid,ctwaPayload:ad.ctwaPayload||context.ctwaPayload||(/^(?:ctwa|click_to_whatsapp|ads|ad)$/i.test(String(context.entryPointConversionSource||context.conversionSource||''))?true:undefined)});
   if(result)return result;
  }
  return null;

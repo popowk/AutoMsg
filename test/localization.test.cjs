@@ -151,3 +151,37 @@ test('ad clarification labels are localized even for custom rules without transl
  }
  const turns=require('../src/reception-tools.cjs').simulate([p,d],['Hi','2'],{advertisement:true});assert.equal(turns[0].reason.kind,'ad_choice');assert.equal(turns[1].intent,'My partner');
 });
+
+test('product-only requests bypass directory and keep the supplied product',()=>{
+ const rule={...raw,id:'p',intent:'Purchase',steps:[{field:'Product',question:'Product?',type:'text'},{field:'Quantity',question:'Quantity?',type:'number'},{field:'Country',question:'Country?',type:'text'}],locales:undefined};
+ const m=compileRules(validateRules([rule]));
+ const a=routeIntent(m,'Solar CCTV',{first:true,clock,account,phoneCountry:'尼泊尔'});
+ assert.equal(a.reason.kind,'product');assert.equal(a.plan.fields[0].value,'Solar CCTV');assert.equal(a.plan.state.index,1);
+ const b=routeIntent(m,'4',{state:a.plan.state,clock,account,phoneCountry:'尼泊尔'});assert.equal(b.plan.done,true);assert.equal(b.plan.fields.at(-1).value,'尼泊尔');
+ const c=routeIntent(m,'4',{state:a.plan.state,clock,account});assert.equal(c.plan.state.index,2);
+});
+test('legacy native captions and image types remain recognizable',()=>{
+ const {captionText,mediaKind,unwrapMessage}=require('../src/inbound-media.cjs');
+ const a={kind:'imageMessage',provider:'native',raw:JSON.stringify({message:{ephemeralMessage:{message:{imageMessage:{caption:'Here is my menu'}}}}})};
+ assert.equal(mediaKind(a),'image');assert.equal(captionText('',a),'Here is my menu');assert.equal(unwrapMessage({ephemeralMessage:{message:{viewOnceMessage:{message:{imageMessage:{}}}}}}),null);
+});
+
+test('OEM/ODM template remains independently selectable and localized',()=>{
+ const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const source=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
+ const make=new Function(source+';return customizationTemplate;')();
+ const rule=validateRules([make('custom')])[0];
+ assert.equal(rule.menu,true);assert.equal(Object.keys(rule.locales).length,10);
+ const route=routeIntent(compileRules([rule]),'OEM',{first:true,clock,account,previousLanguage:'bn',advertisement:true});
+ assert.equal(route.rule.id,'custom');assert.match(route.plan.reply,/কাস্টমাইজ/);
+});
+
+test('complete procurement project brief bypasses repetitive collection and is retained for sales',()=>{
+ const p={...raw,id:'p',intent:'Purchase',keywords:['buy','purchase','price','quotation'],steps:[{field:'Product',question:'Product?',type:'text'},{field:'Quantity',question:'Quantity?',type:'number'}],handoff:true,locales:undefined};
+ const c={...raw,id:'c',intent:'Catalog',keywords:['catalog'],steps:[],locales:undefined},s={...raw,id:'s',intent:'Support',keywords:['support'],steps:[],locales:undefined};
+ const text='Dear Sales Team, we are an online marketplace looking for a manufacturer to support our large-scale CCTV procurement project. Our requirements:\n1. IP CCTV Cameras: 1000 units\n2. VMS\n3. NVR\nWe are interested in purchasing directly and would appreciate your product catalog and quotation for this project.';
+ const matcher=compileRules(validateRules([p,c,s])),result=routeIntent(matcher,text,{first:true,clock,account});
+ assert.equal(result.rule.id,'p');assert.equal(result.reason.kind,'project');assert.equal(result.plan.handoff,true);assert.equal(result.plan.fields[0].value,text);
+ const excluded=compileRules(validateRules([{...p,exclusions:['solar']}]));
+ assert.notEqual(routeIntent(excluded,'Solar CCTV',{first:true,clock,account})?.reason?.kind,'product');
+});

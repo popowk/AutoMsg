@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createAuthStore}=require('./auth-store.cjs');
-const {MAX,mediaLimit,readNativeAttachment}=require('./inbound-media.cjs');
+const {MAX,mediaLimit,readNativeAttachment,unwrapMessage}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
 const {callRecord}=require('./call-events.cjs');
@@ -11,21 +11,20 @@ function parse(msg,lib){
  if(!m||key.fromMe!==false||typeof key.id!=='string')return null;
  const from=fromJid(remote,'s.whatsapp.net');if(!from)return null;
  const ts=Number(msg.messageTimestamp)*1000;if(!Number.isFinite(ts)||ts<=0)return null;
- const content=m.ephemeralMessage?.message||m;
- const viewOnce=!!(content.viewOnceMessage||content.viewOnceMessageV2||content.viewOnceMessageV2Extension);if(viewOnce)return null;
+ const content=unwrapMessage(m);if(!content)return null;
  const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
  const type=types.find(t=>content[t]),item=type?content[type]:null;
- const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||'').slice(0,8192);
+ const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||content.buttonsResponseMessage?.selectedDisplayText||content.listResponseMessage?.title||content.templateButtonReplyMessage?.selectedDisplayText||'').slice(0,8192);
  // Call stubs can accompany the separate call event; do not enqueue them as messages.
- const stub=lib?.proto?.WebMessageInfo?.StubType?.[msg.messageStubType];if(!item&&!text&&typeof stub==='string'&&/CALL/.test(stub))return null;
+ const stub=lib?.proto?.WebMessageInfo?.StubType?.[msg.messageStubType];if(!item&&!text&&(msg.messageStubType||typeof stub==='string'||content.protocolMessage||content.reactionMessage||content.senderKeyDistributionMessage))return null;
  let attachment;
- if(item&&!viewOnce&&Number(item.fileLength||0)<=MAX){
+ if(item){
   const raw=JSON.stringify(msg,lib.BufferJSON?.replacer);
-  if(raw.length<=256*1024)attachment={provider:'native',raw,...(Number.isSafeInteger(Number(item.fileLength))&&Number(item.fileLength)>0?{size:Number(item.fileLength)}:{}),kind:type.slice(0,-7),mime:String(item.mimetype||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
+  attachment={provider:'native',...(raw.length<=256*1024&&Number(item.fileLength||0)<=MAX?{raw}:{unavailable:true}),caption:String(item.caption||'').slice(0,8192),...(Number.isSafeInteger(Number(item.fileLength))&&Number(item.fileLength)>0?{size:Number(item.fileLength)}:{}),kind:type.slice(0,-7),mime:String(item.mimetype||({imageMessage:'image/jpeg',stickerMessage:'image/webp',videoMessage:'video/mp4',audioMessage:'audio/ogg'}[type])||'application/octet-stream').slice(0,100),name:String(item.fileName||type).slice(0,120)};
  }
- return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt),referral:nativeReferral(content),...(attachment?{attachment}:{})};
+ return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt)||phoneFromJid(key.senderPn),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
+function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
  function networkKey(){
   try{
@@ -118,12 +117,19 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    socket.ev.on('call',events=>{
     if(!current()||s.state!=='WORKING'||!Array.isArray(events))return;
     const own=String(socket.user?.id||'').split('@')[0].split(':')[0];
-    const rows=events.filter(e=>e?.status==='offer'&&(!own||String(e.from||'').split('@')[0].split(':')[0]!==own)).map(e=>callRecord(e,'s.whatsapp.net',now())).filter(Boolean);
+    const offers=events.filter(e=>e?.status==='offer'&&(!own||String(e.from||'').split('@')[0].split(':')[0]!==own));
+    const rows=offers.map(e=>callRecord(e,'s.whatsapp.net',now())).filter(Boolean);
+    if(typeof socket.rejectCall==='function')for(const e of offers){const row=callRecord(e,'s.whatsapp.net',now());if(!row||!shouldRejectCall(id,row.from))continue;s.busy++;void Promise.resolve().then(()=>socket.rejectCall(e.id,e.from)).catch(()=>{}).finally(()=>s.busy--);}
     if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg call reception failed');}
    });
+   const recentAds=new Map();
    socket.ev.on('messages.upsert',event=>{
     if(closed||s.epoch!==epoch||event.type!=='notify')return;
-    const rows=(event.messages||[]).map(m=>{try{return parse(m,lib);}catch{return null;}}).filter(Boolean);
+    const rows=[];
+    for(const msg of event.messages||[])try{
+      if(msg?.key?.fromMe===true){const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));if(from&&ad?.type==='ad'){if(recentAds.size>=500)recentAds.delete(recentAds.keys().next().value);recentAds.set(from,{ad,at:now()});}continue;}
+      const row=parse(msg,lib);if(!row)continue;const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}rows.push(row);
+    }catch{}
     if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
    });
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
@@ -168,7 +174,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  async function avatar(id,customer){
   const s=get(id),to=jid(customer);
   if(!to||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof s.socket.profilePictureUrl!=='function')throw Error('头像不可用');
-  s.busy++;try{return await s.socket.profilePictureUrl(to,'image',5000);}finally{s.busy--;}
+  s.busy++;try{let pn;try{if(customer.startsWith('lid:'))pn=await s.socket.signalRepository?.lidMapping?.getPNForLID(to);}catch{}for(const address of [...new Set([to,pn].filter(Boolean))]){for(const kind of ['image','preview'])try{const url=await s.socket.profilePictureUrl(address,kind,5000);if(url)return url;}catch{}}throw Error('头像不可用');}finally{s.busy--;}
  }
  async function download(id,asset,maxBytes=MAX){
   const limit=mediaLimit(maxBytes);if(Number(asset?.size)>limit)throw Error('附件过大');
