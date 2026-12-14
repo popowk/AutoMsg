@@ -1,4 +1,5 @@
 'use strict';
+const {readBounded,discardBody}=require('./bounded-body.cjs');
 const MAX=16*1024*1024;
 const kinds=new Set(['image','video','audio','document','sticker']);
 const allowed=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/wav','audio/x-wav','audio/webm','application/pdf','application/octet-stream']);
@@ -29,16 +30,10 @@ function captionText(body,raw){
  if(!caption&&a.provider==='native'&&typeof a.raw==='string'&&a.raw.length<=256*1024)try{const content=unwrapMessage(JSON.parse(a.raw).message);const item=content?.imageMessage||content?.videoMessage||content?.documentMessage;caption=typeof item?.caption==='string'?item.caption.trim():'';}catch{}
  return (text.trim()||caption).slice(0,8192);
 }
-async function discardBody(response){try{await response?.body?.cancel?.();}catch{}}
 const mediaLimit=value=>Number.isSafeInteger(value)&&value>0?Math.min(value,MAX):MAX;
 async function readAttachment(stream,mime,name,maxBytes=MAX){
  const limit=mediaLimit(maxBytes);
- let size=0;const chunks=[];
- for await(const chunk of stream){
-  const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=bytes.length;
-  if(size>limit){stream.destroy?.();throw Error('附件过大');}chunks.push(bytes);
- }
- const data=Buffer.concat(chunks,size);let type=String(mime||'').split(';')[0].trim().toLowerCase();
+ const data=await readBounded(stream,limit,'附件过大',{destroy:true});let type=String(mime||'').split(';')[0].trim().toLowerCase();
  // Only sniff well-known binary image signatures, never HTML or SVG.
  if(!type||type==='application/octet-stream'){
   if(data.length>=3&&data[0]===255&&data[1]===216&&data[2]===255)type='image/jpeg';

@@ -2,7 +2,8 @@
 const fs=require('node:fs'),path=require('node:path');
 // Standalone Lite runs JavaScript, not a TypeScript compiler. Keep this
 // list explicit and pin runtime package versions to the audited lock graph.
-// Never remove runtime JS, JS source maps, native binaries, schemas or notices.
+// Never remove runtime JS, native binaries, schemas or notices. For explicitly
+// pinned packages, omit only generated JS source maps (debug-only artifacts).
 const packages=['@types/node','undici-types'];
 const runtimeDeclarations=new Map([
  ['protococktail','3.1058448691.0'],['lru-cache','11.6.0'],['protobufjs','7.6.6'],
@@ -11,12 +12,12 @@ const runtimeDeclarations=new Map([
 function trim(app){
  const base=path.join(app,'node_modules');let bytes=0,files=0;
  if(!fs.existsSync(base)||!fs.lstatSync(base).isDirectory()||fs.lstatSync(base).isSymbolicLink())throw Error('Production dependency directory missing');
- function walk(dir){
+ function walk(dir,stripMaps=false){
   for(const name of fs.readdirSync(dir)){
    const file=path.join(dir,name),st=fs.lstatSync(file);
    if(st.isSymbolicLink())continue;
-   if(st.isDirectory()){if(name!=='node_modules')walk(file);continue;}
-   if(st.isFile()&&/\.d\.(?:ts|mts|cts)(?:\.map)?$/.test(name)){fs.unlinkSync(file);bytes+=st.size;files++;}
+   if(st.isDirectory()){if(name!=='node_modules')walk(file,stripMaps);continue;}
+   if(st.isFile()&&(/\.d\.(?:ts|mts|cts)(?:\.map)?$/.test(name)||stripMaps&&/\.(?:js|mjs|cjs)\.map$/.test(name))){fs.unlinkSync(file);bytes+=st.size;files++;}
   }
  }
  for(const name of [...packages,...runtimeDeclarations.keys()]){
@@ -31,12 +32,12 @@ function trim(app){
   if(runtimeDeclarations.has(name)){
    if(manifest.version!==runtimeDeclarations.get(name))continue;
   }else if(manifest.main||manifest.module||manifest.bin||manifest.exports)continue;
-  walk(dir);
+  walk(dir,runtimeDeclarations.has(name));
  }
  return {files,bytes};
 }
 if(require.main===module){
  if(!process.argv[2])throw Error('Missing Lite app directory');
- const result=trim(process.argv[2]);console.log('Removed '+result.files+' declaration files, '+(result.bytes/1048576).toFixed(2)+' MiB (uncompressed)');
+ const result=trim(process.argv[2]);console.log('Removed '+result.files+' non-runtime declaration/map files, '+(result.bytes/1048576).toFixed(2)+' MiB (uncompressed)');
 }
 module.exports={trim};

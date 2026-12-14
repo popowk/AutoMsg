@@ -2,19 +2,13 @@
 // Vision only classifies customer-provided visual content. Model output is never
 // executed, sent to the customer, or treated as the customer's own text.
 const {mediaKind}=require('./inbound-media.cjs');
+const {validateRecognition,publicRecognition}=require('./recognition-config.cjs');
+const {readBounded,discardBody}=require('./bounded-body.cjs');
 const {withSpeechSlot}=require('./speech.cjs');
 const MAX_IMAGE=5*1024*1024,MAX_RESPONSE=64*1024;
 const categories=new Set(['product','technical_issue','document','unknown']);
-function validateVision(input,previous={}){
- if(!input||typeof input!=='object')throw Error('图片识别配置无效');
- if(input.clear===true)return {enabled:false,video:false,url:'',model:'',key:''};
- const enabled=input.enabled===true,url=String(input.url??previous.url??'').trim(),model=String(input.model??previous.model??'').trim(),key=input.clearKey===true?'':String(input.key||(url===previous.url?previous.key:'')||'').trim();
- if(url){const u=new URL(url);if(url.length>2048||u.username||u.password||u.hash||u.search||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))||!u.pathname.endsWith('/chat/completions'))throw Error('请填写完整视觉识别接口（HTTPS 或本机 HTTP）');}
- if(model.length>128||key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
- if(enabled&&(!url||!model))throw Error('启用前请填写识别接口及模型');
- return {enabled,video:input.video===undefined?previous.video===true:input.video===true,url,model,key};
-}
-function publicVision(s){return {enabled:s?.enabled===true,video:s?.video===true,url:s?.url||'',model:s?.model||'',hasKey:!!s?.key};}
+const validateVision=(input,previous)=>validateRecognition(input,previous,'vision');
+const publicVision=publicRecognition;
 function imageAsset(raw){
  try{const a=JSON.parse(raw||'null');if(a&&(mediaKind(a)==='image'||/^image\/(jpeg|png|webp)(?:;|$)/i.test(a.mime||'')))return a;}catch{}
  return null;
@@ -50,10 +44,8 @@ async function classify(s,part,kind,fetchImpl){
   {role:'user',content:[{type:'text',text:'Classify the visible '+kind+' content.'},part]}
  ]};
  const res=await fetchImpl(s.url,{method:'POST',headers:{'Content-Type':'application/json',...(s.key?{Authorization:'Bearer '+s.key}:{})},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(45000)});
- if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){try{await res.body?.cancel?.();}catch{}throw Error(kind==='video'?'视频识别接口请求失败':'图片识别接口请求失败');}
- const chunks=[];let size=0;
- for await(const chunk of res.body){size+=chunk.length;if(size>MAX_RESPONSE)throw Error('视觉识别响应过大');chunks.push(Buffer.from(chunk));}
- const response=JSON.parse(Buffer.concat(chunks).toString('utf8')),content=response?.choices?.[0]?.message?.content;
+ if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){await discardBody(res);throw Error(kind==='video'?'视频识别接口请求失败':'图片识别接口请求失败');}
+ const response=JSON.parse((await readBounded(res.body,MAX_RESPONSE,'视觉识别响应过大')).toString('utf8')),content=response?.choices?.[0]?.message?.content;
  if(typeof content!=='string')throw Error('视觉识别响应格式无效');
  const result=JSON.parse(content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));
  if(!result||!categories.has(result.category)||typeof result.description!=='string'||typeof result.model!=='string')throw Error('视觉识别结果无效');
