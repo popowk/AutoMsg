@@ -67,8 +67,9 @@ test('grouped multilingual greeting preserves customer language before a languag
 test('built-in technical support responds directly in supported languages and retains exact supplied English copy',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
- const source=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf('function templateLocales('));
- const template=new Function(source+';return supportTemplate;')();
+ const {templateLocaleCopy}=require('../src/sales-templates.js');
+ const source=ui.slice(ui.indexOf('const supportReplies='),ui.indexOf('function fillTemplateLocales('));
+ const template=new Function('templateLocaleCopy',source+';return supportTemplate;')(templateLocaleCopy);
  const [rule]=validateRules([template('support')]),matcher=compileRules([rule]);
  assert.deepEqual(rule.keywords,['support','broken','warranty','reset','password','unbind']);
  assert.deepEqual(rule.steps,[]);assert.equal(rule.handoff,false);
@@ -85,10 +86,11 @@ test('brand uses a single valid PNG asset',()=>{
 
 test('purchase, distributor and catalogue templates detect local intent and reply in the detected language',()=>{
  const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
- const code=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
- const {templateLocales,fillTemplateLocales}=new Function(code+';return {templateLocales,fillTemplateLocales};')();
- const definitions=[['Purchase',['buy','purchase','price','quotation'],['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],['Company','Country','Sales channel']],['Catalog',['catalog','brochure','datasheet'],['Product']]];
- const configured=validateRules(definitions.map(([intent,keywords,fields])=>({...raw,id:intent,intent,keywords,reply:'Thank you for contacting us.',completion:'Thank you. Our team will follow up.',steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:templateLocales(intent,fields)})));
+ const {stepsFor,templateLocales}=require('../src/sales-templates.js');
+ const code=ui.slice(ui.indexOf('function fillTemplateLocales('),ui.indexOf("$('add-templates').onclick="));
+ const fillTemplateLocales=new Function(code+';return fillTemplateLocales;')();
+ const definitions=[['Purchase',['buy','purchase','price','quotation']],['Distributor',['distributor','dealer','reseller']],['Catalog',['catalog','brochure','datasheet']]];
+ const configured=validateRules(definitions.map(([intent,keywords])=>({...raw,id:intent,intent,keywords,reply:intent==='Catalog'?'Thank you. Our team will follow up.':'Thank you for contacting us.',completion:'Thank you. Our team will follow up.',steps:stepsFor(intent),locales:templateLocales(intent)})));
  const matcher=compileRules(configured);
  for(const [message,lang,intent] of [
  ['报价','zh','Purchase'],['代理合作','zh','Distributor'],['规格书','zh','Catalog'],
@@ -104,19 +106,20 @@ test('purchase, distributor and catalogue templates detect local intent and repl
   const result=routeIntent(matcher,message,{first:true,clock,account});
   assert.equal(result.rule?.id,intent,message);
   const expected=result.rule.locales[lang];assert.ok(result.plan.reply.startsWith(expected.reply),message);
-  assert.ok(result.plan.reply.includes(expected.steps[0].question),message);
+  if(expected.steps.length)assert.ok(result.plan.reply.includes(expected.steps[0].question),message);else assert.equal(result.plan.mediaId,'');
  }
  assert.equal(language('catálogo','pt'),'pt');assert.equal(language('catálogo','es'),'es');assert.equal(language('katalog','ms'),'ms');
  const edited={locales:{fr:{reply:'Bonjour personnalisé',steps:[{field:'Product',question:'Votre produit ?'}]}}};
  const defaults=templateLocales('Purchase',['Product','Quantity','Country']);
- fillTemplateLocales(edited,defaults);assert.equal(edited.locales.fr.reply,'Bonjour personnalisé');assert.equal(edited.locales.fr.steps[0].question,'Votre produit ?');assert.equal(edited.locales.fr.steps.length,3);assert.ok(edited.locales.vi.reply);
+ fillTemplateLocales(edited,defaults);assert.equal(edited.locales.fr.reply,'Bonjour personnalisé');assert.equal(edited.locales.fr.steps[0].question,'Votre produit ?');assert.equal(edited.locales.fr.steps.length,2);assert.ok(edited.locales.vi.reply);
 });
 
 test('Bengali and Nepali business templates and localized quantities',()=>{
  const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
- const code=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
- const {templateLocales,supportTemplate}=new Function(code+';return {templateLocales,supportTemplate};')();
- const make=(intent,keywords,fields)=>({...raw,id:intent,intent,keywords,steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:templateLocales(intent,fields)});
+ const {templateLocaleCopy,templateLocales}=require('../src/sales-templates.js');
+ const code=ui.slice(ui.indexOf('const supportReplies='),ui.indexOf('function fillTemplateLocales('));
+ const supportTemplate=new Function('templateLocaleCopy',code+';return supportTemplate;')(templateLocaleCopy);
+ const make=(intent,keywords,fields)=>({...raw,id:intent,intent,keywords,steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:Object.fromEntries(Object.entries(templateLocales(intent)).map(([lang,l])=>[lang,{...l,steps:fields.map(field=>({field,question:templateLocaleCopy[lang][6+['Product','Quantity','Country','Company'].indexOf(field)]}))}]))});
  const matcher=compileRules(validateRules([make('Purchase',['price','buy'],['Quantity']),make('Distributor',['dealer'],['Company']),make('Catalog',['catalog'],['Product']),supportTemplate('Support')]));
  for(const [message,lang,intent] of [['দাম','bn','Purchase'],['ডিলার','bn','Distributor'],['ক্যাটালগ','bn','Catalog'],['পাসওয়ার্ড','bn','Support'],['मूल्य','ne','Purchase'],['वितरक','ne','Distributor'],['क्याटलग','ne','Catalog'],['पासवर्ड','ne','Support'],['كلمة المرور','ar','Support']]){
   assert.equal(language(message),lang);const route=routeIntent(matcher,message,{first:true,clock,account});
@@ -168,8 +171,9 @@ test('legacy native captions and image types remain recognizable',()=>{
 
 test('OEM/ODM template remains independently selectable and localized',()=>{
  const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
- const source=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
- const make=new Function(source+';return customizationTemplate;')();
+ const {templateLocaleCopy}=require('../src/sales-templates.js');
+ const source=ui.slice(ui.indexOf('const supportReplies='),ui.indexOf('function fillTemplateLocales('));
+ const make=new Function('templateLocaleCopy',source+';return customizationTemplate;')(templateLocaleCopy);
  const rule=validateRules([make('custom')])[0];
  assert.equal(rule.menu,true);assert.equal(Object.keys(rule.locales).length,10);
  const route=routeIntent(compileRules([rule]),'OEM',{first:true,clock,account,previousLanguage:'bn',advertisement:true});

@@ -246,7 +246,7 @@ $('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(s
 $('logout').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await globalApi('logout',{});clearManualRequests();account='';dirty=false;await init();});
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
 $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))renderRuleList();else render();};
-const templateLocaleCopy={bn:["পণ্য ক্রয় ও মূল্য","ডিলার বা পরিবেশক সহযোগিতা","প্রযুক্তিগত সহায়তা","পণ্যের ক্যাটালগ","আমাদের সঙ্গে যোগাযোগ করার জন্য ধন্যবাদ।","ধন্যবাদ। আমাদের দল আপনার সঙ্গে যোগাযোগ করবে।","আপনার কোন পণ্যটি প্রয়োজন?","কতটি ইউনিট প্রয়োজন?","আপনি কোন দেশে আছেন?","আপনার প্রতিষ্ঠানের নাম কী?","আপনার বিক্রয়ের মাধ্যম কী?","পণ্যের মডেল নম্বর কী?","অনুগ্রহ করে সমস্যাটি বর্ণনা করুন।"],ne:["खरिद र मूल्य सोधपुछ","डिलर वा वितरक सहकार्य","प्राविधिक सहायता","उत्पादन सूची","हामीलाई सम्पर्क गर्नुभएकोमा धन्यवाद।","धन्यवाद। हाम्रो टोलीले तपाईंलाई सम्पर्क गर्नेछ।","तपाईंलाई कुन उत्पादन चाहिन्छ?","कति वटा चाहिन्छ?","तपाईं कुन देशमा हुनुहुन्छ?","तपाईंको कम्पनीको नाम के हो?","तपाईंको बिक्री माध्यम के हो?","उत्पादनको मोडेल नम्बर के हो?","कृपया समस्या वर्णन गर्नुहोस्।"],"zh":["采购询价","代理合作","技术支持","产品目录","感谢您的联系。","感谢咨询，我们的团队会跟进。","您需要什么产品？","需要多少台？","您在哪个国家？","您的公司名称是什么？","您的销售渠道是什么？","产品型号是什么？","请描述问题。"],"ms":["Pembelian","Pengedar","Sokongan teknikal","Katalog","Terima kasih kerana menghubungi kami.","Terima kasih. Pasukan kami akan menghubungi anda.","Apakah produk yang anda perlukan?","Berapa unit?","Anda berada di negara mana?","Apakah nama syarikat anda?","Apakah saluran jualan anda?","Apakah model produk?","Sila terangkan masalahnya."],"id":["Pembelian","Distributor","Dukungan teknis","Katalog","Terima kasih telah menghubungi kami.","Terima kasih. Tim kami akan menghubungi Anda.","Produk apa yang Anda butuhkan?","Berapa unit?","Anda berada di negara mana?","Apa nama perusahaan Anda?","Apa saluran penjualan Anda?","Apa model produknya?","Silakan jelaskan masalahnya."],"vi":["Mua hàng","Đại lý","Hỗ trợ kỹ thuật","Danh mục sản phẩm","Cảm ơn bạn đã liên hệ với chúng tôi.","Cảm ơn bạn. Đội ngũ của chúng tôi sẽ liên hệ lại.","Bạn cần sản phẩm nào?","Bạn cần bao nhiêu sản phẩm?","Bạn ở quốc gia nào?","Tên công ty của bạn là gì?","Kênh bán hàng của bạn là gì?","Mã sản phẩm là gì?","Vui lòng mô tả vấn đề."],"es":["Compra","Distribución","Soporte técnico","Catálogo","Gracias por contactarnos.","Gracias. Nuestro equipo se pondrá en contacto con usted.","¿Qué producto necesita?","¿Cuántas unidades necesita?","¿En qué país se encuentra?","¿Cuál es el nombre de su empresa?","¿Cuál es su canal de venta?","¿Cuál es el modelo del producto?","Describa el problema, por favor."],"fr":["Achat","Distribution","Assistance technique","Catalogue","Merci de nous avoir contactés.","Merci. Notre équipe vous recontactera.","De quel produit avez-vous besoin ?","Combien d’unités souhaitez-vous ?","Dans quel pays êtes-vous ?","Quel est le nom de votre entreprise ?","Quel est votre canal de vente ?","Quel est le modèle du produit ?","Veuillez décrire le problème."],"pt":["Compra","Distribuição","Suporte técnico","Catálogo","Obrigado por entrar em contato.","Agradecemos. Nossa equipe entrará em contato.","De qual produto você precisa?","Quantas unidades você precisa?","Em que país você está?","Qual é o nome da sua empresa?","Qual é o seu canal de vendas?","Qual é o modelo do produto?","Descreva o problema, por favor."],"ar":["شراء","توزيع","دعم فني","كتالوج","شكرًا لتواصلك معنا.","شكرًا لك. سيتواصل معك فريقنا.","ما المنتج الذي تحتاجه؟","كم وحدة تحتاج؟","في أي دولة أنت؟","ما اسم شركتك؟","ما قناة البيع لديك؟","ما طراز المنتج؟","يرجى وصف المشكلة."]};
+const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules}=globalThis.AutoMsgSalesTemplates;
 const supportReplies={bn:"আপনি WhatsApp-এ আমাদের প্রযুক্তিগত সহায়তা দলের সঙ্গে যোগাযোগ করতে পারেন: +86 136 9860 6826। তিনি আপনার সমস্যা সমাধানে সাহায্য করবেন।",ne:"तपाईं WhatsApp मार्फत हाम्रो प्राविधिक सहायता टोलीलाई सम्पर्क गर्न सक्नुहुन्छ: +86 136 9860 6826। उहाँले तपाईंको समस्या समाधान गर्न सहयोग गर्नुहुनेछ।","en":"You can add Whatsapp technical support:+86 136 9860 6826,he will help you solve it.","zh":"您可以添加 WhatsApp 技术支持：+86 136 9860 6826，他会协助您解决问题。","ms":"Anda boleh menghubungi sokongan teknikal melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu anda menyelesaikan masalah tersebut.","id":"Anda dapat menghubungi dukungan teknis melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu Anda mengatasi masalah tersebut.","vi":"Bạn có thể liên hệ bộ phận hỗ trợ kỹ thuật qua WhatsApp: +86 136 9860 6826. Nhân viên hỗ trợ sẽ giúp bạn giải quyết vấn đề.","es":"Puede contactar con nuestro soporte técnico por WhatsApp: +86 136 9860 6826. Nuestro técnico le ayudará a resolver el problema.","fr":"Vous pouvez contacter notre assistance technique sur WhatsApp : +86 136 9860 6826. Notre technicien vous aidera à résoudre le problème.","pt":"Você pode entrar em contato com o suporte técnico pelo WhatsApp: +86 136 9860 6826. Nosso técnico ajudará você a resolver o problema.","ar":"يمكنك التواصل مع الدعم الفني عبر واتساب: ‎+86 136 9860 6826. سيساعدك الفني في حل المشكلة."};
 const customizationCopy={"en":"What products would you like to customize, and what is your estimated order quantity?","zh":"请问您需要定制什么产品？预计采购数量是多少？","ms":"Apakah produk yang anda ingin sesuaikan, dan berapakah anggaran kuantiti pesanan anda?","id":"Produk apa yang ingin Anda kustomisasi, dan berapa perkiraan jumlah pesanan Anda?","vi":"Bạn muốn tùy chỉnh sản phẩm nào và số lượng đặt hàng dự kiến là bao nhiêu?","es":"¿Qué productos desea personalizar y cuál es la cantidad estimada de su pedido?","fr":"Quels produits souhaitez-vous personnaliser et quelle quantité prévoyez-vous de commander ?","pt":"Quais produtos você deseja personalizar e qual é a quantidade estimada do seu pedido?","ar":"ما المنتجات التي ترغب في تخصيصها، وما الكمية المتوقعة للطلب؟","bn":"আপনি কোন পণ্য কাস্টমাইজ করতে চান এবং আপনার আনুমানিক অর্ডারের পরিমাণ কত?","ne":"तपाईं कुन उत्पादन अनुकूलन गर्न चाहनुहुन्छ र अनुमानित अर्डर परिमाण कति हो?"};
 function customizationTemplate(id){return {id,intent:'OEM/ODM',keywords:['OEM','ODM','private label','customization','custom logo','custom brand'],level:'high',priority:20,mode:'contains',enabled:true,menu:true,adRole:'none',reply:'',steps:[{field:'Customization request',type:'text',question:customizationCopy.en}],completion:'Thank you. Our team will follow up.',handoff:true,locales:Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:'OEM/ODM',completion:c[5],steps:[{field:'Customization request',question:customizationCopy[lang]}]}]))};}
@@ -255,7 +255,6 @@ function supportTemplate(id){
  const labels=Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,c[2]]));
  return {id,intent:'Support',keywords:[...supportKeywords],level:'medium',mode:'contains',priority:10,enabled:true,reply:supportReplies.en,steps:[],completion:'',handoff:false,locales:Object.fromEntries(Object.entries(supportReplies).filter(([lang])=>lang!=='en').map(([lang,reply])=>[lang,{label:labels[lang],reply,steps:[]}]))};
 }
-function templateLocales(intent,fields){const labels=['Purchase','Distributor','Support','Catalog'],questions=['Product','Quantity','Country','Company','Sales channel','Model','Issue'];return Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:c[labels.indexOf(intent)],reply:c[4],completion:c[5],steps:fields.map(field=>({field,question:c[6+questions.indexOf(field)]}))}]));}
 function fillTemplateLocales(rule,defaults){
  rule.locales??={};
  for(const [lang,copy] of Object.entries(defaults)){
@@ -268,70 +267,49 @@ function fillTemplateLocales(rule,defaults){
   }
  }
 }
-$('add-templates').onclick=()=>{if(!confirm('添加五种多语言接待模板？已有未修改的标准模板会补齐缺失语言，自定义内容不会被覆盖。'))return;const definitions=[['Purchase',['buy','purchase','price','quotation'],'high',['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],'high',['Company','Country','Sales channel']],['Support',supportKeywords,'medium',[]],['Catalog',['catalog','brochure','datasheet'],'medium',['Product']],['OEM/ODM',['OEM','ODM'],'high',[]]];for(const [intent,keywords,level,fields] of definitions){const existing=rules.find(r=>r.intent===intent);
- if(existing){
-  if(intent==='OEM/ODM'){const base=customizationTemplate(existing.id);if(existing.steps?.length===1&&existing.steps[0].field==='Customization request'&&existing.steps[0].question===customizationCopy.en&&!existing.mediaId&&!existing.steps[0].mediaId)fillTemplateLocales(existing,base.locales);continue;}
-  if(intent==='Support'){
-   const base=supportTemplate(existing.id);
-   if(existing.reply===base.reply&&!existing.steps?.length&&!existing.mediaId&&!existing.completionMediaId)fillTemplateLocales(existing,base.locales);
+$('add-templates').onclick=()=>{
+ if(!confirm('添加或更新常用接待模板？标准采购与代理流程会精简，自定义规则不覆盖。'))return;
+ rules=simplifyRules(rules);
+ const definitions=[['Purchase',['buy','purchase','price','quotation'],'high'],['Distributor',['distributor','dealer','reseller'],'high'],['Support',supportKeywords,'medium'],['Catalog',['catalog','brochure','datasheet'],'medium'],['OEM/ODM',['OEM','ODM'],'high']];
+ for(const [intent,keywords,level] of definitions){
+  const existing=rules.find(r=>r.intent===intent);
+  if(existing){
+   if(intent==='OEM/ODM'){const base=customizationTemplate(existing.id);if(existing.steps?.length===1&&existing.steps[0].field==='Customization request'&&existing.steps[0].question===customizationCopy.en&&!existing.mediaId&&!existing.steps[0].mediaId)fillTemplateLocales(existing,base.locales);}
+   if(intent==='Support'){const base=supportTemplate(existing.id);if(existing.reply===base.reply&&!existing.steps?.length&&!existing.mediaId&&!existing.completionMediaId)fillTemplateLocales(existing,base.locales);}
    continue;
   }
-  const standard=existing.reply==='Thank you for contacting us.'&&existing.completion==='Thank you. Our team will follow up.'&&existing.steps?.length===fields.length&&existing.steps.every((s,i)=>s.field===fields[i]&&s.question===fields[i]+'?'&&s.type===(s.field==='Quantity'?'number':'text')&&!s.mediaId&&!s.branches?.length)&&!existing.mediaId&&!existing.completionMediaId;
-  if(standard)fillTemplateLocales(existing,templateLocales(intent,fields));
-  continue;
+  if(intent==='Support'){rules.push(supportTemplate(newId()));continue;}
+  if(intent==='OEM/ODM'){rules.push(customizationTemplate(newId()));continue;}
+  rules.push({id:newId(),intent,keywords,level,mode:'contains',priority:10,enabled:true,...(intent==='Catalog'?{menu:false,adRole:'none'}:{}),reply:intent==='Catalog'?'Thank you. Our team will follow up.':'Thank you for contacting us.',locales:templateLocales(intent),steps:stepsFor(intent),completion:'Thank you. Our team will follow up.',handoff:true});
  }
- if(intent==='Support'){rules.push(supportTemplate(newId()));continue;}
- if(intent==='OEM/ODM'){rules.push(customizationTemplate(newId()));continue;}
- rules.push({id:newId(),intent,keywords,level,mode:'contains',priority:10,enabled:true,...(intent==='Catalog'?{menu:false,adRole:'none'}:{}),reply:'Thank you for contacting us.',locales:templateLocales(intent,fields),steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text',choices:[],...(['Company','Country'].includes(field)?{reuseKnown:true}:{})})),completion:'Thank you. Our team will follow up.',handoff:true});}dirty=true;$('rule-search').value='';render();};
+ markRulesDirty();$('rule-search').value='';render();
+};
 let catalogueScope=null;
-function catalogueTargets(list){return list.filter(r=>['purchase','distributor','oem/odm','catalog'].includes(String(r.intent||'').trim().toLowerCase()));}
-function applyCatalogue(list,id){
- const targets=catalogueTargets(list);
- for(const r of targets){
-  const name=String(r.intent).trim().toLowerCase();
-  // Only shorten unchanged default steps. Never remove custom branches,
-  // attachments or custom localized questions.
-  if(name==='catalog'&&r.steps?.length===1&&r.steps[0].field==='Product'&&r.steps[0].question==='Product?'&&r.steps[0].type==='text'&&!r.steps[0].mediaId&&!r.steps[0].branches?.length&&!r.mediaId&&!r.completionMediaId&&Object.entries(r.locales||{}).every(([lang,l])=>(l.steps||[]).every(x=>x.field==='Product'&&x.question===templateLocaleCopy[lang]?.[6]))){
-   r.steps=[];for(const l of Object.values(r.locales||{})){l.steps=[];if(l.completion)l.reply=l.completion;}r.reply=r.completion||r.reply;
-  }
-  if(name==='distributor'&&r.steps?.length===3&&r.steps.map(x=>x.field).join('|')==='Company|Country|Sales channel'&&r.steps.every(x=>x.type==='text'&&x.question===x.field+'?'&&!x.mediaId&&!x.branches?.length)&&Object.entries(r.locales||{}).every(([lang,l])=>(l.steps||[]).every(x=>x.question===templateLocaleCopy[lang]?.[6+['Product','Quantity','Country','Company','Sales channel','Model','Issue'].indexOf(x.field)]))){
-   r.steps.pop();for(const l of Object.values(r.locales||{}))l.steps=(l.steps||[]).filter(x=>x.field!=='Sales channel');
-  }
-  if(r.steps?.length)r.completionMediaId=id;else r.mediaId=id;
-  r.handoff=true;
- }
- return targets.length;
-}
+function attachmentTargets(list){return list.filter(r=>!['welcome','fallback'].includes(r.mode));}
 $('catalogue-config').onclick=action(()=>{
  if(!account)throw Error('请先选择账号');
- if(!catalogueTargets(rules).length)throw Error('请先添加常用接待模板');
- const docs=mediaItems.filter(m=>m.mime==='application/pdf');
- if(!docs.length)throw Error('请先在素材库上传产品目录 PDF');
- const select=$('catalogue-media');select.replaceChildren(new Option('请选择产品目录',''));for(const m of docs)select.add(new Option(m.name,m.id));
+ const targets=attachmentTargets(rules);if(!targets.length)throw Error('请先添加常用接待模板');
+ const root=$('catalogue-media');root.replaceChildren();
+ for(const r of targets){
+  const label=document.createElement('label');label.textContent=(r.intent||'未命名规则')+(r.steps?.length?' · 结束附件':' · 回复附件');
+  const select=document.createElement('select');select.dataset.ruleId=r.id;fillMedia(select,r.steps?.length?r.completionMediaId||'':r.mediaId||r.completionMediaId||'');label.append(select);root.append(label);
+ }
  catalogueScope=snapshot();$('catalogue-dialog').showModal();
 });
 $('catalogue-cancel').onclick=()=>$('catalogue-dialog').close();
 $('catalogue-form').onsubmit=action(async()=>{
  if(!catalogueScope||!isCurrent(catalogueScope))throw Error('账号已切换，请重新配置');
- const id=$('catalogue-media').value;if(!mediaItems.some(m=>m.id===id&&m.mime==='application/pdf'))throw Error('请选择有效 PDF');
  if(ruleWritePending)return;
- if(!confirm('将产品目录关联至采购、代理、OEM/ODM 和目录规则，并保存当前所有规则修改，立即生效。已有结束附件将替换，未修改的标准问答会适当精简。继续？'))return;
- const scope=snapshot(),count=applyCatalogue(rules,id);markRulesDirty();const submitted=JSON.stringify(rules);ruleWritePending=true;$('save').disabled=true;
- try{await api('rules',{rules:JSON.parse(submitted)},{},scope.account);if(isCurrent(scope)){if(submitted===JSON.stringify(rules))dirty=false;$('catalogue-dialog').close();render();$('error').textContent='产品目录已保存并生效（'+count+' 条规则）';}}finally{ruleWritePending=false;$('save').disabled=false;}
+ const choices=[...$('catalogue-media').querySelectorAll('select')].map(s=>({rule:rules.find(r=>r.id===s.dataset.ruleId),id:s.value}));
+ if(choices.some(x=>!x.rule||x.id&&!mediaItems.some(m=>m.id===x.id)))throw Error('附件不存在，请重新选择');
+ if(!confirm('保存当前附件及所有规则修改，立即生效？'))return;
+ const scope=snapshot();for(const {rule:r,id} of choices){if(r.steps?.length)r.completionMediaId=id;else{r.mediaId=id;r.completionMediaId='';}}
+ markRulesDirty();const submitted=JSON.stringify(rules);ruleWritePending=true;$('save').disabled=true;
+ try{await api('rules',{rules:JSON.parse(submitted)},{},scope.account);if(isCurrent(scope)){if(submitted===JSON.stringify(rules))dirty=false;$('catalogue-dialog').close();render();$('error').textContent='附件配置已保存并生效';}}finally{ruleWritePending=false;$('save').disabled=false;}
 });
-$('support-template').onclick=()=>{
- const names=new Set(['support','technical support','技术支持','售后',...Object.values(templateLocaleCopy).map(c=>c[2].toLowerCase())]);
- const matches=rules.filter(r=>names.has(String(r.intent).trim().toLowerCase()));
- const existing=matches.find(r=>r.id===selectedRuleId)||(matches.length===1?matches[0]:null);
- if(matches.length>1&&!existing){$('error').textContent='请先选择要替换的技术支持规则';return;}
- if(!confirm(existing?'替换当前技术支持规则的关键词、回复和问答为指定联系方式？其他规则保持不变，保存后生效。':'添加多语言技术支持规则？保存后生效。'))return;
- const next=supportTemplate(existing?.id||newId());
- if(existing)rules[rules.indexOf(existing)]=next;else rules.push(next);
- selectedRuleId=next.id;localeEdit='';expandedStep=null;dirty=true;$('rule-search').value='';render();
-};
 $('add').onclick=()=>{dirty=true;selectedRuleId=newId();localeEdit='';$('rule-search').value='';rules.push({id:selectedRuleId,intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
 $('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){dirty=false;renderRuleList();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
-function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({email:'邮箱咨询',project:'完整项目需求 · 转销售',product:'明确产品询问',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',ad_choice:'广告客户 · 采购或代理确认',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
+function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',support_contact:'技术支持联系方式',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',ad_choice:'广告客户 · 采购或代理确认',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('preview-form').onsubmit=action(async()=>{const saved=snapshot(),{turns}=await api('simulate',{rules,messages:[$('message').value]});if(!isCurrent(saved))return;const r=turns[0];$('result').textContent=(r.intent?'意向：'+r.intent+'\n':'')+(intentReason(r.reason)?intentReason(r.reason)+'\n':'')+(r.reply||'无匹配回复');});
 async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('account-lifecycle').hidden=!account;$('account-lifecycle').open=false;$('gateway-state').textContent=account?'读取中…':'';$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('reply-delay-min').value=w.replyDelay?.min??0;$('reply-delay-max').value=w.replyDelay?.max??0;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
 let statsFlight=null;

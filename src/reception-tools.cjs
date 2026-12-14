@@ -15,8 +15,8 @@ function simulate(rules,messages,{advertisement=false}={}){
   previousLanguage=language(message,previousLanguage);
   const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
-  state=plan.state;paused=plan.handoff;if(plan.done&&!plan.menu)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
-  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  state=plan.state;paused=plan.handoff;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
+  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:paused?'handoff':plan.sideReply?'answered':plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }

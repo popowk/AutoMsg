@@ -453,14 +453,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           saveDecision.run(JSON.stringify(trace),m.id);
         }
         if(!s?.enabled||s.archived||c.paused){
-          if(match&&!plan.menu&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
+          if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
-        if(!plan.menu&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+        if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
         const commitPlan=()=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
+          if(plan.sideReply){if(plan.handoff){statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent=''").run(rule.intent,m.phone);pauseContact.run(1,m.phone);clearFlow.run(m.phone);}return;}
           if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
@@ -491,9 +492,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(!result.ok){set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
-          else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(plan.menu||plan.handoff||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
-        }catch{if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
+        }catch{if(plan.menu||plan.handoff||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
