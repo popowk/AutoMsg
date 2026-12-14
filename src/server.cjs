@@ -19,6 +19,7 @@ const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
+const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
@@ -72,7 +73,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
-  let config=migrate(readConfig(stored,vault));
+  const originalConfig=migrate(readConfig(stored,vault));
+  let config=migrateSalesConfig(originalConfig);
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
   const hasSession=()=>[...sessions.values()].some(expires=>expires>Date.now());
@@ -85,7 +87,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     if(!valid)json(res,401,{error:'密码错误'});return valid;
   }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
-  if(vault&&fs.existsSync(file)&&stored.format!=='automsg-os-encrypted-v1')save(config);
+  if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   const manualRecovery=createManualRecovery(dataDir);
@@ -138,7 +140,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       for(const [key,expires] of sessions) if(expires<=now) sessions.delete(key);
       const authed=Boolean(sid && sessions.has(sid));
       if(method==='GET'&&route==='/logo.png'){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache'});return res.end(require('./brand.cjs'));}
-      if(method==='GET' && ['/', '/ui.js','/ui.css'].includes(route)) {
+      if(method==='GET' && ['/', '/ui.js','/ui.css','/sales-templates.js'].includes(route)) {
         const name=route==='/'?'index.html':route.slice(1);
         const type=route==='/'?'text/html':route.endsWith('.js')?'text/javascript':'text/css';
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
