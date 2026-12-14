@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validateTranslation,publicTranslation,translate,testTranslation}=require('../src/translation.cjs');
+const {validateTranslation,publicTranslation,activateTranslation,migrateTranslationConfig,translate,testTranslation}=require('../src/translation.cjs');
 const {createReception}=require('../src/whatsapp.cjs');
 const {payload}=require('../src/notifications.cjs');
 const cfg={enabled:true,region:'eastasia',key:'secret',enabledAt:1799999999999};
@@ -97,4 +97,16 @@ test('turning translation off while a request is in flight discards the result',
   for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
   const row=s.conversation('254700000009').inbound[0];assert.equal(row.translation,'');assert.equal(row.translation_state,'disabled');
  }finally{s.close();}
+});
+
+test('translation activation starts a new window only on enable and legacy settings never backfill',()=>{
+ const enabled=activateTranslation({enabled:true,key:'secret',region:'eastasia'},{},1000);
+ assert.equal(enabled.enabledAt,1000);
+ assert.equal(activateTranslation({enabled:true,key:'',region:''},enabled,2000).enabledAt,1000);
+ const disabled=activateTranslation({enabled:false,key:'',region:''},enabled,2500);
+ assert.equal(disabled.enabledAt,0);
+ assert.equal(activateTranslation({enabled:true,key:'',region:''},disabled,3000).enabledAt,3000);
+ assert.equal(migrateTranslationConfig({enabled:true,key:'secret'},4000).enabledAt,4000);
+ assert.equal(migrateTranslationConfig({enabled:false,key:'secret'},4000).enabledAt,undefined);
+ assert.equal(migrateTranslationConfig({enabled:true,key:'secret',enabledAt:2000},4000).enabledAt,2000);
 });
