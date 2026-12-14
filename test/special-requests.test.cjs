@@ -69,3 +69,15 @@ test('known overseas dealer enquiry is immediately assigned to a human even if r
  const push=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
  try{await push('dealer','Do you have a local distributor?');assert.equal(calls.length,1);assert.equal(s.contactRow(phone).paused,1);assert.match(s.contactRow(phone).fields,/Kenya/);assert.equal(s.contactRow(phone).intent,'Local distributor inquiry');await push('next','Nairobi');assert.equal(calls.length,1);}finally{s.close();}
 });
+
+test('combined verified contact channels preserve purchase state and complete a post-attachment follow-up',()=>{
+ const rules=validateRules([{id:'purchase',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Thanks',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],completion:'Thank you',handoff:true}]);
+ const m=compileRules(rules),opts={clock:1800000000000,account:'12345',first:true},state=routeIntent(m,'buy',opts).plan.state;
+ for(const text of ['Can you share your email and website?','Your website link and email address please','请提供贵公司的邮箱和官网']){
+  const r=routeIntent(m,text,{...opts,state});assert.equal(r.reason.kind,'contact_details',text);assert.match(r.plan.reply,/info@jovision\.com/);assert.match(r.plan.reply,/www\.jovisionsecurity\.com/);assert.deepEqual(r.plan.state,state);assert.equal(r.plan.handoff,false);assert.equal(r.plan.mediaId,'');
+ }
+ for(const text of ['Please share your website link','What is your website address?'])assert.equal(specialRequest(text)?.reply,'https://www.jovisionsecurity.com',text);
+ for(const text of ['My email and website','I sell email and website services','Buy 20 cameras and website','my email is me@example.com'])assert.equal(specialRequest(text),null,text);
+ const after=routeIntent(m,'Email and website?',{...opts,state:{postAttachment:true,account:opts.account,intent:'Purchase',lang:'en',expires:opts.clock+60000}});
+ assert.match(after.plan.reply,/info@jovision\.com/);assert.equal(after.plan.handoff,true);assert.equal(after.plan.mediaId,'');assert.equal(after.plan.state,null);
+});
