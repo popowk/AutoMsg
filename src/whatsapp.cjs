@@ -71,6 +71,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='reply_media_id'))db.exec("ALTER TABLE messages ADD COLUMN reply_media_id TEXT NOT NULL DEFAULT ''");
   const messageColumns=new Set(statement(db,'PRAGMA table_info(messages)').all().map(c=>c.name));
   for(const column of ['translation','translation_language','translation_state'])if(!messageColumns.has(column))db.exec("ALTER TABLE messages ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(received) WHERE translation_state='pending'");
 
   const saveReplyMedia=statement(db,'UPDATE messages SET reply_media_id=? WHERE id=?');
   const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
