@@ -82,3 +82,32 @@ test('built-in technical support responds directly in supported languages and re
 test('brand uses a single valid PNG asset',()=>{
  const data=require('../src/brand.cjs');assert.equal(data.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(data.readUInt32BE(16),128);assert.equal(data.readUInt32BE(20),128);
 });
+
+test('purchase, distributor and catalogue templates detect local intent and reply in the detected language',()=>{
+ const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const code=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
+ const {templateLocales,fillTemplateLocales}=new Function(code+';return {templateLocales,fillTemplateLocales};')();
+ const definitions=[['Purchase',['buy','purchase','price','quotation'],['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],['Company','Country','Sales channel']],['Catalog',['catalog','brochure','datasheet'],['Product']]];
+ const configured=validateRules(definitions.map(([intent,keywords,fields])=>({...raw,id:intent,intent,keywords,reply:'Thank you for contacting us.',completion:'Thank you. Our team will follow up.',steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:templateLocales(intent,fields)})));
+ const matcher=compileRules(configured);
+ for(const [message,lang,intent] of [
+ ['报价','zh','Purchase'],['代理合作','zh','Distributor'],['规格书','zh','Catalog'],
+ ['sebut harga','ms','Purchase'],['pengedar','ms','Distributor'],['helaian data','ms','Catalog'],
+ ['penawaran harga','id','Purchase'],['distribusi','id','Distributor'],['lembar data','id','Catalog'],
+ ['mua hàng','vi','Purchase'],['đại lý','vi','Distributor'],['danh mục sản phẩm','vi','Catalog'],
+ ['precio','es','Purchase'],['distribución','es','Distributor'],['folleto','es','Catalog'],
+ ['devis','fr','Purchase'],['distributeur','fr','Distributor'],['fiche technique','fr','Catalog'],
+ ['cotação','pt','Purchase'],['distribuição','pt','Distributor'],['folheto','pt','Catalog'],
+ ['السعر','ar','Purchase'],['موزع','ar','Distributor'],['ورقة المواصفات','ar','Catalog']
+ ]){
+  assert.equal(language(message),lang,message);
+  const result=routeIntent(matcher,message,{first:true,clock,account});
+  assert.equal(result.rule?.id,intent,message);
+  const expected=result.rule.locales[lang];assert.ok(result.plan.reply.startsWith(expected.reply),message);
+  assert.ok(result.plan.reply.includes(expected.steps[0].question),message);
+ }
+ assert.equal(language('catálogo','pt'),'pt');assert.equal(language('catálogo','es'),'es');assert.equal(language('katalog','ms'),'ms');
+ const edited={locales:{fr:{reply:'Bonjour personnalisé',steps:[{field:'Product',question:'Votre produit ?'}]}}};
+ const defaults=templateLocales('Purchase',['Product','Quantity','Country']);
+ fillTemplateLocales(edited,defaults);assert.equal(edited.locales.fr.reply,'Bonjour personnalisé');assert.equal(edited.locales.fr.steps[0].question,'Votre produit ?');assert.equal(edited.locales.fr.steps.length,3);assert.ok(edited.locales.vi.reply);
+});

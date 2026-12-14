@@ -56,6 +56,43 @@ func launchHost(resources: URL, profile: URL, key: Data, port: Int, output: Pipe
     }
     return child
 }
+// The menu bar needs a dedicated transparent template glyph, not the
+// square launcher artwork. AppKit supplies the correct light/dark tint.
+func menuBarIcon() -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+        NSColor.black.setStroke()
+        NSColor.black.setFill()
+        let bubble = NSBezierPath()
+        bubble.lineWidth = 1.55
+        bubble.lineCapStyle = .round
+        bubble.lineJoinStyle = .round
+        bubble.move(to: NSPoint(x: 15.7, y: 10.0))
+        bubble.curve(to: NSPoint(x: 9.0, y: 16.0), controlPoint1: NSPoint(x: 15.7, y: 13.5), controlPoint2: NSPoint(x: 12.7, y: 16.0))
+        bubble.curve(to: NSPoint(x: 2.0, y: 9.3), controlPoint1: NSPoint(x: 5.1, y: 16.0), controlPoint2: NSPoint(x: 2.0, y: 13.1))
+        bubble.curve(to: NSPoint(x: 3.8, y: 5.1), controlPoint1: NSPoint(x: 2.0, y: 7.7), controlPoint2: NSPoint(x: 2.7, y: 6.2))
+        bubble.line(to: NSPoint(x: 2.8, y: 2.4))
+        bubble.line(to: NSPoint(x: 6.1, y: 3.9))
+        bubble.curve(to: NSPoint(x: 9.0, y: 3.2), controlPoint1: NSPoint(x: 7.0, y: 3.4), controlPoint2: NSPoint(x: 8.0, y: 3.2))
+        bubble.stroke()
+        for x in [6.0, 9.0, 12.0] {
+            NSBezierPath(ovalIn: NSRect(x: x - 0.85, y: 9.0, width: 1.7, height: 1.7)).fill()
+        }
+        let arrow = NSBezierPath()
+        arrow.lineWidth = 1.55
+        arrow.lineCapStyle = .round
+        arrow.lineJoinStyle = .round
+        arrow.move(to: NSPoint(x: 7.0, y: 6.1))
+        arrow.curve(to: NSPoint(x: 16.2, y: 7.2), controlPoint1: NSPoint(x: 10.5, y: 4.9), controlPoint2: NSPoint(x: 13.5, y: 5.5))
+        arrow.move(to: NSPoint(x: 12.9, y: 8.7))
+        arrow.line(to: NSPoint(x: 16.2, y: 7.2))
+        arrow.line(to: NSPoint(x: 14.3, y: 4.2))
+        arrow.stroke()
+        return true
+    }
+    image.isTemplate = true
+    return image
+}
+
 final class Delegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var openItem: NSMenuItem!
@@ -67,13 +104,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var terminating = false
     var servicePort = 0
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "AutoMsg"
-        if let url = Bundle.main.url(forResource: "AutoMsg", withExtension: "png"), let image = NSImage(contentsOf: url) {
-            image.size = NSSize(width: 18, height: 18)
-            item.button?.image = image
-            item.button?.imagePosition = .imageLeft
-        }
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.title = ""
+        item.button?.image = menuBarIcon()
+        item.button?.imagePosition = .imageOnly
+        item.button?.toolTip = "AutoMsg"
+        item.button?.setAccessibilityLabel("AutoMsg")
         let menu = NSMenu()
         openItem = NSMenuItem(title: "打开管理后台", action: #selector(openPanel), keyEquivalent: "")
         openItem.target = self; openItem.isEnabled = false

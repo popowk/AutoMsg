@@ -253,11 +253,27 @@ function supportTemplate(id){
  return {id,intent:'Support',keywords:[...supportKeywords],level:'medium',mode:'contains',priority:10,enabled:true,reply:supportReplies.en,steps:[],completion:'',handoff:false,locales:Object.fromEntries(Object.entries(supportReplies).filter(([lang])=>lang!=='en').map(([lang,reply])=>[lang,{label:labels[lang],reply,steps:[]}]))};
 }
 function templateLocales(intent,fields){const labels=['Purchase','Distributor','Support','Catalog'],questions=['Product','Quantity','Country','Company','Sales channel','Model','Issue'];return Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:c[labels.indexOf(intent)],reply:c[4],completion:c[5],steps:fields.map(field=>({field,question:c[6+questions.indexOf(field)]}))}]));}
+function fillTemplateLocales(rule,defaults){
+ rule.locales??={};
+ for(const [lang,copy] of Object.entries(defaults)){
+  const current=rule.locales[lang]??={steps:[]};
+  for(const key of ['label','reply','completion'])if(copy[key]&&!current[key])current[key]=copy[key];
+  current.steps??=[];
+  for(const step of copy.steps||[]){
+   const existing=current.steps.find(s=>s.field===step.field);
+   if(!existing)current.steps.push({...step});else if(!existing.question&&step.question)existing.question=step.question;
+  }
+ }
+}
 $('add-templates').onclick=()=>{if(!confirm('添加四种多语言接待模板？已有未修改的标准模板会补齐缺失语言，自定义内容不会被覆盖。'))return;const definitions=[['Purchase',['buy','purchase','price','quotation'],'high',['Product','Quantity','Country']],['Distributor',['distributor','dealer','reseller'],'high',['Company','Country','Sales channel']],['Support',supportKeywords,'medium',[]],['Catalog',['catalog','brochure','datasheet'],'medium',['Product']]];for(const [intent,keywords,level,fields] of definitions){const existing=rules.find(r=>r.intent===intent);
  if(existing){
-  if(intent==='Support')continue;
+  if(intent==='Support'){
+   const base=supportTemplate(existing.id);
+   if(existing.reply===base.reply&&!existing.steps?.length&&!existing.mediaId&&!existing.completionMediaId)fillTemplateLocales(existing,base.locales);
+   continue;
+  }
   const standard=existing.reply==='Thank you for contacting us.'&&existing.completion==='Thank you. Our team will follow up.'&&existing.steps?.length===fields.length&&existing.steps.every((s,i)=>s.field===fields[i]&&s.question===fields[i]+'?'&&s.type===(s.field==='Quantity'?'number':'text')&&!s.mediaId&&!s.branches?.length)&&!existing.mediaId&&!existing.completionMediaId;
-  if(standard){existing.locales??={};for(const [lang,copy] of Object.entries(templateLocales(intent,fields)))if(!Object.hasOwn(existing.locales,lang))existing.locales[lang]=copy;}
+  if(standard)fillTemplateLocales(existing,templateLocales(intent,fields));
   continue;
  }
  if(intent==='Support'){rules.push(supportTemplate(newId()));continue;}
