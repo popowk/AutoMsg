@@ -42,11 +42,11 @@ test('text and voice translation never change original rule input; webhook share
   await push({id:'text',text:'Price for cameras'});assert.deepEqual(calls,['Price for cameras','Price for NVR']);assert.equal(notifications.length,2);
  }finally{s.close();}
 });
-test('translator outage keeps original text and webhook, while manual takeover still permits translation',async()=>{
+test('translator outage keeps original text and webhook',async()=>{
  const clock=1800000000000,phone='254712345678',notice={enabled:true,url:'https://notify.example/hook',format:'json'},notices=[];
  const settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async()=>({ok:true,id:'out'})};
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getNotification:()=>notice,getTranslation:()=>cfg,translationFetchImpl:async()=>{throw Error('offline');},fetchImpl:async(url,opts)=>{notices.push(JSON.parse(opts.body));return Response.json({ok:true});}});
- try{s.enqueue([{id:'one',from:phone,name:'Customer',text:'Hello there',timestamp:clock}]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);
+ try{s.enqueue([{id:'one',from:phone,name:'Customer',text:'Hello there',timestamp:clock}]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setTimeout(r,10));assert.equal(s.idle(),true);
  assert.equal(s.conversation(phone).inbound[0].body,'Hello there');assert.equal(s.conversation(phone).inbound[0].translation_state,'failed');assert.equal(notices[0].message,'Hello there');assert.equal(notices[0].translation_status,'failed');
  }finally{s.close();}
 });
