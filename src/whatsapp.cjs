@@ -71,6 +71,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='reply_media_id'))db.exec("ALTER TABLE messages ADD COLUMN reply_media_id TEXT NOT NULL DEFAULT ''");
   const messageColumns=new Set(statement(db,'PRAGMA table_info(messages)').all().map(c=>c.name));
   for(const column of ['translation','translation_language','translation_state'])if(!messageColumns.has(column))db.exec("ALTER TABLE messages ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(received) WHERE translation_state='pending'");
 
   const saveReplyMedia=statement(db,'UPDATE messages SET reply_media_id=? WHERE id=?');
   const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
@@ -143,22 +144,24 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   // Translation is display-only. Never rewrite body, intent, fields or reply.
   function ensureTranslation(id){
     if(translationFlight.has(id))return translationFlight.get(id);
-    const cfg=getTranslation(),row=statement(db,'SELECT body,state,translation_state FROM messages WHERE id=?').get(id);
-    if(closed||isDraining()||!cfg?.enabled||!row?.body?.trim()||row.state==='history'||!['','pending'].includes(row.translation_state)||translationFlight.size>=120)return Promise.resolve();
+    const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
+    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||!['','pending'].includes(row.translation_state)||translationFlight.size>=120)return Promise.resolve();
     statement(db,"UPDATE messages SET translation_state='pending' WHERE id=?").run(id);
     const task=(async()=>{
       let value=null;
       try{value=await translate(cfg,row.body,translationFetchImpl);}catch{}
       if(closed||isDraining())return;
-      if(getTranslation()!==cfg||getSettings()?.archived)value=null;
-      const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state='pending'").run(value?.text||'',value?.language||'',value?(value.text?'translated':'same_language'):'failed',id,row.body);
+      const current=getTranslation(),stillCurrent=current===cfg&&current?.enabled===true&&!getSettings()?.archived;
+      if(!stillCurrent)value=null;
+      const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state='pending'").run(value?.text||'',value?.language||'',stillCurrent?(value?(value.text?'translated':'same_language'):'failed'):'disabled',id,row.body);
       if(changed.changes)onChange();
     })().finally(()=>{translationFlight.delete(id);finish();});
     translationFlight.set(id,task);return task;
   }
   function resumeTranslations(){
-    if(!getTranslation()?.enabled||closed||isDraining())return;
-    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' LIMIT 120").all();
+    const cfg=getTranslation(),enabledAt=Number(cfg?.enabledAt);
+    if(!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||closed||isDraining())return;
+    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND state<>'history' AND received>=? ORDER BY received LIMIT 120").all(enabledAt);
     for(const row of rows)void ensureTranslation(row.id).catch(()=>{});
   }
   const notificationTarget=s=>crypto.createHash('sha256').update(JSON.stringify([s.url,s.format,s.secret||''])).digest('hex');
@@ -721,6 +724,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     try{return await downloadAsset(JSON.parse(row.attachment),getSettings());}
     finally{downloads--;finish();}
   }
+  resumeTranslations();
   return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
