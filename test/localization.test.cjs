@@ -140,3 +140,14 @@ test('advertisement sends one focused sales question and recognizes explicit dis
  assert.equal(routeIntent(compileRules(validateRules([purchase])),'Hi',opts).rule.id,'purchase');
  assert.equal(routeIntent(compileRules(validateRules([support])),'Hi',opts),null);
 });
+
+test('ad clarification labels are localized even for custom rules without translated labels',()=>{
+ const p={...raw,id:'p',intent:'My sales',adRole:'purchase',steps:[],locales:undefined},d={...raw,id:'d',intent:'My partner',adRole:'distributor',keywords:['dealer'],steps:[],locales:undefined};
+ const m=compileRules(validateRules([p,d]));
+ for(const [greeting,lang,numeral] of [['হ্যালো','bn','২'],['नमस्ते','ne','२'],['مرحبا','ar','٢']]){
+  const a=routeIntent(m,greeting,{advertisement:true,first:true,clock,account});
+  assert.equal(a.reason.kind,'ad_choice');assert.equal(a.plan.state.lang,lang);assert.doesNotMatch(a.plan.reply,/My sales|My partner/);
+  assert.equal(routeIntent(m,numeral,{state:a.plan.state,clock,account}).rule.id,'d');
+ }
+ const turns=require('../src/reception-tools.cjs').simulate([p,d],['Hi','2'],{advertisement:true});assert.equal(turns[0].reason.kind,'ad_choice');assert.equal(turns[1].intent,'My partner');
+});

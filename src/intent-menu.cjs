@@ -71,7 +71,7 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
 }
 const adCopy={"en":["Are you looking to buy products or become our distributor?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
 function adGuide(rules,clock,account,lang,draft){
- const words=adCopy[lang]||adCopy.en,items=rules.map(rule=>({id:rule.id,label:label(rule,lang)}));
+ const words=adCopy[lang]||adCopy.en,items=rules.map((rule,i)=>({id:rule.id,label:words[i+1]}));
  const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
  return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
 }
@@ -106,9 +106,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // focused purchase/distributor question, not the full business menu.
  if(advertisement||valid&&state.adChoice){
   const sales=matcher.adSales(clock),decision=matcher.decide(message,clock);
-  if(decision.match)return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},prefillInput||message);
+  if(decision.match){const rule=matcher.find(decision.match.id);const draft=valid&&state.adChoice&&state.menu[0]?.id===rule.id&&sales.length===2&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input);return choose(rule,{kind:'match',evidence:decision.evidence},draft?state.purchaseDraft:prefillInput||message);}
   const entry=valid&&state.adChoice&&(/^\d{1,2}$/.test(input)?state.menu[Number(input)-1]:state.menu.find(x=>norm(x.label)===input));
-  if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},'');}
+  if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},state.menu[0].id===rule.id&&sales.length===2?state.purchaseDraft||'':'');}
   if(!sales.length)return null;
   if(decision.candidates.length&&decision.candidates.some(rule=>!sales.some(r=>r.id===rule.id)))return null;
   if(sales.length===1)return choose(sales[0],{kind:'ad_sales'},prefillInput||message);
