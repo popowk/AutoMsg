@@ -169,3 +169,25 @@ test('message replay fills missing content and device media without repeating au
  assert.equal(inbound,0);
  }finally{s.close();}
 });
+
+test('history-first phone echo promotes once and pauses all exact known aliases, without undoing a later resume',async()=>{
+ let clock=1800000000000;const phone='254712345678',lid='lid:123456789012345',other='254712345679',calls=[];let ready=false;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeReceptionReady:()=>ready,nativeSend:async()=>{calls.push(1);return {ok:true,id:'auto-'+calls.length};}}),getRules:()=>[{id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['buy'],reply:'Which product?'}]});
+ try{
+  s.enqueue([{id:'a',from:lid,phoneNumber:phone,name:'Customer',text:'buy',timestamp:clock,history:true},{id:'b',from:phone,name:'Customer',text:'buy',timestamp:clock,history:true},{id:'c',from:other,name:'Other',text:'buy',timestamp:clock,history:true}]);
+  clock+=1000;const sent={id:'phone-history-first',from:phone,name:'Customer',text:'Human reply',timestamp:clock,outgoing:true,history:true};
+  s.enqueue([sent]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.contactRow(lid).paused,0);
+  s.enqueue([{...sent,history:false}]);assert.equal(s.contactRow(phone).paused,1);assert.equal(s.contactRow(lid).paused,1);assert.equal(s.contactRow(other).paused,0);assert.equal(s.conversation(phone).outgoing.length,1);assert.equal(s.conversation(phone).outgoing[0].state,'device_sent');
+  clock+=1000;s.enqueue([{id:'pending-alias',from:lid,phoneNumber:phone,name:'Customer',text:'buy',timestamp:clock}]);ready=true;s.recover();for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,0);assert.equal(s.conversation(lid).inbound[0].state,'paused');
+  clock+=1000;s.pause(phone,false);s.pause(lid,false);s.enqueue([{...sent,history:false}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.contactRow(lid).paused,0);
+ }finally{s.close();}
+});
+test('delayed live device message still interrupts pending automation without replaying historic sends',async()=>{
+ let clock=1800000000000;const phone='254712345678',calls=[];let ready=false;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeReceptionReady:()=>ready,nativeSend:async()=>{calls.push(1);return {ok:true,id:'auto'};}}),getRules:()=>[{id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['buy'],reply:'Which product?'}]});
+ try{
+  s.enqueue([{id:'pending',from:phone,name:'Customer',text:'buy',timestamp:clock}]);
+  const sentAt=clock+1000;clock+=5*60000;s.enqueue([{id:'delayed-phone',from:phone,name:'Customer',text:'Manual response',timestamp:sentAt,outgoing:true}]);assert.equal(s.contactRow(phone).paused,1);
+  ready=true;s.recover();for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,0);
+ }finally{s.close();}
+});

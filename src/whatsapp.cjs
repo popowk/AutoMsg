@@ -180,6 +180,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   db.exec("CREATE INDEX IF NOT EXISTS messages_remote ON messages(remote_id) WHERE remote_id<>''; CREATE INDEX IF NOT EXISTS outgoing_remote ON outgoing(remote_id) WHERE remote_id<>''");
   const externalOutgoing=statement(db,"INSERT OR IGNORE INTO outgoing(id,phone,body,created,state,remote_id,attachment) VALUES(?,?,?,?,?,?,?)");
   const knownOutbound=statement(db,"SELECT 1 FROM outgoing WHERE remote_id=? UNION ALL SELECT 1 FROM messages WHERE remote_id=? LIMIT 1");
+  const promoteDevice=statement(db,"UPDATE outgoing SET state='device_sent' WHERE remote_id=? AND phone=? AND state='device_history'");
+  const relatedContacts=statement(db,"SELECT phone,name,paused,opted_out,automation_resumed_at FROM contacts WHERE phone=? OR (?<>'' AND (phone_number=? OR phone=?))");
   // Reconcile a human reply recovered from history only when there was
   // already local automation to interrupt. Initial imports and older
   // replays must not pause customers or undo an explicit later resume.
@@ -193,6 +195,17 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     // recent explicit resume or known automated message.
     return true;
   }
+  function deviceTakeover(m,phone,takeovers){
+    // Only exact, already known number mappings are trusted. Do not merge
+    // chat records or change the address used to send a reply.
+    for(const prior of relatedContacts.all(m.from,phone,phone,phone)){
+      const recent=!m.history&&Math.abs(now()-m.timestamp)<=120000;
+      if(prior.paused||prior.opted_out||m.timestamp<=prior.automation_resumed_at)continue;
+      if(recent||recoveredTakeover(prior.phone,m.timestamp,prior)){
+        pauseContact.run(1,prior.phone);clearFlow.run(prior.phone);takeovers.add(prior.phone);
+      }
+    }
+  }
   function enqueue(items){
     if(!items.length)return;const notificationEnabled=!!getNotification()?.enabled;
     const result=transaction(db,()=>{
@@ -201,12 +214,21 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
         if(m.outgoing){
           if(!m.id)continue;
-          if(knownOutbound.get(m.id,m.id)){if(m.attachment)enriched+=Number(enrichDevice.run(JSON.stringify(m.attachment),m.id,m.from).changes);continue;}
+          if(knownOutbound.get(m.id,m.id)){
+            if(m.attachment)enriched+=Number(enrichDevice.run(JSON.stringify(m.attachment),m.id,m.from).changes);
+            // A history batch may be delivered before the matching realtime
+            // event. Upgrade that stored device message exactly once.
+            if(!m.history&&promoteDevice.run(m.id,m.from).changes){enriched++;deviceTakeover(m,phone,takeovers);}
+            continue;
+          }
           const body=m.attachment?'[附件] '+String(m.attachment.name||'attachment').slice(0,120)+(m.text?'\n'+m.text:''):m.text;if(!body)continue;
           const id='device-'+crypto.createHash('sha256').update(m.id).digest('hex');
           if(externalOutgoing.run(id,m.from,body,m.timestamp,m.history?'device_history':'device_sent',m.id,m.attachment?JSON.stringify(m.attachment):'').changes){
             const prior=statement(db,'SELECT name,paused,opted_out,automation_resumed_at FROM contacts WHERE phone=?').get(m.from);contact.run(m.from,prior?.name||phone||m.from,m.timestamp,phone,'');added++;
-            if((!m.history&&Math.abs(now()-m.timestamp)<=120000&&m.timestamp>(prior?.automation_resumed_at||0))||(m.history&&recoveredTakeover(m.from,m.timestamp,prior))){pauseContact.run(1,m.from);clearFlow.run(m.from);takeovers.add(m.from);}
+            // Historical messages imported for a new contact are not evidence
+            // of an ongoing human takeover. Existing active chats are checked.
+            if(!m.history||prior)deviceTakeover(m,phone,takeovers);
+            else if(phone)for(const related of relatedContacts.all(m.from,phone,phone,phone))if(related.phone!==m.from&&recoveredTakeover(related.phone,m.timestamp,related)){pauseContact.run(1,related.phone);clearFlow.run(related.phone);takeovers.add(related.phone);}
           }
           continue;
         }
