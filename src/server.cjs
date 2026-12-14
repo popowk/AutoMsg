@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
 const {routeIntent}=require('./intent-menu.cjs');
+const {validateDelay,publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
@@ -255,6 +256,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'导入失败，请检查密码、备份文件、账号类型及目标状态'});}finally{portableBusy=false;}
       }
       const publicRecognition=()=>({speech:publicSpeech(config.speech),vision:publicVision(config.vision)});
+      if(method==='GET'&&route==='/api/reply-delay')return ok(publicDelay(config.replyDelay));
+      if(method==='POST'&&route==='/api/reply-delay'){const replyDelay=validateDelay(await body(req));save({...config,replyDelay});return ok(replyDelay);}
       if(method==='GET'&&route==='/api/recognition')return ok(publicRecognition());
       if(method==='POST'&&route==='/api/recognition'){
         const input=await body(req);
