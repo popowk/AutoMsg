@@ -184,7 +184,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   const messageId=typeof s.lib?.generateMessageIDV2==='function'?s.lib.generateMessageIDV2(s.socket.user?.id):crypto.randomBytes(16).toString('hex').toUpperCase();
   const remember=value=>{if(!value)return;s.localIds.add(value);while(s.localIds.size>4096)s.localIds.delete(s.localIds.values().next().value);};remember(messageId);
-  s.busy++;try{const m=await s.socket.sendMessage(to,payload,{messageId});remember(m?.key?.id);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
+  s.busy++;try{const m=await s.socket.sendMessage(to,payload,{messageId});remember(m?.key?.id);if(m?.status===(s.lib?.proto?.WebMessageInfo?.Status?.ERROR??0))return {ok:false,error:asset?'平台拒绝发送附件':'平台拒绝发送消息',id:m?.key?.id||''};return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
  async function read(id,phone,ids){
   const s=get(id),remoteJid=jid(phone);if(!remoteJid||!status(id).ok||typeof s.socket?.readMessages!=='function'||!Array.isArray(ids)||!ids.length)return false;

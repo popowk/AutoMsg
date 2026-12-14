@@ -66,6 +66,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='decision_trace'))db.exec("ALTER TABLE messages ADD COLUMN decision_trace TEXT NOT NULL DEFAULT ''");
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='purchase_group'))db.exec("ALTER TABLE messages ADD COLUMN purchase_group TEXT NOT NULL DEFAULT ''");
+  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='reply_media_id'))db.exec("ALTER TABLE messages ADD COLUMN reply_media_id TEXT NOT NULL DEFAULT ''");
+  const saveReplyMedia=statement(db,'UPDATE messages SET reply_media_id=? WHERE id=?');
   const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
   const utilities=createUtilities(db,now);
   const backups=backupRoot?createBackups(db,{root:backupRoot,account,now}):null;
@@ -471,7 +473,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(plan.handoff)pauseContact.run(1,m.phone);
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
-        if(plan.mediaId&&!asset){set('failed',rule.intent,'','','素材不存在');return;}
+        if(plan.mediaId)saveReplyMedia.run(plan.mediaId,m.id);
+        if(plan.mediaId&&!asset){set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
         const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);return;}
@@ -485,12 +488,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         try{
           const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
           if(result.cancelled){set('paused',match.intent,reply);return;}
-          if(!result.ok){set('failed',match.intent,reply,'','HTTP '+result.status);return;}
+          if(!result.ok){set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
           else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
-          set(id?'sent':'uncertain',match.intent,reply,id||'');
-        }catch{if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'','请求中断，避免重复发送');}
+          set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
+        }catch{if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
