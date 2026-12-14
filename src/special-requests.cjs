@@ -74,11 +74,12 @@ const dealerCopy={
  bn:['আপনি কোন দেশ ও শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','আপনি কোন শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','ধন্যবাদ। আমরা আপনার এলাকার উপযুক্ত পরিবেশক যাচাই করে জানাব।'],
  ne:['तपाईं कुन देश र सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','तपाईं कुन सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','धन्यवाद। हामी तपाईंको क्षेत्रमा उपयुक्त वितरकबारे जाँच गरेर जवाफ दिनेछौँ।']
 };
+const becomingDealer=t=>/(?:\b(?:become|be|work as|apply (?:as|to be)|want to be|want to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
  const t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
- if(/(?:\b(?:become|be|work as|apply (?:as|to be)|want to be|want to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t))return null;
+ if(becomingDealer(t))return null;
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|怎么找)(?:你们的|当地)?(?:代理商|经销商)|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|有)[\p{L}]{2,25}(?:的)?(?:代理商|经销商)(?:吗|呢)?$/u],
@@ -111,7 +112,7 @@ function specialRequest(message,lang='en'){
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;
  const topic=topics.find(([,re])=>re.test(t));
- if(!topic)return null;
+ if(!topic||topic[0]==='local'&&becomingDealer(t))return null;
  const question=/[?？]/u.test(raw)||/^(?:what|where|when|which|how|can|could|do|does|is|are|will|please|may|would|i (?:need|want|would like)|tell me|send|share|请问|请提供|能否|可以|是否|有没有|多久|多少)/iu.test(t);
  // Avoid consuming a normal product/quantity answer mentioning a preference.
  const short=t.length<=80&&!/\b(?:pcs|units|pieces|nos)\b|\d+\s*台/iu.test(t);
