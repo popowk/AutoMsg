@@ -23,6 +23,7 @@ const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
+const {validateIntent,publicIntent,testIntent}=require('./cloud-intent.cjs');
 const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
@@ -273,6 +274,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           }
         }
         save(next);return ok(publicRecognition());
+      }
+      if(method==='GET'&&route==='/api/intent-recognition')return ok(publicIntent(config.intentRecognition));
+      if(method==='POST'&&route==='/api/intent-recognition'){
+        try{const next=validateIntent(await body(req),config.intentRecognition||{});save({...config,intentRecognition:next});return ok(publicIntent(next));}catch{return json(res,400,{error:'请检查意向识别配置及密钥'});}
+      }
+      if(method==='POST'&&route==='/api/intent-recognition-test'){
+        try{const settings=validateIntent({...await body(req),enabled:true},config.intentRecognition||{});return ok(await testIntent(settings));}catch{return json(res,400,{error:'意向识别接口测试失败，请检查硅基流动密钥及网络'});}
       }
       if(method==='GET'&&route==='/api/vision')return ok(publicVision(config.vision));
       if(method==='POST'&&route==='/api/vision-test'){
