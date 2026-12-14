@@ -54,7 +54,7 @@ test('translator outage keeps original text and webhook, while manual takeover s
 test('only messages received after translation activation are translated; history and replay remain untouched',async()=>{
  const clock=1800000000000,enabledAt=clock+500,config={enabled:true,key:'secret',region:'eastasia',enabledAt},calls=[];
  const settings={kind:'native',enabled:false,phone:'12345'};
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,translationFetchImpl:async(url,opts)=>{
+ const s=createReception({file:':memory:',now:()=>clock+1000,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,translationFetchImpl:async(url,opts)=>{
   const text=JSON.parse(opts.body)[0].Text;calls.push(text);
   return Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:'中文：'+text}]}]);
  }});
