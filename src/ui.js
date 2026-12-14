@@ -672,11 +672,21 @@ async function loadAccounts(){
   sel.value=account;renderAccountChoices();
 }
 let accountChoices=[],accountLoadFailed=false;
+function visibleManagedAccounts(items,query){
+ const q=String(query||'').trim().toLocaleLowerCase();
+ return items.filter(item=>!q||String(item.label||'').toLocaleLowerCase().includes(q)).sort((a,b)=>Number(!!a.archived)-Number(!!b.archived));
+}
 function renderAccountChoices(){
  const root=$('managed-accounts');root.replaceChildren();
- $('managed-account-count').textContent=accountChoices.length+' 个';
- $('managed-account-empty').hidden=!!accountChoices.length;
- for(const item of accountChoices){
+ const search=$('managed-account-search');
+ search.hidden=accountChoices.length<5;
+ if(search.hidden)search.value='';
+ const visible=visibleManagedAccounts(accountChoices,search.value);
+ $('managed-account-count').textContent=accountChoices.length+' 个'+(search.value.trim()?' · '+visible.length+' 匹配':'');
+ const empty=$('managed-account-empty');
+ empty.hidden=!!visible.length;
+ empty.textContent=accountChoices.length?'没有匹配的账号。':'暂无账号，请新增账号。';
+ for(const item of visible){
   const b=button('',action(()=>choose(item.phone)),{cls:'managed-account'}),selected=item.phone===account;
   b.setAttribute('aria-pressed',String(selected));
   const state=item.archived?'已停用':item.enabled?'自动回复开启':'自动回复关闭';
@@ -708,6 +718,7 @@ async function choose(id){if(quickSaving){$('account-select').value=account;retu
 $('retry-account-load').onclick=action(async()=>{if(!loadingAccount)await loadAccount();});
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
+$('managed-account-search').oninput=()=>renderAccountChoices();
 function fillMedia(select,value=''){
  select.replaceChildren(new Option('无附件',''));for(const m of mediaItems)select.add(new Option(m.name,m.id));
  if(value&&!mediaItems.some(m=>m.id===value))select.add(new Option('素材不存在',value));
