@@ -13,8 +13,8 @@ function periods(clock=Date.now()){
 function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  ensureAttributionColumns(db);
  const contactColumns=new Set(columns(db,'contacts').map(c=>c.name));
- if(!contactColumns.has('takeover_reason'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_reason TEXT NOT NULL DEFAULT ''");
- if(!contactColumns.has('takeover_at'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_at INTEGER NOT NULL DEFAULT 0");
+ if(contactColumns.size&&!contactColumns.has('takeover_reason'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_reason TEXT NOT NULL DEFAULT ''");
+ if(contactColumns.size&&!contactColumns.has('takeover_at'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_at INTEGER NOT NULL DEFAULT 0");
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
  if(!statement(db,'PRAGMA table_info(profiles)').all().some(c=>c.name==='owner'))db.exec("ALTER TABLE profiles ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
