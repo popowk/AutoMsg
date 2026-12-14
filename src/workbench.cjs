@@ -34,7 +34,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const field=(name,max)=>"CASE WHEN json_type(attachment,'$."+name+"')='text' THEN substr(json_extract(attachment,'$."+name+"'),1,"+max+") ELSE NULL END";
   const vision="CASE WHEN json_type(attachment,'$.vision')='object' THEN json_object('category',"+field('vision.category',40)+",'status',"+field('vision.status',20)+",'model',"+field('vision.model',120)+",'description',"+field('vision.description',400)+") ELSE NULL END";
   const metadata="CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',"+field('name',120)+",'caption',"+field('caption',4096)+",'kind',"+field('kind',32)+",'mime',"+field('mime',100)+",'speech',"+field('speech',20)+",'vision',json("+vision+")) ELSE '' END AS attachment";
-  compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group'].includes(name)).join(',')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
+  compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group','ingested_at'].includes(name)).join(',')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
   return compactSql;
  }
  function readConversation(phone,compact,limit){
