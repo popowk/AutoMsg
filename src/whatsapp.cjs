@@ -713,7 +713,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }finally{running=false;armBurst();finish();}
   }
   const inboxCounts=cachedQuery(db,()=>statement(db,'SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all());
-  const recentMessages=()=>statement(db,"SELECT m.*,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC LIMIT 200").all().map(attribution);
+  const recentMessages=()=>statement(db,"SELECT m.*,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC LIMIT 200").all().map(({ingested_at,...row})=>attribution(row));
   // List previews never need the stored attachment locator or native message envelope.
   const previewRows=cachedQuery(db,()=>statement(db,"SELECT m.id,m.phone,m.name,m.received,m.state,substr(m.body,1,240) AS body,substr(m.reply,1,240) AS reply,CASE WHEN m.attachment<>'' THEN 1 ELSE 0 END AS attachment,CASE WHEN json_valid(m.attachment) THEN json_extract(m.attachment,'$.kind') ELSE '' END AS message_kind,m.referral,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC,m.rowid DESC LIMIT 200").all().map(attribution));
   const recentPreviews=()=>structuredClone(previewRows());
