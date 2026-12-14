@@ -64,12 +64,14 @@ test('only messages received after translation activation are translated; histor
   await push([
    {id:'before-open',from:'254700000001',name:'Old',text:'Old message',timestamp:clock-1},
    {id:'after-open',from:'254700000002',name:'New',text:'New message',timestamp:enabledAt},
-   {id:'imported-history',from:'254700000003',name:'History',text:'History message',timestamp:enabledAt+1,history:true}
+   {id:'imported-new',from:'254700000003',name:'Recovered',text:'Recovered after reconnect',timestamp:enabledAt+1,history:true},
+   {id:'imported-old',from:'254700000004',name:'History',text:'Old history message',timestamp:enabledAt-1,history:true}
   ]);
-  assert.deepEqual(calls,['New message']);
+  assert.deepEqual(calls,['New message','Recovered after reconnect']);
   assert.equal(s.conversation('254700000001').inbound[0].translation,'');
   assert.equal(s.conversation('254700000002').inbound[0].translation,'中文：New message');
-  assert.equal(s.conversation('254700000003').inbound[0].translation,'');
+  assert.equal(s.conversation('254700000003').inbound[0].translation,'中文：Recovered after reconnect');
+  assert.equal(s.conversation('254700000004').inbound[0].translation,'');
   // Replayed delivery of an older message cannot backfill it.
   await push([{id:'before-open',from:'254700000001',name:'Old',text:'Old message',timestamp:clock-1}]);
   assert.deepEqual(calls,['New message']);
