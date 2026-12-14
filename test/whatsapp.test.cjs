@@ -116,3 +116,21 @@ test('linked-device media is available through the attachment endpoint without e
  for(const compact of [false,true]){const row=s.conversation(phone,compact).outgoing[0];assert.equal(JSON.parse(row.attachment).name,'phone.png');assert.ok(!JSON.stringify(row).includes('private-envelope'));assert.equal((await s.downloadAttachment(row.id)).data.toString(),'photo');}
  }finally{s.close();}
 });
+
+test('offline desktop read survives restart and forwards only the matching inbound IDs when connected',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-read-queue-')),file=path.join(root,'chat.sqlite');
+ const clock=1800000000000,phone='123456789',other='987654321',calls=[];let ready=false,fail=true,service;
+ const options={file,now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:false,nativeReady:()=>ready,nativeRead:async(p,ids)=>{calls.push([p,ids]);return !fail;}}),getRules:()=>[]};
+ try{
+  service=createReception(options);
+  service.enqueue([{id:'a',from:phone,name:'Customer',text:'hello',timestamp:clock},{id:'b',from:other,name:'Other',text:'hello',timestamp:clock}]);
+  assert.equal(service.markRead(phone,['a','b'],true),1);assert.equal(calls.length,0);
+  service.close();service=createReception(options);ready=true;service.recover();
+  for(let i=0;i<30&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls,[[phone,['a']]]);fail=false;service.recover();
+  for(let i=0;i<30&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls,[[phone,['a']],[phone,['a']]]);service.recover();
+  for(let i=0;i<30&&!service.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,2);
+ }finally{service?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
