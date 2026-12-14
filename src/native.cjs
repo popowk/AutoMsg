@@ -165,6 +165,11 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   s.busy++;try{const m=await s.socket.sendMessage(to,payload);return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
  }
+ async function avatar(id,customer){
+  const s=get(id),to=jid(customer);
+  if(!to||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof s.socket.profilePictureUrl!=='function')throw Error('头像不可用');
+  s.busy++;try{return await s.socket.profilePictureUrl(to,'image',5000);}finally{s.busy--;}
+ }
  async function download(id,asset,maxBytes=MAX){
   const limit=mediaLimit(maxBytes);if(Number(asset?.size)>limit)throw Error('附件过大');
   const s=get(id);if(!s.lib||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof asset.raw!=='string'||asset.raw.length>256*1024)throw Error('附件不可用');
@@ -178,6 +183,6 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    },asset.mime,asset.name,45000,limit);
   }finally{s.busy--;}
  }
- return {start,stop,forget,action,qr,status,send,download,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
+ return {start,stop,forget,action,qr,status,send,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
 }
 module.exports={createNative,parse,jid};

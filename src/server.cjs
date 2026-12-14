@@ -193,8 +193,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});
           if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
-          const contacts=()=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1');
-          if(endpoint==='inbox-view')return ok(account?{contacts:contacts(),counts:service().inboxCounts(),messages:q('selected')?[]:service().recentPreviews(),unread:service().unreadCount()}:{contacts:[],counts:[],messages:[],unread:{messages:0,customers:0}});
+          const contacts=()=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'');
+          if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],unread:{messages:0,customers:0}});const rows=contacts(),selected=q('selected');return ok({contacts:rows,categories:service().categories(),selectedContact:selected&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(),messages:selected?[]:service().recentPreviews(),unread:service().unreadCount()});}
           const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
@@ -334,12 +334,21 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/network-check')return account?json(res,200,await accounts.networkCheck(accountId)):json(res,400,{error:'请先保存账号'});
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='POST'&&route==='/api/simulate'){const {rules,messages}=await body(req);return ok({turns:simulate(rules??currentRules,messages)});}
+      if(method==='GET'&&route==='/api/avatar'){
+        if(!account)return json(res,404,{error:'头像不可用'});
+        try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, max-age=3600'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
+      }
       if(method==='GET'&&route==='/api/attachment'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         try{
           const result=await service().downloadAttachment(url.searchParams.get('id')||'');
           const filename=encodeURIComponent(result.name.replace(/[\r\n]/g,'_')).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
-          res.writeHead(200,{'Content-Type':result.mime,'Content-Disposition':"attachment; filename*=UTF-8''"+filename,'Content-Length':result.data.length});return res.end(result.data);
+          const {inlineTypes,mediaRange}=require('./chat-cache.cjs'),inline=q('inline')==='1'&&inlineTypes.has(result.mime);
+          const headers={'Content-Type':result.mime,'Content-Disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+filename,'Cache-Control':'private, no-cache','Accept-Ranges':'bytes'};
+          const range=mediaRange(req.headers.range,result.data.length);
+          if(range===false){res.writeHead(416,{'Content-Range':'bytes */'+result.data.length});return res.end();}
+          if(range){const bytes=result.data.subarray(range.start,range.end+1);res.writeHead(206,{...headers,'Content-Range':'bytes '+range.start+'-'+range.end+'/'+result.data.length,'Content-Length':bytes.length});return res.end(bytes);}
+          res.writeHead(200,{...headers,'Content-Length':result.data.length});return res.end(result.data);
         }catch{return json(res,404,{error:'附件无法下载，可能已过期或超过大小限制'});}
       }
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return ok({rules:validateRules(rules)});}

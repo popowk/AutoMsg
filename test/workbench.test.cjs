@@ -162,3 +162,17 @@ test('statistics cache observes external commits and never retains rolled-back r
   assert.equal(wb.stats().all.messages,2);db.exec('ROLLBACK');assert.equal(wb.stats().all.messages,1);
  }finally{other.close();db.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('customer category filtering and note-only editing preserve legacy metadata',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs');
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT,intent TEXT,updated INTEGER);CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT,received INTEGER,state TEXT);CREATE TABLE leads(phone TEXT PRIMARY KEY,level TEXT,fields TEXT,completed INTEGER);INSERT INTO contacts VALUES('12345','A','Purchase',1),('67890','B','Support',2),('54321','C','',3)");
+  const wb=createWorkbench(db,{getSettings:()=>null,now:()=>1,media:{}});
+  assert.deepEqual(wb.search('','','',1,false,'Support').map(x=>x.phone),['67890']);
+  assert.deepEqual(wb.search('','','',1,false,'__unclassified__').map(x=>x.phone),['54321']);
+  assert.equal(wb.categories().length,3);assert.equal(wb.contactRow('12345').intent,'Purchase');
+  wb.profile('12345',{tags:['VIP'],owner:'Sales',stage:'won',note:'old'});wb.profile('12345',{note:'new'});
+  const row=wb.contactRow('12345');assert.equal(row.owner,'Sales');assert.equal(row.stage,'won');assert.equal(row.note,'new');assert.deepEqual(JSON.parse(row.tags),['VIP']);
+ }finally{db.close();}
+});

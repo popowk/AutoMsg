@@ -5,7 +5,7 @@ const extract=(from,to)=>{const a=source.indexOf(from),b=source.indexOf(to,a);as
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
 test('inbox discards a response for an outdated search and schedules the current search',async()=>{
- const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
@@ -20,7 +20,7 @@ test('inbox discards a response for an outdated search and schedules the current
  const p2=h.loadInbox();h.select('lid:123456');requests[1].resolve({});await p2;assert.equal(h.get().scheduled,2);
 });
 test('empty last page automatically moves back without rendering the empty result',async()=>{
- const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=2,scheduled=0;
@@ -95,7 +95,7 @@ test('failed read acknowledgement keeps a recovered conversation usable',async()
   let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
   const controls=new Map(),reads=[],recovered=[];
   const $=id=>{if(!controls.has(id))controls.set(id,{hidden:true,textContent:'',querySelectorAll:()=>[],classList:{add(){}},replaceChildren(){}});return controls.get(id);};
-  const document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
+  const avatarElement=()=>({}),document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
   const recoverManualResults=(scope,phone,rows)=>{recovered.push({scope,phone,rows});return rows;};
   const api=async(name,body,query,scope)=>{if(name==='conversation')return data;if(name==='read'){reads.push({body,scope,formHidden:$('manual-form').hidden,recovery:$('reply-hint').textContent});throw Error('network');}throw Error(name);};
   ${code}
@@ -213,7 +213,7 @@ test('global manual reconciliation releases only requested IDs actually confirme
 });
 
 test('new account revision starts a fresh inbox read and old flight cannot clear it',async()=>{
- const requests=[],controls={'customer-search':{value:''},'stage-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(){');
  const h=new Function('requests','controls','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
