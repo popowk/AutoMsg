@@ -93,13 +93,13 @@ function localDealerRequest(raw,lang='en'){
  const t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
- if(becomingDealer(t))return null;
+ if(becomingDealer(t)||/^(?:je (?:veux|souhaite|voudrais) devenir|(?:quiero|quisiera|deseo) ser|(?:quero|gostaria de) (?:ser|me tornar)|(?:saya|kami) (?:ingin|mahu|mau|nak) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|أريد أن أصبح|আমি .*হতে চাই|म .*बन्न चाहन्छु)/iu.test(t))return null;
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country)|(?:do you|does (?:jovision|your company)) have (?:a |an |any |your )?(?:local )?(?:dealers?|distributors?|agents?|resellers?)|(?:i|we) (?:need|want|am looking for|are looking for) (?:a |an |your |local )?(?:dealer|distributor|agent|reseller)|(?:buy|purchase|order) from (?:your|a|the) (?:local )?(?:dealer|distributor|agent|reseller))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|有无|怎么找|想找|需要|寻找)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)|(?:有|有没有)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|位于)[\p{L}\p{M}]{2,25}(?:有|是否有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?/u],
- ['fr',/\b(?:distributeur|revendeur) (?:local|près de chez moi|dans mon pays|à |en )/iu],
+ ['fr',/\b(?:distributeur|revendeur) (?:local|près de chez moi|dans mon pays|à |en |au |aux )/iu],
  ['es',/\b(?:distribuidor|revendedor) (?:local|cerca de mí|en mi país|en )/iu],
- ['pt',/\b(?:distribuidor|revendedor) (?:local|perto de mim|no meu país|em )/iu],
+ ['pt',/\b(?:distribuidor|revendedor) (?:local|perto de mim|no meu país|em |no |na )/iu],
  ['vi',/(?:đại lý|nhà phân phối) (?:địa phương|gần tôi|ở )/iu],
  ['ms',/(?:pengedar|ejen) (?:tempatan|berdekatan|di )/iu],
  ['id',/(?:distributor|agen) (?:lokal|terdekat|di )/iu],
@@ -116,8 +116,18 @@ function localDealerRequest(raw,lang='en'){
   text.match(/^\s*(?:in|from)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,59}?)(?=\s*(?:[,;!?]|\.|do you\b|is there\b|are there\b|$))/iu)
  ].find(Boolean);
  const zh=text.match(/(?:在|位于)([\p{L}\p{M}]{2,25}?)(?:是否有|有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)/u);
- let place=(en?.[1]||zh?.[1]||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？,，;；]+$/u,'').trim();
- if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country)$/iu.test(place))place='';
+ const placePatterns={
+  fr:/\b(?:distributeur|revendeur)\s+(?:en|à|au|aux)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  es:/\b(?:distribuidor|revendedor)\s+en\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  pt:/\b(?:distribuidor|revendedor)\s+(?:em|no|na)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  ms:/(?:pengedar|ejen)\s+di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  id:/(?:distributor|agen)\s+di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  vi:/(?:đại lý|nhà phân phối)\s+ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  ar:/(?:موزع|وكيل)\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u
+ };
+ const localizedPlace=placePatterns[language]?.exec(text)?.[1];
+ let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？,，;；]+$/u,'').trim();
+ if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي)$/iu.test(place))place='';
  return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place};
 }
 const dealerCountryCopy={
