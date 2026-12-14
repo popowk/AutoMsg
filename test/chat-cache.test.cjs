@@ -19,3 +19,27 @@ test('cache size limit removes oldest copies without touching unrelated files',(
  cache.put('media','new',asset);assert.equal(cache.get('media','old'),null);assert.ok(cache.get('media','new'));assert.equal(fs.readFileSync(path.join(root,'keep.txt'),'utf8'),'untouched');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('received media is prefetched once and remains playable after restart while offline',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-media-prefetch-'));
+ const file=path.join(root,'messages.sqlite'),cacheRoot=path.join(root,'cache'),asset={data:Buffer.from('voice sample'),mime:'audio/ogg',name:'voice.ogg'};
+ let downloads=0,online=true,s;
+ const settings={kind:'native',phone:'12345',enabled:false,nativeReady:()=>online,nativeDownload:async()=>{downloads++;if(!online)throw Error('offline');return asset;}};
+ const open=()=>createReception({file,cacheRoot,getSettings:()=>settings,getRules:()=>[]});
+ try{
+  s=open();
+  s.enqueue([{id:'audio-1',from:'123456789',name:'Customer',text:'',timestamp:Date.now(),attachment:{provider:'native',raw:'{}',kind:'audio',mime:'audio/ogg',name:'voice.ogg'}}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(downloads,1);assert.deepEqual(await s.downloadAttachment('audio-1'),asset);assert.equal(downloads,1);
+  s.close();online=false;s=open();assert.deepEqual(await s.downloadAttachment('audio-1'),asset);assert.equal(downloads,1);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('native avatar cache uses account-provided endpoint and avoids repeat remote downloads',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-'));let urls=0,fetches=0,s;
+ try{
+  s=createReception({file:':memory:',cacheRoot:root,getSettings:()=>({kind:'native',phone:'12345',enabled:false,nativeReady:()=>true,nativeAvatar:async phone=>{assert.equal(phone,'123456789');urls++;return 'https://pps.whatsapp.net/photo';}}),getRules:()=>[],fetchImpl:async url=>{assert.equal(url,'https://pps.whatsapp.net/photo');fetches++;return new Response(Buffer.from('photo'),{headers:{'Content-Type':'image/jpeg'}});}});
+  s.enqueue([{id:'hello',from:'123456789',name:'Customer',text:'hi',timestamp:Date.now()}]);
+  const [a,b]=await Promise.all([s.customerAvatar('123456789'),s.customerAvatar('123456789')]);assert.equal(a.data.toString(),'photo');assert.deepEqual(a,b);assert.deepEqual(await s.customerAvatar('123456789'),a);assert.equal(urls,1);assert.equal(fetches,1);
+  await assert.rejects(s.customerAvatar('00000'),/客户不存在/);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});

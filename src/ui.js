@@ -432,10 +432,11 @@ function inlineChatMedia(a,url){
  const status=element('small','','media-load-status'),retry=button('重新加载',()=>{status.textContent='加载中…';retry.hidden=true;media.hidden=false;media.src=url+(url.includes('?')?'&':'?')+'retry='+Date.now();if(kind!=='image')media.load();});
  retry.hidden=true;media.className='inline-'+kind;
  if(kind==='image'){media.loading='lazy';media.decoding='async';media.alt=a.caption||'客户图片';}else{media.controls=true;media.preload='metadata';if(kind==='video')media.playsInline=true;}
- const ready=()=>{status.textContent='';retry.hidden=true;};
+ const fallback=document.createElement('a');fallback.textContent='保存原文件';fallback.href=url.replace('&inline=1','');fallback.download=a.name||'attachment';fallback.hidden=true;
+ const ready=()=>{status.textContent='';retry.hidden=true;fallback.hidden=true;};
  media.addEventListener(kind==='image'?'load':'loadedmetadata',ready);
- media.addEventListener('error',()=>{media.hidden=true;status.textContent='媒体暂不可用';retry.hidden=false;});
- media.src=url;panel.append(media,status,retry);return panel;
+ media.addEventListener('error',()=>{media.hidden=true;status.textContent='媒体暂不可用或浏览器不支持该格式';retry.hidden=false;fallback.hidden=false;});
+ media.src=url;panel.append(media,status,retry,fallback);return panel;
 }
 async function loadConversation(){
  const current=account,revision=accountRevision,phone=selectedCustomer,request=++conversationRequest;if(!phone)return;
