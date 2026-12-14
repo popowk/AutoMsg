@@ -157,7 +157,7 @@ function specialRequest(message,lang='en'){
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;
  const topic=topics.find(([,re])=>re.test(t));
- const partnerIntent=/\b(?:dealer|dealership|distributor|distribution partner|reseller|oem|odm|private label|custom(?:ization|isation| brand| logo)?)\b|代理|经销|分销|贴牌|代工|定制/iu.test(t);
+ const partnerIntent=/\b(?:dealers?|dealerships?|distributors?|distribution partners?|resellers?|oem|odm|private label|custom(?:ization|isation| brand| logo)?)\b|代理|经销|分销|贴牌|代工|定制/iu.test(t);
  // Partner fees, eligibility and OEM/ODM pricing belong to their configured
  // partner flow; do not short-circuit them with a generic "we'll check" reply.
  if(!topic||topic[0]==='local'&&becomingDealer(t)||topic[0]==='commercial'&&partnerIntent)return null;
