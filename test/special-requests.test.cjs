@@ -113,3 +113,14 @@ test('multilingual special FAQs identify their language without an existing cust
   assert.equal(after.plan.handoff,true);assert.equal(after.plan.mediaId,'');assert.ok(after.plan.reply.includes(label+': '),both);
  }
 });
+
+test('multilingual local office and dealer lookups preserve explicit places without capturing partner applications',()=>{
+ const cases=[['fr','Où se trouve votre bureau au Sénégal ?','Sénégal'],['es','¿Dónde está su oficina en México?','México'],['pt','Onde fica sua empresa no Brasil?','Brasil'],['ms','Alamat pejabat anda di Malaysia?','Malaysia'],['id','Alamat kantor anda di Indonesia?','Indonesia'],['vi','Địa chỉ văn phòng của bạn ở Việt Nam?','Việt Nam'],['ar','أين يقع مكتبكم في مصر؟','مصر']];
+ for(const [lang,message,place] of cases){const r=specialRequest(message);assert.equal(r?.kind,'location',message);assert.equal(r.lang,lang,message);assert.equal(r.place,place,message);}
+ for(const [lang,message,place] of [['bn','বাংলাদেশে আপনাদের পরিবেশক আছে?','বাংলাদেশে'],['ne','नेपालमा तपाईंको वितरक छ?','नेपालमा'],['bn','আমার দেশে পরিবেশক আছে?',''],['ne','मेरो देशमा वितरक छ?','']]){const r=specialRequest(message);assert.equal(r?.kind,'local_dealer',message);assert.equal(r.lang,lang,message);assert.equal(r.place,place,message);}
+ for(const message of ['Comment devenir distributeur au Sénégal ?','¿Cómo puedo ser distribuidor en México?','كيف أصبح موزع في مصر؟','Bagaimana cara menjadi agen di Indonesia?','Làm sao để trở thành đại lý ở Việt Nam?','Como posso me tornar distribuidor no Brasil?','কিভাবে স্থানীয় পরিবেশক হতে পারি?','कसरी स्थानीय वितरक बन्न सकिन्छ?'])assert.equal(specialRequest(message),null,message);
+ const m=compileRules(validateRules([{id:'d',intent:'Distributor',priority:10,mode:'contains',keywords:['distributor'],reply:'What products are you interested in?'}])),opts={clock:1800000000000,account:'12345',first:true};
+ for(const [lang,message,place] of cases){
+  const r=routeIntent(m,message,opts);assert.equal(r.plan.handoff,true,message);assert.equal(r.plan.state,null);assert.equal(r.plan.fields[0].value,place);assert.equal(r.plan.mediaId,'');
+ }
+});
