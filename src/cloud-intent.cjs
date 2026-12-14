@@ -56,7 +56,7 @@ let cached=null,loading=null;
 async function references(key,fetchImpl){
  if(cached&&cached.fetchImpl===fetchImpl)return cached.vectors;
  if(loading&&loading.fetchImpl===fetchImpl)return loading.promise;
- const request={fetchImpl,promise:null};request.promise=embed(key,entries.map(x=>x.text),fetchImpl).then(vectors=>{cached={fetchImpl,vectors};return vectors;}).finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
+ const request={fetchImpl,promise:null};request.promise=(async()=>{const vectors=[];for(let i=0;i<entries.length;i+=16)vectors.push(...await embed(key,entries.slice(i,i+16).map(x=>x.text),fetchImpl));cached={fetchImpl,vectors};return vectors;})().finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
 }
 async function classify(settings,text,fetchImpl=globalThis.fetch){
  if(!settings?.enabled||!settings.key)return null;
