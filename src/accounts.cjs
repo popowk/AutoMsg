@@ -1,6 +1,7 @@
 'use strict';
 const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs');
 const gateway=require('./gateway.cjs');
+const {validateDelay,publicDelay}=require('./reply-delay.cjs');
 const {discardBody}=require('./inbound-media.cjs');
 const {createMonitor}=require('./gateway-monitor.cjs');
 const {mediaIds}=require('./rules.cjs');
@@ -80,7 +81,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
       getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeSend:(...args)=>native.send(phone,...args),nativeDownload:(asset,maxBytes)=>native.download(phone,asset,maxBytes),nativeAvatar:customer=>native.avatar(phone,customer)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),cacheRoot:path.join(dataDir,'chat-cache',phone),
-      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,getReplyDelay:()=>getConfig().replyDelay,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
+      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getVision:()=>find(phone)?.archived?null:getConfig().vision,getReplyDelay:()=>find(phone)?.replyDelay,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),
     }));
     return services.get(phone);
   }
@@ -91,7 +92,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!previous&&list().length>=50)throw Error('账号数量过多');
     const kind=input.kind==='native'||input.kind==='gateway'?input.kind:'cloud';
     if(previous&&(previous.kind||'cloud')!==kind)throw Error('不可修改接入类型');
-    const shared={rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
+    const shared={replyDelay:input.replyDelay===undefined?publicDelay(previous?.replyDelay):validateDelay(input.replyDelay),rules:previous?.rules||structuredClone(config.rules),legacy:!!previous?.legacy,archived:!!previous?.archived};
     const persist=a=>{save({...config,accounts:previous?list().map(x=>x.phone===selected?a:x):[...list(),a]});return publicAccount(a);};
     function newPhone(prefix){let phone=previous?.phone;if(!phone){do{phone=prefix+crypto.randomBytes(8).readBigUInt64BE().toString().padStart(20,'0');}while(find(phone));}return phone;}
     if(kind==='native'){
@@ -275,7 +276,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    });
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
-  function publicAccount(a){return {...publicSettings(a),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
+  function publicAccount(a){return {...publicSettings(a),replyDelay:publicDelay(a.replyDelay),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
   return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>{if(draining)return Promise.resolve();native.checkNetwork();return monitor.tick();},check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};

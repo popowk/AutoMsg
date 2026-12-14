@@ -27,11 +27,11 @@ async function api(path,data,params={},scope=account){
 }
 // Global settings and application health must not depend on a selected WhatsApp account.
 const globalApi=(path,data)=>api(path,data,{},'');
-const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',update:'update-save-state',delay:'reply-delay-save-state'};
+const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',update:'update-save-state'};
 function recognitionDirty(){const dirty=configDrafts.has('speech')||configDrafts.has('vision');$('recognition-save-state').textContent=dirty?'未保存':'';$('recognition-save-state').classList.toggle('is-dirty',dirty);}
 function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
-for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision'],['reply-delay-form','delay']])$(id).addEventListener('input',()=>configChanged(key));
+for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision']])$(id).addEventListener('input',()=>configChanged(key));
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
@@ -297,7 +297,7 @@ $('add').onclick=()=>{dirty=true;selectedRuleId=newId();localeEdit='';$('rule-se
 $('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){dirty=false;renderRuleList();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
 function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({project:'完整项目需求 · 转销售',product:'明确产品询问',ad_choice:'广告客户 · 采购或代理确认',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('preview-form').onsubmit=action(async()=>{const saved=snapshot(),{turns}=await api('simulate',{rules,messages:[$('message').value]});if(!isCurrent(saved))return;const r=turns[0];$('result').textContent=(r.intent?'意向：'+r.intent+'\n':'')+(intentReason(r.reason)?intentReason(r.reason)+'\n':'')+(r.reply||'无匹配回复');});
-async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
+async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('reply-delay-min').value=w.replyDelay?.min??0;$('reply-delay-max').value=w.replyDelay?.max??0;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
 let statsFlight=null;
 function loadStats(){
  const scope=snapshot();
@@ -557,7 +557,7 @@ $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,pho
 });
 $('check-account').onclick=action(async()=>{const current=snapshot(),control=$('check-account');if(control.disabled)return;control.disabled=true;try{const r=await api('account-check',{});if(!isCurrent(current))return;$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+connectionState(r.state||r.status||'网络异常');}finally{control.disabled=false;}});
 $('password-form').onsubmit=action(async()=>{await globalApi('password',{current:$('current-password').value,password:$('new-password').value});clearManualRequests();$('current-password').value='';$('new-password').value='';account='';dirty=false;await init();});
-$('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;if((dirty||profileDirty||hasReplyDraft())&&!confirm('保存账号配置需要重新加载账号，未保存的规则或客户资料、回复草稿将丢失，继续？'))return;const current=snapshot();const payload=getFields(accountFields);form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
+$('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;if((dirty||profileDirty||hasReplyDraft())&&!confirm('保存账号配置需要重新加载账号，未保存的规则或客户资料、回复草稿将丢失，继续？'))return;const current=snapshot();const payload=getFields(accountFields),min=$('reply-delay-min').valueAsNumber,max=$('reply-delay-max').valueAsNumber;if(!Number.isInteger(min)||!Number.isInteger(max)||min<0||max>60||min>max)throw Error('请输入 0–60 秒的有效回复延迟范围');payload.replyDelay={min,max};form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
 $('refresh-inbox').onclick=action(loadInbox);
 function notificationFormat(){$('notify-signing').hidden=$('notify-format').value!=='dingtalk';}
 $('notify-format').onchange=notificationFormat;
@@ -610,18 +610,6 @@ $('vision-test').onclick=action(()=>checkRecognition('vision','image'));
 $('vision-test-video').onclick=action(()=>checkRecognition('vision','video'));
 $('speech-clear').onclick=action(()=>clearRecognition('speech'));
 $('vision-clear').onclick=action(()=>clearRecognition('vision'));
-async function loadReplyDelay(force=false){
- const auth=authRevision;if(configDrafts.has('delay')&&!force)return;
- const value=await globalApi('reply-delay');
- if(auth!==authRevision||configDrafts.has('delay')&&!force)return;
- $('reply-delay-min').value=value.min;$('reply-delay-max').value=value.max;configSaved('delay');
-}
-$('reply-delay-form').onsubmit=action(async()=>{
- const form=$('reply-delay-form');if(form.inert)return;
- const min=$('reply-delay-min').valueAsNumber,max=$('reply-delay-max').valueAsNumber;
- if(!Number.isInteger(min)||!Number.isInteger(max)||min<0||max>60||min>max)throw Error('请输入 0–60 秒的有效范围');
- form.inert=true;try{await globalApi('reply-delay',{min,max});await loadReplyDelay(true);$('error').textContent='已保存';}finally{form.inert=false;}
-});
 function settingsTab(name){
  for(const p of document.querySelectorAll('[data-settings-page]'))p.hidden=p.dataset.settingsPage!==name;
  for(const b of document.querySelectorAll('[data-settings-tab]'))b.setAttribute('aria-pressed',String(b.dataset.settingsTab===name));
@@ -633,7 +621,7 @@ function tab(name){
  for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));
  const active=document.querySelector('[data-tab][aria-pressed="true"]');if(active)$('page-title').textContent=active.textContent.trim();
- if(!$('dashboard').hidden){if(['inbox','overview'].includes(name))scheduleRefresh();for(const fn of ({settings:[loadLogSettings,loadDiagnostics,loadLan,loadReplyDelay],media:[loadMedia]}[name]||[]))fn().catch(()=>{});}
+ if(!$('dashboard').hidden){if(['inbox','overview'].includes(name))scheduleRefresh();for(const fn of ({settings:[loadLogSettings,loadDiagnostics,loadLan],media:[loadMedia]}[name]||[]))fn().catch(()=>{});}
  armPoll(name==='accounts'||name==='settings');
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);

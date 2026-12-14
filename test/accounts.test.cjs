@@ -245,3 +245,21 @@ test('reception with queued native messages or deferred notification is not evic
  const s=createReception({file:':memory:',getSettings:()=>({kind:'native',nativeReady:()=>false}),getRules:()=>[]});
  try{s.enqueue([{id:'pending',from:'123456789',name:'Customer',text:'hi',timestamp:Date.now()}]);assert.equal(s.idle(),true);assert.equal(s.canEvict(),false);}finally{s.close();}
 });
+
+test('reply delay belongs to each account and survives unrelated account edits',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-account-delay-'));let config={rules:[],accounts:[]};
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v});
+ const input={version:'v25.0',token:'a',secret:'secret',verifyToken:'verify',enabled:false};
+ try{
+  accounts.put({...input,phone:'12345',replyDelay:{min:2,max:5}},'');
+  accounts.put({...input,phone:'67890',replyDelay:{min:8,max:12}},'');
+  assert.deepEqual(accounts.list().map(a=>a.replyDelay),[{min:2,max:5},{min:8,max:12}]);
+  accounts.put({...input,phone:'12345',label:'renamed'},'12345');
+  assert.deepEqual(accounts.find('12345').replyDelay,{min:2,max:5});
+  assert.throws(()=>accounts.put({...input,phone:'12345',replyDelay:{min:10,max:1}},'12345'));
+  assert.deepEqual(accounts.find('67890').replyDelay,{min:8,max:12});
+  accounts.put({...input,phone:'12345',replyDelay:{min:0,max:0}},'12345');
+  assert.deepEqual(accounts.find('12345').replyDelay,{min:0,max:0});
+  assert.deepEqual(accounts.find('67890').replyDelay,{min:8,max:12});
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

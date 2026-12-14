@@ -153,8 +153,10 @@ test('message recognition has one save form with independent test and clear cont
 
 test('system settings categories retain every form and expose a bounded delay range',()=>{
  const html=read('index.html'),js=read('ui.js');
- for(const key of ['reception','recognition','notify','access','maintenance']){assert.ok(html.includes('data-settings-tab="'+key+'"'));assert.ok(html.includes('data-settings-page="'+key+'"'));}
+ for(const key of ['recognition','notify','access','maintenance']){assert.ok(html.includes('data-settings-tab="'+key+'"'));assert.ok(html.includes('data-settings-page="'+key+'"'));}
  assert.match(html,/id="reply-delay-min" type="number" min="0" max="60"/);
  assert.match(html,/id="reply-delay-max" type="number" min="0" max="60"/);
- assert.match(js,/globalApi\('reply-delay',\{min,max\}\)/);
+ assert.match(html,/<form id="wa-form"[\s\S]*?id="reply-delay-min"[\s\S]*?id="reply-delay-max"[\s\S]*?<\/form>/);
+ assert.match(js,/payload\.replyDelay=\{min,max\}/);
+ assert.doesNotMatch(js,/globalApi\('reply-delay'/);
 });
