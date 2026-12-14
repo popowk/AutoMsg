@@ -97,3 +97,22 @@ test('history sync is idempotent and never triggers old automatic replies or web
  service.enqueue([{...msg,id:'new',history:false,timestamp:clock}]);for(let i=0;i<20&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);assert.equal(inbound,1);
  }finally{service.close();}
 });
+
+test('external live messages pause reception, history does not, and remote echo is deduplicated',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'auto-id'}]})};}});
+ const msg={from:phone,name:'Customer',text:'Price?',timestamp:clock};
+ try{s.enqueue([{...msg,id:'in'}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
+ s.enqueue([{...msg,id:'auto-id',outgoing:true},{...msg,id:'old-device',outgoing:true,history:true}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.conversation(phone).outgoing.length,1);
+ const sent={...msg,id:'phone-send',text:'Manual reply',outgoing:true};s.enqueue([sent,sent]);assert.equal(s.contactRow(phone).paused,1);assert.equal(s.conversation(phone).outgoing.length,2);
+ s.enqueue([{...msg,id:'after'}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
+ }finally{s.close();}
+});
+
+test('linked-device media is available through the attachment endpoint without exposing download envelopes',async()=>{
+ const clock=1800000000000,phone='123456789',asset={kind:'image',name:'phone.png',mime:'image/png',provider:'native',raw:'private-envelope',caption:'Photo'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeDownload:async a=>{assert.equal(a.raw,'private-envelope');return {name:a.name,mime:a.mime,data:Buffer.from('photo')};}}),getRules:()=>[]});
+ try{s.enqueue([{id:'phone-picture',from:phone,name:'Customer',text:'Photo',timestamp:clock,outgoing:true,attachment:asset}]);
+ for(const compact of [false,true]){const row=s.conversation(phone,compact).outgoing[0];assert.equal(JSON.parse(row.attachment).name,'phone.png');assert.ok(!JSON.stringify(row).includes('private-envelope'));assert.equal((await s.downloadAttachment(row.id)).data.toString(),'photo');}
+ }finally{s.close();}
+});
