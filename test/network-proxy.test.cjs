@@ -14,7 +14,7 @@ test('native uses independent websocket and media agents and closes on stop',asy
  const transport={agent:{},dispatcher:{},close:()=>closed++};
  const lib={default:options=>{config=options;return {ev,end(){}};},useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
  const n=createNative({root,load:async()=>lib,network:()=>transport,onMessage:()=>{}});
- try{await n.start('12345');assert.equal(config.agent,transport.agent);assert.equal(config.fetchAgent,transport.dispatcher);assert.equal(n.canConfigure('12345'),false);n.stop('12345');assert.equal(closed,1);assert.equal(n.canConfigure('12345'),true);}
+ try{await n.start('12345');assert.equal(config.agent,transport.agent);assert.equal(config.fetchAgent,transport.agent);assert.equal(config.options.dispatcher,transport.dispatcher);assert.equal(config.options.agent,undefined);assert.equal(n.canConfigure('12345'),false);n.stop('12345');assert.equal(closed,1);assert.equal(n.canConfigure('12345'),true);}
  finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -80,4 +80,33 @@ test('system-network startup does not eagerly load proxy libraries',()=>{
  const {execFileSync}=require('node:child_process'),path=require('node:path');
  const script="const assert=require('node:assert/strict');const before=new Set(Object.keys(require.cache));require("+JSON.stringify(path.resolve(__dirname,'../src/proxy-transport.cjs'))+");const added=Object.keys(require.cache).filter(p=>!before.has(p));assert.ok(!added.some(p=>/[\\\\/]node_modules[\\\\/](?:undici|https-proxy-agent|socks-proxy-agent)[\\\\/]/.test(p)));";
  execFileSync(process.execPath,['-e',script],{stdio:'pipe',timeout:10000});
+});
+
+test('installed Baileys native media uploader accepts the configured Node agent through a real local HTTP proxy', {timeout:20000}, async()=>{
+ const http=require('node:http'),net=require('node:net'),{once}=require('node:events'),{pathToFileURL}=require('node:url');
+ const {createTransport}=require('../src/proxy-transport.cjs');
+ const {uploadWithNodeHttp}=await import(pathToFileURL(path.join(path.dirname(require.resolve('baileys')),'Utils','messages-media.js')).href);
+ assert.equal(typeof uploadWithNodeHttp,'function','pinned Baileys uploader API');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-real-media-')),ev=new EventEmitter(),requests=[],tunnels=new Set();let transport,n,config,connects=0;
+ const target=http.createServer((req,res)=>{const chunks=[];req.on('data',b=>chunks.push(b));req.on('end',()=>{requests.push({data:Buffer.concat(chunks),length:req.headers['content-length']});res.setHeader('content-type','application/json');res.end(JSON.stringify({url:'https://example.invalid/media',direct_path:'/media'}));});});
+ const proxy=http.createServer();
+ proxy.on('connect',(req,client,head)=>{
+  if(req.url!=='127.0.0.1:'+target.address().port){client.destroy();return;}
+  connects++;tunnels.add(client);client.on('close',()=>tunnels.delete(client));client.on('error',()=>{});
+  const upstream=net.connect(target.address().port,'127.0.0.1');tunnels.add(upstream);upstream.on('close',()=>tunnels.delete(upstream));upstream.on('error',()=>client.destroy());
+  upstream.on('connect',()=>{client.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);upstream.pipe(client);client.pipe(upstream);});
+ });
+ try{
+  target.listen(0,'127.0.0.1');await once(target,'listening');proxy.listen(0,'127.0.0.1');await once(proxy,'listening');
+  transport=await createTransport('http://127.0.0.1:'+proxy.address().port);
+  const lib={default:options=>{config=options;return {ev,end(){}};},useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}})};
+  n=createNative({root,load:async()=>lib,network:()=>transport,onMessage:()=>{}});await n.start('12345');
+  assert.equal(typeof config.fetchAgent.addRequest,'function');assert.equal(typeof config.options.dispatcher.dispatch,'function');
+  for(const bytes of [Buffer.from('encrypted image fixture'),Buffer.from('encrypted document fixture')]){
+   const filePath=path.join(root,'media.enc');fs.writeFileSync(filePath,bytes);
+   const result=await uploadWithNodeHttp({url:'http://127.0.0.1:'+target.address().port+'/upload',filePath,headers:{'Content-Type':'application/octet-stream'},timeoutMs:5000,agent:config.fetchAgent});
+   assert.equal(result.direct_path,'/media');assert.deepEqual(requests.at(-1).data,bytes);assert.equal(Number(requests.at(-1).length),bytes.length);
+  }
+  assert.equal(requests.length,2);assert.ok(connects>=1);
+ }finally{n?.close();transport?.close();for(const socket of tunnels)socket.destroy();target.closeAllConnections?.();proxy.closeAllConnections?.();await Promise.all([target,proxy].map(server=>new Promise(resolve=>server.close(()=>resolve()))));fs.rmSync(root,{recursive:true,force:true});}
 });
