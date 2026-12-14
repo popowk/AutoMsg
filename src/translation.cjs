@@ -13,6 +13,16 @@ function validateTranslation(input,previous={}){
  return {enabled,key,region};
 }
 function publicTranslation(s){return {enabled:s?.enabled===true,region:s?.region||'',hasKey:!!s?.key};}
+function activateTranslation(input,previous={},now=Date.now()){
+ const next=validateTranslation(input,previous);
+ next.enabledAt=next.enabled?(previous.enabled===true&&Number.isSafeInteger(previous.enabledAt)&&previous.enabledAt>0&&previous.enabledAt<=now+60000?previous.enabledAt:now):0;
+ return next;
+}
+function migrateTranslationConfig(settings,now=Date.now()){
+ if(settings?.enabled!==true)return settings;
+ if(Number.isSafeInteger(settings.enabledAt)&&settings.enabledAt>0&&settings.enabledAt<=now+60000)return settings;
+ return {...settings,enabledAt:now};
+}
 function retryDelay(response,attempt){
  const raw=String(response.headers?.get('retry-after')||'').trim();
  const requested=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
@@ -55,4 +65,4 @@ async function testTranslation(settings,fetchImpl=globalThis.fetch){
  if(!result.text)throw Error('翻译测试未返回中文译文');
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateTranslation,publicTranslation,translate,testTranslation};
+module.exports={validateTranslation,publicTranslation,activateTranslation,migrateTranslationConfig,translate,testTranslation};
