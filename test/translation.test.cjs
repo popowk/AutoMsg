@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {validateTranslation,publicTranslation,translate,testTranslation}=require('../src/translation.cjs');
 const {createReception}=require('../src/whatsapp.cjs');
 const {payload}=require('../src/notifications.cjs');
-const cfg={enabled:true,region:'eastasia',key:'secret'};
+const cfg={enabled:true,region:'eastasia',key:'secret',enabledAt:1799999999999};
 test('Azure Translator automatically detects language and requests simplified Chinese without exposing secrets',async()=>{
  assert.deepEqual(publicTranslation(validateTranslation(cfg)),{enabled:true,region:'eastasia',hasKey:true});
  assert.throws(()=>validateTranslation({enabled:true}),/密钥/);
@@ -48,5 +48,53 @@ test('translator outage keeps original text and webhook, while manual takeover s
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getNotification:()=>notice,getTranslation:()=>cfg,translationFetchImpl:async()=>{throw Error('offline');},fetchImpl:async(url,opts)=>{notices.push(JSON.parse(opts.body));return Response.json({ok:true});}});
  try{s.enqueue([{id:'one',from:phone,name:'Customer',text:'Hello there',timestamp:clock}]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);
  assert.equal(s.conversation(phone).inbound[0].body,'Hello there');assert.equal(s.conversation(phone).inbound[0].translation_state,'failed');assert.equal(notices[0].message,'Hello there');assert.equal(notices[0].translation_status,'failed');
+ }finally{s.close();}
+});
+
+test('only messages received after translation activation are translated; history and replay remain untouched',async()=>{
+ const clock=1800000000000,enabledAt=clock+500,config={enabled:true,key:'secret',region:'eastasia',enabledAt},calls=[];
+ const settings={kind:'native',enabled:false,phone:'12345'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,translationFetchImpl:async(url,opts)=>{
+  const text=JSON.parse(opts.body)[0].Text;calls.push(text);
+  return Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:'中文：'+text}]}]);
+ }});
+ const push=async(items)=>{s.enqueue(items);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  await push([
+   {id:'before-open',from:'254700000001',name:'Old',text:'Old message',timestamp:clock-1},
+   {id:'after-open',from:'254700000002',name:'New',text:'New message',timestamp:enabledAt},
+   {id:'imported-history',from:'254700000003',name:'History',text:'History message',timestamp:enabledAt+1,history:true}
+  ]);
+  assert.deepEqual(calls,['New message']);
+  assert.equal(s.conversation('254700000001').inbound[0].translation,'');
+  assert.equal(s.conversation('254700000002').inbound[0].translation,'中文：New message');
+  assert.equal(s.conversation('254700000003').inbound[0].translation,'');
+  // Replayed delivery of an older message cannot backfill it.
+  await push([{id:'before-open',from:'254700000001',name:'Old',text:'Old message',timestamp:clock-1}]);
+  assert.deepEqual(calls,['New message']);
+ }finally{s.close();}
+});
+test('Azure retries one explicit transient response but does not retry authentication failures',async()=>{
+ let attempts=0;
+ const value=await translate(cfg,'Hello',async()=>{
+  attempts++;if(attempts===1)return Response.json({error:'busy'},{status:503});
+  return Response.json([{translations:[{to:'zh-Hans',text:'你好'}]}]);
+ });
+ assert.equal(value.text,'你好');assert.equal(attempts,2);
+ attempts=0;await assert.rejects(translate(cfg,'Hello',async()=>{attempts++;return Response.json({error:'unauthorized'},{status:401});}),/请求失败/);assert.equal(attempts,1);
+});
+
+test('turning translation off while a request is in flight discards the result',async()=>{
+ const clock=1800000000000;let active={enabled:true,key:'secret',region:'eastasia',enabledAt:clock-1},resolveFetch;
+ const settings={kind:'native',enabled:false,phone:'12345'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>active,translationFetchImpl:async()=>new Promise(resolve=>{resolveFetch=resolve;})});
+ try{
+  s.enqueue([{id:'disable-midflight',from:'254700000009',name:'Customer',text:'Hello',timestamp:clock}]);
+  for(let i=0;i<50&&!resolveFetch;i++)await new Promise(r=>setImmediate(r));
+  assert.equal(typeof resolveFetch,'function');
+  active={enabled:false,key:'secret',region:'eastasia',enabledAt:0};
+  resolveFetch(Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:'你好'}]}]));
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  const row=s.conversation('254700000009').inbound[0];assert.equal(row.translation,'');assert.equal(row.translation_state,'disabled');
  }finally{s.close();}
 });
