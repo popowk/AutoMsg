@@ -37,7 +37,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
-  cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
+  cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}const key=networkKey();if(key==='[]'){const changed=!s.networkLost;s.networkLost=true;reconnect(id,s,epoch,5000);if(changed)onChange(id);return;}if(key!==null&&s.networkLost){s.networkLost=false;s.networkKey=key;s.attempts=0;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
  }
  function clearHandshake(s){cancel(s.handshake);s.handshake=null;}
  function release(s){cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
