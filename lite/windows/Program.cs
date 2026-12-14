@@ -40,13 +40,51 @@ static class Program
         return "\"" + value + "\"";
     }
 
+    static void CleanNodeEnvironment(ProcessStartInfo info) {
+        info.EnvironmentVariables.Remove("NODE_OPTIONS");
+        info.EnvironmentVariables.Remove("NODE_PATH");
+    }
+
+    // Do not search the current working directory or execute a shell.
+    internal static string SystemNode() {
+        var dirs = new System.Collections.Generic.List<string>();
+        string nvm = Environment.GetEnvironmentVariable("NVM_SYMLINK");
+        dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
+        if (!String.IsNullOrEmpty(nvm)) dirs.Add(nvm);
+        dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"));
+        dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "nodejs"));
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in dirs) {
+            try {
+                string dir = raw.Trim().Trim('"');
+                if (!Path.IsPathRooted(dir) || dir.Length < 3 || dir[1] != ':') continue;
+                string node = Path.GetFullPath(Path.Combine(dir, "node.exe"));
+                if (node.StartsWith(BasePath, StringComparison.OrdinalIgnoreCase) || !seen.Add(node) || !File.Exists(node)) continue;
+                var info = new ProcessStartInfo(node, "-e \"if(!['24','26'].includes(process.versions.node.split('.')[0])||process.arch!=='x64')process.exit(1);require('node:sqlite')\"") {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                CleanNodeEnvironment(info);
+                using (var p = Process.Start(info)) {
+                    p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                    if (!p.WaitForExit(3000)) { try { p.Kill(); } catch {} continue; }
+                    if (p.ExitCode == 0) return node;
+                }
+            } catch {}
+        }
+        throw new InvalidOperationException("未找到可用的 Node.js 24 或 26 (Windows x64)。请安装 Node.js 后重新打开 AutoMsg：https://nodejs.org/");
+    }
+
     internal static ProcessStartInfo HostInfo(string args) {
         string root = Path.Combine(BasePath, "resources");
-        return new ProcessStartInfo(Path.Combine(root, "node.exe"),
+        var info = new ProcessStartInfo(SystemNode(),
             Quote(Path.Combine(root, "app", "scripts", "lite-host.cjs")) + " " + args) {
             WorkingDirectory = Path.Combine(root, "app"), UseShellExecute = false,
             CreateNoWindow = true
         };
+        CleanNodeEnvironment(info);
+        return info;
     }
 
     internal static ProcessStartInfo ManagedInfo(int port) {
@@ -59,6 +97,17 @@ static class Program
 
     [STAThread]
     static int Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--verify-node-major") {
+            try {
+                var info = new ProcessStartInfo(SystemNode(), "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                CleanNodeEnvironment(info);
+                using (var p = Process.Start(info)) {
+                    string version = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit();
+                    return p.ExitCode == 0 && version.StartsWith("v" + args[1] + ".", StringComparison.Ordinal) ? 0 : 1;
+                }
+            } catch { return 1; }
+        }
         if (args.Length == 1 && args[0] == "--self-test") {
             try {
                 byte[] key = new byte[32]; using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(key);
@@ -122,13 +171,13 @@ sealed class TrayContext : ApplicationContext
             if (!p.Start()) throw new InvalidOperationException("服务启动失败");
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
             p.StandardInput.BaseStream.Write(key, 0, key.Length); p.StandardInput.BaseStream.Flush();
-        } catch {
+        } catch (Exception error) {
             status.Text = "启动失败";
             if (p != null) {
                 try { p.StandardInput.Close(); } catch {}
                 try { if (p.HasExited) { if (child == p) child = null; p.Dispose(); } } catch { if (child == p) child = null; p.Dispose(); }
             }
-            MessageBox.Show("无法启动 AutoMsg，请检查系统密钥及数据目录。", "AutoMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error is InvalidOperationException && error.Message.StartsWith("未找到可用的 Node.js 24", StringComparison.Ordinal) ? error.Message : "无法启动 AutoMsg，请检查系统密钥及数据目录。", "AutoMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
         } finally { if (key != null) Array.Clear(key, 0, key.Length); }
     }
 
