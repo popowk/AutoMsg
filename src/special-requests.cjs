@@ -37,21 +37,35 @@ const followup={
  bn:'আপনার প্রশ্নের জন্য ধন্যবাদ। আমরা বিস্তারিত যাচাই করে যত দ্রুত সম্ভব আপনাকে জানাব।',
  ne:'तपाईंको प्रश्नका लागि धन्यवाद। हामी विवरण जाँच गरी सकेसम्म छिटो जवाफ दिनेछौँ।'
 };
-// Anchored direct company-information requests, not a customer's own address
-// or shipping destination. Distinct language cues override ambiguous defaults.
+// General company-location questions are handled as local-distributor lookups.
+// Only an explicit headquarters question receives the verified Jinan address.
+const headquartersLocation=[
+ ['en',/^(?:where (?:is|are) (?:your )?(?:headquarters|head office|main office)(?: located)?|(?:your )?(?:headquarters|head office|main office) (?:address|location)|what is (?:your )?(?:headquarters|head office) address)$/iu],
+ ['zh',/^(?:请问|请提供|发一下)?(?:你们(?:的)?|贵公司|公司)?(?:中国)?(?:总部|总公司)(?:在哪里|哪儿|在哪|地址|位置|在什么地方)?$/u],
+ ['fr',/^(?:où (?:se trouve|est) votre siège social|adresse de votre siège social)$/iu],
+ ['es',/^(?:dónde está su sede central|dirección de su sede central)$/iu],
+ ['pt',/^(?:onde fica (?:a )?sua sede|endereço da sede)$/iu]
+];
 const location=[
- ['en',/^(?:(?:hi[ ,]+)?where (?:are you(?: located| based| from)?|is (?:your|the) (?:company|office|headquarters)(?: located)?|(?:do you|is jovision) (?:operate|located))|(?:your |company |office |headquarters )?(?:location|address)(?: please| pls)?|(?:what is|what's|please (?:send|share)|can you (?:send|share)) (?:me )?your (?:company |office )?(?:address|location)|which country (?:are you in|are you from)|which city (?:are you in|are you based in))$/iu],
- ['zh',/^(?:请问|请提供|发一下)?(?:你们(?:的)?(?:公司|总部)?|贵公司|公司|总部)(?:在|位于)?(?:哪里|哪儿|哪个国家|哪个城市|地址|位置)(?:呢|是哪里|是什么|是多少|吗)?$|^(?:公司地址|公司位置|总部地址|你们在哪|你们是哪里的)$/u],
- ['fr',/^(?:où (?:êtes-vous|se trouve votre (?:entreprise|siège))|votre adresse|adresse de votre entreprise)$/iu],
+ ['en',/^(?:(?:hi[ ,]+)?where (?:are you(?: located| based| from)?|is (?:your|the) (?:company|office)(?: located)?|(?:do you|is jovision) (?:operate|located))|(?:your |company |office )?(?:location|address)(?: please| pls)?|(?:what is|what's|please (?:send|share)|can you (?:send|share)) (?:me )?your (?:company |office )?(?:address|location)|which country (?:are you in|are you from)|which city (?:are you in|are you based in))$/iu],
+ ['zh',/^(?:请问|请提供|发一下)?(?:你们(?:的)?(?:公司)?|贵公司|公司)(?:在|位于)?(?:哪里|哪儿|哪个国家|哪个城市|地址|位置)(?:呢|是哪里|是什么|是多少|吗)?$|^(?:公司地址|公司位置|你们在哪|你们是哪里的)$/u],
+ ['fr',/^(?:où (?:êtes-vous|se trouve votre entreprise)|votre adresse|adresse de votre entreprise)$/iu],
  ['es',/^(?:dónde (?:están|está su empresa|se encuentra su empresa)|de dónde son|su dirección|dirección de la empresa)$/iu],
  ['pt',/^(?:onde (?:vocês ficam|fica a empresa|fica sua empresa|vocês estão)|qual é o endereço da empresa|seu endereço)$/iu],
  ['vi',/^(?:công ty (?:bạn |của bạn )?ở đâu|địa chỉ công ty|bạn ở đâu)$/iu],
  ['ms',/^(?:di mana (?:syarikat anda|anda berada)|alamat syarikat anda)$/iu],
  ['id',/^(?:di mana (?:perusahaan anda|lokasi anda)|alamat perusahaan(?: anda)?)$/iu],
- ['ar',/^(?:أين (?:تقع شركتكم|مقر شركتكم|أنتم)|ما هو عنوان شركتكم|عنوان الشركة)$/u],
+ ['ar',/^(?:أين (?:تقع شركتكم|أنتم)|ما هو عنوان شركتكم|عنوان الشركة)$/u],
  ['bn',/^(?:আপনাদের কোম্পানি কোথায়|আপনাদের ঠিকানা|কোম্পানির ঠিকানা)$/u],
  ['ne',/^(?:तपाईंको कम्पनी कहाँ छ|कम्पनीको ठेगाना|तपाईं कहाँ हुनुहुन्छ)$/u]
 ];
+function explicitLocation(raw){
+ const text=String(raw??'').normalize('NFKC').trim();
+ const en=text.match(/^(?:where (?:are you|is (?:your )?(?:company|office))(?: located| based)?|(?:(?:what is|what's) )?(?:your |company )?(?:address|location))\s+(?:in|at)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu);
+ if(en)return {lang:'en',place:en[1].trim().replace(/[.]+$/u,'')};
+ const zh=text.match(/^(?:请问)?(?:你们(?:的)?公司?|贵公司|公司)(?:在|位于)([\p{L}\p{M}]{2,30})(?:哪里|哪儿|地址|位置)[？?！!。.]?$/u);
+ return zh?{lang:'zh',place:zh[1]}:null;
+}
 const website=/^(?:website|web site|official website|(?:your|company) (?:website|web site)|(?:what is|what's|please (?:send|share)|can you (?:send|share)) (?:me )?your (?:official )?website|官网|公司官网|你们的官网|网站地址|site web|votre site web|sitio web|su sitio web|site oficial|situs web|laman web|trang web|الموقع الإلكتروني|ওয়েবসাইট|वेबसाइट)(?: please| pls)?$/iu;
 const technical=/^(?:(?:your )?(?:technical support|after.sales|service) (?:phone|number|contact|whatsapp)(?: number)?|(?:what is|what's|please (?:send|share)) (?:me )?your (?:technical support|service) (?:phone|number|contact|whatsapp)|技术支持(?:电话|联系方式|微信|whatsapp)|售后(?:电话|联系方式))(?: please)?$/iu;
 const topics=[
@@ -99,14 +113,33 @@ function localDealerRequest(raw,lang='en'){
  const place=en?.[1]?.trim().replace(/[.]+$/u,'')||'';
  return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place:/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city))$/iu.test(place)?'':place};
 }
-function dealerReply(lang,index){return (dealerCopy[lang]||dealerCopy.en)[index];}
+const dealerCountryCopy={
+ en:'Your WhatsApp number appears to be registered in {country}. Which city are you currently in? We will check for a suitable local distributor.',
+ zh:'您的 WhatsApp 号码归属地似乎是 {country}。请问您目前在哪个城市？我们会帮您确认当地代理商。',
+ ms:'Nombor WhatsApp anda kelihatan berdaftar di {country}. Di bandar manakah anda berada sekarang? Kami akan menyemak pengedar tempatan yang sesuai.',
+ id:'Nomor WhatsApp Anda tampaknya terdaftar di {country}. Anda berada di kota mana saat ini? Kami akan memeriksa distributor lokal yang sesuai.',
+ vi:'Số WhatsApp của bạn có vẻ được đăng ký tại {country}. Hiện bạn đang ở thành phố nào? Chúng tôi sẽ kiểm tra đại lý địa phương phù hợp.',
+ es:'Su número de WhatsApp parece estar registrado en {country}. ¿En qué ciudad se encuentra actualmente? Buscaremos un distribuidor local adecuado.',
+ fr:'Votre numéro WhatsApp semble être enregistré en {country}. Dans quelle ville vous trouvez-vous actuellement ? Nous vérifierons quel distributeur local peut vous aider.',
+ pt:'Seu número do WhatsApp parece estar registrado em {country}. Em qual cidade você está atualmente? Vamos verificar um distribuidor local adequado.',
+ ar:'يبدو أن رقم واتساب الخاص بك مسجل في {country}. في أي مدينة تقيم حاليًا؟ سنتحقق من الموزع المحلي المناسب.',
+ bn:'আপনার WhatsApp নম্বরটি {country}-এ নিবন্ধিত বলে মনে হচ্ছে। আপনি বর্তমানে কোন শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।',
+ ne:'तपाईंको WhatsApp नम्बर {country} मा दर्ता भएको देखिन्छ। तपाईं अहिले कुन सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक जाँच गर्नेछौँ।'
+};
+function dealerReply(lang,index,country=''){
+ if(index===1&&country)return (dealerCountryCopy[lang]||dealerCountryCopy.en).replace('{country}',String(country).slice(0,80));
+ return (dealerCopy[lang]||dealerCopy.en)[index];
+}
 function specialRequest(message,lang='en'){
  const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
  if(requestsEmail(raw))return {kind:'email',intent:'Email',reply:facts.email};
  if(website.test(t))return {kind:'website',intent:'Website',reply:facts.website};
  if(technical.test(t)&&!/微信/u.test(t))return {kind:'support_contact',intent:'Technical support contact',reply:'WhatsApp: '+facts.support};
- for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',reply:headquarters[code]||headquarters.en};
+ for(const [code,re] of headquartersLocation)if(re.test(t))return {kind:'headquarters',intent:'Headquarters',reply:headquarters[code]||headquarters.en};
+ const explicit=explicitLocation(raw);
+ if(explicit)return {kind:'location',intent:'Location',lang:explicit.lang,place:explicit.place};
+ for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
  const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.

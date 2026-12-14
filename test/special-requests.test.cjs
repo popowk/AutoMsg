@@ -5,7 +5,12 @@ const {compileRules,validateRules}=require('../src/rules.cjs'),{routeIntent}=req
 test('verified business details and uncertain special requests are distinguished',()=>{
  for(const t of ['Email ID','mail id','Share your email ID','email pls'])assert.equal(specialRequest(t)?.reply,'info@jovision.com',t);
  for(const t of ['Where are you located?','Company address','你们公司在哪里','Où êtes-vous','Dónde está su empresa','Công ty bạn ở đâu'])assert.equal(specialRequest(t)?.kind,'location',t);
- assert.match(specialRequest('Where are you located?').reply,/Jinan/);assert.equal(specialRequest('Where is your factory?').kind,'special_followup');assert.match(specialRequest('frais de livraison').reply,/vérifier/);
+ assert.equal(specialRequest('Where are you located?').reply,undefined);
+ assert.equal(specialRequest('Where are you located in Kenya?').place,'Kenya');
+ assert.equal(specialRequest('Where is your headquarters?').kind,'headquarters');
+ assert.match(specialRequest('Where is your headquarters?').reply,/Jinan/);
+ assert.equal(specialRequest('总部地址').kind,'headquarters');
+ assert.equal(specialRequest('Where is your factory?').kind,'special_followup');assert.match(specialRequest('frais de livraison').reply,/vérifier/);
  assert.equal(specialRequest('Your website?').reply,'https://www.jovisionsecurity.com');
  assert.match(specialRequest('technical support phone').reply,/136 9860 6826/);
  for(const t of ['What is your MOQ?','What does it cost to be one of your distributors?','Can you ship to Ghana?','What is the delivery time?','How much is the sample cost?','Payment terms','代理费用是多少','多久发货']){
@@ -13,15 +18,17 @@ test('verified business details and uncertain special requests are distinguished
  }
  for(const t of ['my email is abc@example.com','I want to buy cameras','Solar CCTV 20 pcs','What is the price?','Price list','Malaysia','camera not working','my address is Nairobi','I have stock'])assert.equal(specialRequest(t),null,t);
 });
-test('known FAQ preserves active purchase and commercial follow-up transfers to human without changing lead fields',async()=>{
+test('known FAQ preserves active purchase; company-location questions use customer location and hand off',async()=>{
  const clock=1800000000000,phone='123456789',calls=[],rules=validateRules([{id:'purchase',intent:'Purchase',priority:10,mode:'contains',keywords:['buy','price'],reply:'Thanks',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],completion:'Thank you',handoff:true}]);
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async(p,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  const push=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
  try{
-  await push('a','buy');await push('b','NVR');await push('c','Where are you located?');
-  assert.match(calls[2],/Jinan/);assert.equal(s.contactRow(phone).intent,'Purchase');assert.equal(s.contactRow(phone).paused,0);
-  await push('d','What are your payment terms?');assert.match(calls[3],/check the details/);assert.equal(s.contactRow(phone).intent,'Purchase');assert.equal(s.contactRow(phone).paused,1);assert.match(s.contactRow(phone).fields,/NVR/);
-  await push('e','20');assert.equal(calls.length,4);
+  await push('a','buy');await push('b','NVR');await push('c','Your email?');
+  assert.equal(calls[2],'info@jovision.com');assert.equal(s.contactRow(phone).paused,0);
+  await push('d','Where are you located?');
+  assert.match(calls[3],/country and city/i);assert.equal(s.contactRow(phone).intent,'Purchase');assert.equal(s.contactRow(phone).paused,1);
+  assert.match(s.contactRow(phone).fields,/NVR/);assert.match(s.contactRow(phone).fields,/Customer location request/);
+  await push('e','What are your payment terms?');assert.equal(calls.length,4);
  }finally{s.close();}
  const m=compileRules(rules),opts={clock,account:'12345',first:true};
  const active=routeIntent(m,'buy',opts).plan.state,faq=routeIntent(m,'Your email?',{...opts,state:active});
@@ -32,7 +39,12 @@ test('local distributor lookup uses supplied location or phone country without i
  const m=compileRules(validateRules([{id:'d',intent:'Distributor',priority:10,mode:'contains',keywords:['distributor','dealer'],reply:'What products are you interested in?'}])),opts={clock:1800000000000,account:'12345',first:true};
  const direct=routeIntent(m,'Do you have a local distributor in Kenya?',opts);assert.equal(direct.reason.kind,'local_dealer');assert.equal(direct.plan.handoff,true);assert.equal(direct.plan.fields[0].value,'Kenya');assert.match(direct.plan.reply,/check for a suitable distributor/);
  const ask=routeIntent(m,'Do you have a local distributor?',opts);assert.match(ask.plan.reply,/country and city/);assert.equal(ask.plan.handoff,false);
- const known=routeIntent(m,'Do you have a local distributor?',{...opts,phoneCountry:'Kenya'});assert.match(known.plan.reply,/Which city/);assert.equal(known.plan.state.phoneCountry,'Kenya');
+ const known=routeIntent(m,'Do you have a local distributor?',{...opts,phoneCountry:'Kenya'});assert.match(known.plan.reply,/Kenya/);assert.match(known.plan.reply,/Which city/);assert.equal(known.plan.state.phoneCountry,'Kenya');
+ const companyLocation=routeIntent(m,'Where are you located?',{...opts,phoneCountry:'Kenya'});assert.equal(companyLocation.reason.kind,'local_dealer');assert.match(companyLocation.plan.reply,/Kenya/);assert.equal(companyLocation.plan.state.phoneCountry,'Kenya');
+ const explicit=routeIntent(m,'Where are you located in Kenya?',opts);assert.equal(explicit.plan.handoff,true);assert.deepEqual(explicit.plan.fields,[{field:'Requested dealer location',value:'Kenya'}]);
+ const hq=routeIntent(m,'Where is your headquarters?',opts);assert.equal(hq.reason.kind,'headquarters');assert.match(hq.plan.reply,/Jinan/);
+ const afterAttachment=routeIntent(m,'Where are you located?',{...opts,state:{postAttachment:true,account:'12345',intent:'Purchase',lang:'en',expires:opts.clock+60000},phoneCountry:'Kenya'});
+ assert.match(afterAttachment.plan.reply,/Kenya/);assert.equal(afterAttachment.plan.handoff,true);assert.equal(afterAttachment.plan.mediaId,'');assert.equal(afterAttachment.plan.fields.at(-1).value,'Kenya');
  const faq=routeIntent(m,'Your email?',{...opts,state:known.plan.state});assert.deepEqual(faq.plan.state,known.plan.state);
  const answer=routeIntent(m,'Nairobi',{...opts,state:known.plan.state});assert.equal(answer.plan.handoff,true);assert.deepEqual(answer.plan.fields,[{field:'Requested dealer location',value:'Nairobi'},{field:'Phone country (unconfirmed)',value:'Kenya'}]);
  assert.equal(routeIntent(m,'I want to become a local distributor',opts).rule.id,'d');
