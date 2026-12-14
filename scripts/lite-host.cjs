@@ -48,7 +48,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 AutoMsg 更新配置');
  const readReleaseRows=createReleaseReader(fetchImpl);
- const release=claim(root),xrayRuntime=createXrayRuntime(path.join(root,'proxy-runtime'),{fetchImpl});let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
+ const release=claim(root),xrayRuntime=createXrayRuntime(path.join(root,'proxy-runtime'),{fetchImpl,getProxy:()=>service?.getProxy?.()||''});let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
  let update={state:trust?'初始化':'开发模式'};
  let recheckTimer=null;
  const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);clearTimeout(autoTimer);clearTimeout(recheckTimer);recheckTimer=null;restartTimer=null;autoTimer=null;};

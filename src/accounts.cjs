@@ -50,7 +50,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   async function performProbe(url){
     if(!url)return detectExit(fetchImpl||globalThis.fetch);
-    let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=await transportFactory(url);return await detectExit(t.fetch);}catch{return {ok:false};}finally{closeTransport(t);}
+    let t;try{if(!transportFactory)throw Error('当前基础版本不支持网络代理');t=await transportFactory(url);return await detectExit(t.fetch);}catch(e){return {ok:false,...(e?.code==='XRAY_RUNTIME_UNAVAILABLE'?{reason:'xray_runtime_unavailable'}:{})};}finally{closeTransport(t);}
   }
   async function proxyCheck(id){const p=profiles().find(p=>p.id===id);if(!p||!transportFactory)throw Error('代理不可用');return probe(p.url);}
   function networkValue(input,previous){
