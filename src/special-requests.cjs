@@ -40,8 +40,8 @@ const followup={
 // Anchored direct company-information requests, not a customer's own address
 // or shipping destination. Distinct language cues override ambiguous defaults.
 const location=[
- ['en',/^(?:(?:hi[ ,]+)?where (?:are you(?: located| based| from)?|is (?:your|the) (?:company|office|headquarters|factory)(?: located)?|(?:do you|is jovision) (?:operate|located))|(?:your |company |office |headquarters )?(?:location|address)(?: please| pls)?|(?:what is|what's|please (?:send|share)|can you (?:send|share)) (?:me )?your (?:company |office )?(?:address|location)|which country (?:are you in|are you from)|which city (?:are you in|are you based in))$/iu],
- ['zh',/^(?:请问|请提供|发一下)?(?:你们|贵公司|公司|总部)(?:在|位于)?(?:哪里|哪儿|哪个国家|哪个城市|地址|位置)(?:呢|是哪里|是什么|是多少|吗)?$|^(?:公司地址|公司位置|总部地址|你们在哪|你们是哪里的)$/u],
+ ['en',/^(?:(?:hi[ ,]+)?where (?:are you(?: located| based| from)?|is (?:your|the) (?:company|office|headquarters)(?: located)?|(?:do you|is jovision) (?:operate|located))|(?:your |company |office |headquarters )?(?:location|address)(?: please| pls)?|(?:what is|what's|please (?:send|share)|can you (?:send|share)) (?:me )?your (?:company |office )?(?:address|location)|which country (?:are you in|are you from)|which city (?:are you in|are you based in))$/iu],
+ ['zh',/^(?:请问|请提供|发一下)?(?:你们(?:的)?(?:公司|总部)?|贵公司|公司|总部)(?:在|位于)?(?:哪里|哪儿|哪个国家|哪个城市|地址|位置)(?:呢|是哪里|是什么|是多少|吗)?$|^(?:公司地址|公司位置|总部地址|你们在哪|你们是哪里的)$/u],
  ['fr',/^(?:où (?:êtes-vous|se trouve votre (?:entreprise|siège))|votre adresse|adresse de votre entreprise)$/iu],
  ['es',/^(?:dónde (?:están|está su empresa|se encuentra su empresa)|de dónde son|su dirección|dirección de la empresa)$/iu],
  ['pt',/^(?:onde (?:vocês ficam|fica a empresa|fica sua empresa|vocês estão)|qual é o endereço da empresa|seu endereço)$/iu],
@@ -57,7 +57,7 @@ const technical=/^(?:(?:your )?(?:technical support|after.sales|service) (?:phon
 const topics=[
  ['commercial',/\b(?:moq|minimum (?:order|quantity|purchase)|sample (?:price|cost|fee|policy|availability)|free samples?|payment (?:method|terms|conditions|options)|bank (?:account|details)|credit terms|discount (?:policy|rate)|dealer (?:fee|fees|requirements|policy|policies|terms)|distributor (?:fee|fees|requirements|policy|policies|terms)|exclusiv(?:e|ity)|warranty (?:period|terms|policy)|certifications?|ce certification|fcc certification|oem (?:cost|fee|moq)|price list)\b|起订量|最低订购量|样品(?:费用|价格|政策)|免费样品|付款方式|支付方式|付款条件|银行账户|代理(?:费用|政策|条件|要求)|独家代理|质保(?:多久|期限|政策)|认证证书|价格表/iu],
  ['logistics',/\b(?:shipping (?:cost|fee|fees|charges|time|method|options)|delivery (?:time|cost|fee|lead time|schedule)|lead time|in stock|stock availability|ready stock|freight|customs (?:duty|fees)|shipping to|ship to|deliver to|sample delivery)\b|运费|交货期|交期|发货时间|多久发货|多久到货|有现货|库存|能发到|可以发到|海关费用|到货时间/iu],
- ['local',/\b(?:local (?:dealer|distributor|agent|office|store|warehouse|service center)|(?:dealer|distributor|agent|office|store|warehouse|branch) (?:in|near) |(?:your|the) factory address|visit (?:your|the) (?:factory|office|company)|factory tour|(?:map|gps) (?:location|link))\b|当地(?:代理|经销商|门店|仓库|办事处)|附近(?:代理|门店)|(?:参观|拜访)(?:你们|贵公司|工厂|公司)|工厂地址|地图定位/iu],
+ ['local',/\b(?:local (?:dealer|distributor|agent|office|store|warehouse|service center)|(?:dealer|distributor|agent|office|store|warehouse|branch) (?:in|near) |(?:your|the) factory address|where is (?:your|the) factory|visit (?:your|the) (?:factory|office|company)|factory tour|(?:map|gps) (?:location|link))\b|当地(?:代理|经销商|门店|仓库|办事处)|附近(?:代理|门店)|(?:参观|拜访)(?:你们|贵公司|工厂|公司)|工厂地址|工厂在哪|工厂在哪里|地图定位|技术支持微信|微信号/iu],
  ['commercial',/^(?:quantidade mínima|pedido mínimo|formas? de pagamento|conditions de paiement|quantité minimale|cantidad mínima|formas? de pago|minimum order quantity|jumlah minimum|ขั้นต่ำ|số lượng tối thiểu|الحد الأدنى للطلب|طريقة الدفع|সর্বনিম্ন অর্ডার|न्यूनतम अर्डर)$/iu],
  ['logistics',/^(?:frais de livraison|délai de livraison|tiempo de entrega|costo de envío|coste de envío|prazo de entrega|frete|ongkos kirim|biaya pengiriman|kos penghantaran|phí vận chuyển|thời gian giao hàng|تكلفة الشحن|مدة التسليم|ডেলিভারি খরচ|ढुवानी खर्च)$/iu]
 ];
@@ -77,6 +77,8 @@ function specialRequest(message,lang='en'){
  // Avoid consuming a normal product/quantity answer mentioning a preference.
  const short=t.length<=80&&!/\b(?:pcs|units|pieces|nos)\b|\d+\s*台/iu.test(t);
  if(!question&&!short)return null;
- return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],reply:followup[lang]||followup.en,handoff:true};
+ const cues=[['fr',/frais de livraison|délai de livraison|conditions de paiement|quantité minimale/iu],['es',/tiempo de entrega|cost[eo] de envío|cantidad mínima|formas? de pago/iu],['pt',/prazo de entrega|frete|quantidade mínima|formas? de pagamento/iu],['vi',/phí vận chuyển|thời gian giao hàng|số lượng tối thiểu/iu],['ms',/kos penghantaran/iu],['id',/ongkos kirim|biaya pengiriman|jumlah minimum/iu]];
+ const answerLang=cues.find(([,re])=>re.test(t))?.[0]||lang;
+ return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],reply:followup[answerLang]||followup.en,handoff:true};
 }
 module.exports={specialRequest,requestsEmail};

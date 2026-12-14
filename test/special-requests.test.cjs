@@ -5,7 +5,7 @@ const {compileRules,validateRules}=require('../src/rules.cjs'),{routeIntent}=req
 test('verified business details and uncertain special requests are distinguished',()=>{
  for(const t of ['Email ID','mail id','Share your email ID','email pls'])assert.equal(specialRequest(t)?.reply,'info@jovision.com',t);
  for(const t of ['Where are you located?','Company address','你们公司在哪里','Où êtes-vous','Dónde está su empresa','Công ty bạn ở đâu'])assert.equal(specialRequest(t)?.kind,'location',t);
- assert.match(specialRequest('Where are you located?').reply,/Jinan/);
+ assert.match(specialRequest('Where are you located?').reply,/Jinan/);assert.equal(specialRequest('Where is your factory?').kind,'special_followup');assert.match(specialRequest('frais de livraison').reply,/vérifier/);
  assert.equal(specialRequest('Your website?').reply,'https://www.jovision.com/');
  assert.match(specialRequest('technical support phone').reply,/136 9860 6826/);
  for(const t of ['What is your MOQ?','Do you have a local distributor in Kenya?','Can you ship to Ghana?','What is the delivery time?','How much is the sample cost?','Payment terms','代理费用是多少','多久发货']){

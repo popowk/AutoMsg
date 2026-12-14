@@ -461,7 +461,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const commitPlan=()=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
-          if(plan.sideReply){if(plan.handoff){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}return;}
+          if(plan.sideReply){if(plan.handoff){statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent=''").run(rule.intent,m.phone);pauseContact.run(1,m.phone);clearFlow.run(m.phone);}return;}
           if(plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
