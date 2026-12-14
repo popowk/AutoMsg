@@ -85,7 +85,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    if(result.state==='staged'){
     staged=result;
     update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
-   }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'需要完整 AutoMsg 安装包':'热更新不可用',version:result.version};}
+   }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'新版本需要完整安装包':result.state==='newer_failed'?'新版下载失败，请重新检查':'热更新不可用',version:result.version,cachedVersion:result.cachedVersion,channel,fullRequired:result.state==='full_required',retryRequired:result.state==='newer_failed'};}
   }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
   finally{busy=false;queueAutomatic(staged?2000:30000);if(recheck&&!stopped){clearTimeout(recheckTimer);recheckTimer=setTimeout(()=>{recheckTimer=null;void check();},0);recheckTimer.unref?.();}}
   return update;

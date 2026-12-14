@@ -832,11 +832,12 @@ let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,
 function renderUpdate(version,update){
  const info=update||{};pendingUpdate=info.canApply?info.version||'':'';
  updateApplying=!!info.applying;
- $('update-live').textContent=(info.state||'')+(info.version?' · '+info.version:'');
+ $('update-live').textContent=(info.state||'')+(info.version?' · '+info.version:'')+(info.cachedVersion?'（旧缓存 '+info.cachedVersion+' 不会自动安装）':'');
  if(version)$('installed-version').textContent=version;
  $('apply-update').hidden=!pendingUpdate;$('apply-update-top').hidden=!pendingUpdate;
- $('update-banner').hidden=!pendingUpdate&&!updateApplying;
- $('update-banner').textContent=updateApplying?'正在安装，网页将自动刷新':pendingUpdate?'新版本 '+pendingUpdate:'';
+ $('update-banner').hidden=!pendingUpdate&&!updateApplying&&!info.fullRequired&&!info.retryRequired;
+ $('update-banner').textContent=updateApplying?'正在安装，网页将自动刷新':pendingUpdate?'新版本 '+pendingUpdate:info.fullRequired?'新版 '+info.version+' 需要完整安装包':info.retryRequired?'新版 '+info.version+' 下载失败，请重新检查':'';
+ if(info.fullRequired&&/^\d+\.\d+\.\d+$/.test(info.version||'')){const a=document.createElement('a');a.href='https://github.com/popowk/AutoMsg/releases/tag/v'+info.version+(info.channel==='stable'?'':'-preview');a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 下载完整安装包';$('update-banner').append(a);}
 }
 async function watchUpdate(){
  if(updateWatchBusy)return;

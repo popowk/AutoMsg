@@ -27,7 +27,7 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
  if(trust&&trust.target!=='lite')throw Error('Invalid update target');
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const stateFile=path.join(root,'state.json'),bundle=v=>path.join(root,v+'.bundle');
- let state={active:null,pending:null,trial:null,rejected:null,approved:null,digests:{}};
+ let state={active:null,pending:null,trial:null,rejected:null,approved:null,digests:{},blocked:null};
  try{state={...state,...JSON.parse(fs.readFileSync(stateFile,'utf8'))};}catch{}
  if(!state.digests||typeof state.digests!=='object'||Array.isArray(state.digests))state.digests={};
  for(const k of ['active','pending','trial','rejected','approved'])if(!version(state[k]))state[k]=null;
@@ -92,17 +92,20 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   if(!trust?.abi)return {state:'unconfigured'};
   const pending=load(state.pending),staged=pending&&compare(pending.version,current)>0&&(channel==='preview'||pending.channel==='stable')&&(!state.rejected||compare(pending.version,state.rejected)>0)?pending:null;
   const stagedResult=()=>({state:'staged',version:staged.version,channel:staged.channel});
+  const blocked=state.blocked&&version(state.blocked.version)&&compare(state.blocked.version,current)>0&&(channel==='preview'||state.blocked.channel==='stable')?state.blocked:null;
+  const blockedResult=b=>({state:b.state,version:b.version,...(staged?{cachedVersion:staged.version}:{})});
   if(state.pending&&!staged){clear(state.pending);state.pending=null;state.approved=null;save();}
   // An approved or trial runtime is immutable until the next boot resolves it.
   if(staged&&(state.approved===staged.version||state.trial===staged.version))return stagedResult();
   let rows;
   try{
    rows=await readRows();
-  }catch(e){if(staged)return stagedResult();throw e;}
+  }catch(e){if(blocked&&(!staged||compare(blocked.version,staged.version)>0))return blockedResult(blocked);if(staged)return stagedResult();throw e;}
   const options=rows.filter(r=>!r.draft&&(channel==='preview'||!r.prerelease)).map(r=>{const match=/^v(\d+\.\d+\.\d+)(-preview)?$/.exec(r.tag_name);return match&&Boolean(match[2])===Boolean(r.prerelease)?{v:match[1],tag:r.tag_name,channel:r.prerelease?'preview':'stable',assets:r.assets}:null;}).filter(Boolean).filter(r=>compare(r.v,current)>0&&(!state.rejected||compare(r.v,state.rejected)>0)).sort((a,b)=>compare(b.v,a.v));
-  const latest=options[0];if(staged&&(!latest||compare(latest.v,staged.version)<=0))return stagedResult();if(!latest)return {state:'current'};
+  const latest=options[0];if(staged&&(!latest||compare(latest.v,staged.version)<=0)){if(blocked&&compare(blocked.version,staged.version)>0)return blockedResult(blocked);return stagedResult();}if(!latest)return blocked?blockedResult(blocked):{state:'current'};
   // Keep a verified compatible pending package if the newer download fails.
-  const fullRequired=()=>staged?stagedResult():{state:'full_required',version:latest.v};
+  const markBlocked=kind=>{state.blocked={state:kind,version:latest.v,channel:latest.channel};save();return blockedResult(state.blocked);};
+  const fullRequired=()=>markBlocked('full_required');
   try{
   const asset=product+'-'+latest.v+'-hot.json';
   const record=latest.assets?.find(a=>a.name===asset&&a.state==='uploaded'&&a.size>0&&a.size<=MAX);
@@ -122,12 +125,12 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   }catch(e){lastError=e;}}
   if(!bytes)throw lastError||Error('Download failed');
   if(p.version!==latest.v||p.channel!==latest.channel||compare(p.version,current)<=0)throw Error('Update version/channel mismatch');
-  atomic(bundle(p.version),bytes);const previous=state.pending;state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;save();
+  atomic(bundle(p.version),bytes);const previous=state.pending;state.digests[p.version]=record.digest;state.pending=p.version;state.approved=null;state.blocked=null;save();
   if(previous&&previous!==p.version){clear(previous);save();}
   return {state:'staged',version:p.version,channel:p.channel};
-  }catch(e){if(staged&&state.pending===staged.version)return stagedResult();throw e;}
+  }catch(e){if(staged&&state.pending===staged.version)return markBlocked('newer_failed');throw e;}
  }
- function approvePending(v,channel){const p=load(state.pending);if(!p||p.version!==v||!(channel==='preview'||p.channel==='stable'))return false;state.approved=v;save();return true;}
+ function approvePending(v,channel){const p=load(state.pending);if(!p||p.version!==v||!(channel==='preview'||p.channel==='stable')||state.blocked&&version(state.blocked.version)&&compare(state.blocked.version,v)>0&&(channel==='preview'||state.blocked.channel==='stable'))return false;state.approved=v;save();return true;}
  function cancelPending(){if(state.pending&&!state.trial){clear(state.pending);state.pending=null;state.approved=null;save();}}
  return {boot,healthy,check,approvePending,cancelPending,rejectBoot};
 }

@@ -115,7 +115,7 @@ test('unapproved pending update advances to newer release and keeps verified off
   assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');assert.equal(downloads,1);
   assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');assert.equal(downloads,1);
   offline=true;assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');offline=false;
-  v='0.1.3';bad=true;assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');
+  v='0.1.3';bad=true;const failed=await h.check('0.1.1','preview');assert.equal(failed.version,'0.1.3');assert.equal(failed.state,'newer_failed');assert.equal(failed.cachedVersion,'0.1.2');assert.equal(h.approvePending('0.1.2','preview'),false);
   assert.equal(fs.existsSync(path.join(root,'0.1.2.bundle')),true);
   bad=false;assert.equal((await h.check('0.1.1','preview')).version,'0.1.3');
   assert.equal(fs.existsSync(path.join(root,'0.1.2.bundle')),false);
@@ -187,4 +187,14 @@ test('identical concurrent update checks share one verified download',async()=>{
  const readRows=async()=>{metadata++;return [{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}];};
  const h=createHot({root,trust,installed:'0.1.1',readRows,fetchImpl:async()=>{downloads++;return new Response(bytes);},manual:true});
  try{const a=h.check('0.1.1','preview'),b=h.check('0.1.1','preview');assert.equal(a,b);assert.equal((await a).state,'staged');assert.equal(metadata,1);assert.equal(downloads,1);assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(downloads,1);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('a newer incompatible base blocks the older cached hot update instead of installing obsolete code',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-new-base-'));let v='0.1.2',offline=false;
+ const bytes=()=>v==='0.1.2'?pack(v):Buffer.from(JSON.stringify({...JSON.parse(pack(v)),abi:'different-base'}));
+ const options={root,trust,installed:'0.1.1',manual:true,readRows:async()=>{if(offline)throw Error('offline');return [{tag_name:'v'+v+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+v+'-hot.json',state:'uploaded',size:bytes().length,digest:digest(bytes())}]}];},fetchImpl:async()=>new Response(bytes())};
+ try{let h=createHot(options);assert.equal((await h.check('0.1.1','preview')).version,'0.1.2');v='0.1.3';
+ const r=await h.check('0.1.1','preview');assert.deepEqual(r,{state:'full_required',version:'0.1.3',cachedVersion:'0.1.2'});assert.equal(h.approvePending('0.1.2','preview'),false);
+ h=createHot(options);offline=true;assert.deepEqual(await h.check('0.1.1','preview'),r);assert.equal(h.approvePending('0.1.2','preview'),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
