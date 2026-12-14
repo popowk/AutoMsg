@@ -145,7 +145,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function ensureTranslation(id){
     if(translationFlight.has(id))return translationFlight.get(id);
     const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,ingested_at,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
-    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||row.ingested_at<enabledAt||!['','pending'].includes(row.translation_state))return Promise.resolve();
+    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.received<enabledAt||row.ingested_at<enabledAt||!['','pending'].includes(row.translation_state))return Promise.resolve();
     if(translationFlight.size>=120){statement(db,"UPDATE messages SET translation_state='pending' WHERE id=? AND translation_state=''").run(id);return Promise.resolve();}
     statement(db,"UPDATE messages SET translation_state='pending' WHERE id=?").run(id);
     const task=(async()=>{
@@ -162,7 +162,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function resumeTranslations(){
     const cfg=getTranslation(),enabledAt=Number(cfg?.enabledAt);
     if(!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||closed||isDraining())return;
-    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND state<>'history' AND received>=? AND ingested_at>=? ORDER BY received LIMIT 500").all(enabledAt,enabledAt);
+    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND received>=? AND ingested_at>=? ORDER BY received LIMIT 500").all(enabledAt,enabledAt);
     for(const row of rows){if(translationFlight.size>=120)break;if(!translationFlight.has(row.id))void ensureTranslation(row.id).catch(()=>{});}
   }
   const notificationTarget=s=>crypto.createHash('sha256').update(JSON.stringify([s.url,s.format,s.secret||''])).digest('hex');
@@ -297,7 +297,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     for(const phone of result.takeovers){burstWaits.delete(phone);replyWaitIds.delete(phone);}
     if(result.added||result.enriched)onChange();
     if(result.liveAdded)try{onInbound(result.liveAdded);}catch{}
-    if(getTranslation()?.enabled)for(const m of items)if(!m.history&&!m.outgoing)void ensureTranslation(m.id).catch(()=>{});
+    if(getTranslation()?.enabled)for(const m of items)if(!m.outgoing)void ensureTranslation(m.id).catch(()=>{});
     if(cacheRoot&&(result.added||result.enriched)){
       for(const m of items){
         if(!m.attachment||!['image','audio','video','sticker'].includes(mediaKind(m.attachment))||m.history&&now()-m.timestamp>86400000)continue;
