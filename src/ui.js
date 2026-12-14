@@ -492,7 +492,7 @@ async function loadConversation(older=false){
   await loadConversation();$('error').textContent='已确认 '+count+' 条发送记录';
  });
  // Read receipts are secondary: a failed acknowledgement must not hide a loaded conversation or block recovery.
- if(document.visibilityState==='visible'&&!document.querySelector('[data-panel="inbox"]').hidden&&stillCurrent()){const ids=data.inbound.filter(m=>m.unread).map(m=>m.id);if(ids.length)try{await api('read',{phone,ids},{},current);}catch{/* Leave unread rows for the next normal refresh. */}}
+ if(document.visibilityState==='visible'&&!document.querySelector('[data-panel="inbox"]').hidden&&stillCurrent()){const ids=data.inbound.filter(m=>m.unread).map(m=>m.id);if(ids.length)try{for(let i=0;i<ids.length&&stillCurrent();i+=200)await api('read',{phone,ids:ids.slice(i,i+200)},{},current);}catch{/* Leave unread rows for the next normal refresh. */}}
 }
 let searchTimer;
 $('customer-search').oninput=()=>{page=1;clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInbox().catch(()=>{}),250);};
