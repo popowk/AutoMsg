@@ -62,7 +62,10 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    const {state,saveCreds}=vault?createAuthStore(folder,lib,vault):await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const transport=await network(id);if(closed||s.epoch!==epoch){try{transport?.close();}catch{}return;}s.transport=transport;if(transport?.closed)throw Error('代理连接已关闭');
-   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:true,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
+   // Baileys on Node uses node:http/https for outgoing media. That API
+   // requires a Node Agent (addRequest), not an Undici Dispatcher (dispatch).
+   // Keep the Dispatcher separately for fetch-based download operations.
+   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:true,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.agent,options:{dispatcher:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    const current=()=>!closed&&s.epoch===epoch&&s.socket===socket;
@@ -181,10 +184,19 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,historySync:{...s.historySync,waiting:s.historyWaiting}};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
-  let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
+  let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text,mimetype:asset.mime}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
   const messageId=typeof s.lib?.generateMessageIDV2==='function'?s.lib.generateMessageIDV2(s.socket.user?.id):crypto.randomBytes(16).toString('hex').toUpperCase();
   const remember=value=>{if(!value)return;s.localIds.add(value);while(s.localIds.size>4096)s.localIds.delete(s.localIds.values().next().value);};remember(messageId);
-  s.busy++;try{const m=await s.socket.sendMessage(to,payload,{messageId});remember(m?.key?.id);if(m?.status===(s.lib?.proto?.WebMessageInfo?.Status?.ERROR??0))return {ok:false,error:asset?'平台拒绝发送附件':'平台拒绝发送消息',id:m?.key?.id||''};return {ok:true,id:m?.key?.id||''};}finally{s.busy--;}
+  s.busy++;try{
+   const m=await s.socket.sendMessage(to,payload,{messageId,...(asset?{mediaUploadTimeoutMs:60000}:{})});
+   remember(m?.key?.id);if(m?.status===(s.lib?.proto?.WebMessageInfo?.Status?.ERROR??0))return {ok:false,error:asset?'平台拒绝发送附件':'平台拒绝发送消息',id:m?.key?.id||''};return {ok:true,id:m?.key?.id||''};
+  }catch(e){
+   // This exact Baileys error is raised before the encrypted media message
+   // is relayed. It is safe to offer manual retry. Never retry an unknown
+   // send result or log the raw upload URL (it contains a media token).
+   if(asset&&/Media upload failed on all hosts/i.test(String(e?.message||'')))return {ok:false,error:'附件上传失败（WhatsApp 媒体服务器不可达或代理不兼容），请检查网络后补发'};
+   throw e;
+  }finally{s.busy--;}
  }
  async function read(id,phone,ids){
   const s=get(id),remoteJid=jid(phone);if(!remoteJid||!status(id).ok||typeof s.socket?.readMessages!=='function'||!Array.isArray(ids)||!ids.length)return false;

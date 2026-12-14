@@ -229,3 +229,16 @@ test('native PDF send passes document bytes and filename, and explicit rejection
  rejected=true;assert.deepEqual(await engine.send('12345','123456789','Catalogue',asset),{ok:false,error:'平台拒绝发送附件',id:'pdf-id'});
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native media sends use explicit MIME and upload timeout, classify pre-relay upload failures, and never auto-retry',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-media-diagnostics-')),ev=new EventEmitter(),calls=[];let failure='';
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},sendMessage:async(to,payload,options)=>{calls.push({to,payload,options});if(failure)throw Error(failure);return {key:{id:'sent'}};}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
+ try{
+  await engine.start('12345');ev.emit('connection.update',{connection:'open'});
+  const image={kind:'image',mime:'image/png',name:'test.png',data:Buffer.from('png')},pdf={kind:'document',mime:'application/pdf',name:'catalog.pdf',data:Buffer.from('%PDF-1.4')};
+  assert.equal((await engine.send('12345','123456789','',image)).ok,true);assert.equal(calls[0].payload.mimetype,'image/png');assert.equal(calls[0].options.mediaUploadTimeoutMs,60000);
+  failure='Media upload failed on all hosts';const r=await engine.send('12345','123456789','',pdf);assert.equal(r.ok,false);assert.match(r.error,/附件上传失败/);assert.equal(calls.length,2);
+  failure='Connection closed';await assert.rejects(engine.send('12345','123456789','',pdf),/Connection closed/);assert.equal(calls.length,3);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
