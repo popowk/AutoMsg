@@ -1,0 +1,70 @@
+'use strict';
+// Optional cloud classifier. It only returns an intent label, never a reply.
+// No customer identifiers or conversation history are included in the request.
+const {readBounded,discardBody}=require('./bounded-body.cjs');
+const URL='https://api.siliconflow.cn/v1/embeddings',MODEL='BAAI/bge-m3';
+const SAMPLES={
+ purchase:['I want to order cameras and need a quotation','采购摄像机，想了解价格和数量','Quiero comprar cámaras de vigilancia','Je souhaite acheter des caméras','আমি ক্যামেরা কিনতে চাই','म क्यामेरा किन्न चाहन्छु'],
+ distributor:['I want to become an authorized distributor','想成为品牌代理商','Quiero ser distribuidor autorizado','Je souhaite devenir distributeur','আমি পরিবেশক হতে চাই','म वितरक बन्न चाहन्छु'],
+ catalog:['Please send the product catalog or datasheet PDF','请发产品目录或规格书','Envíeme el catálogo de productos','Envoyez-moi la fiche technique','পণ্যের ক্যাটালগ পাঠান','उत्पादन सूची पठाउनुहोस्'],
+ technical:['Does the camera support ONVIF and what is the night vision range?','这款摄像机的分辨率、夜视距离是多少？','¿Cuál es la resolución y el alcance nocturno?','Quelle est la résolution de la caméra ?','নাইট ভিশনের দূরত্ব কত?','क्यामेराको रिजोलुसन कति छ?'],
+ human:['I need help with a broken camera, payment, delivery, a local dealer or other request','售后维修、付款、运费或找当地代理商','Necesito ayuda con la instalación, el pago o un distribuidor local','Je cherche un revendeur local ou une assistance après-vente','স্থানীয় ডিলার বা মেরামতের সাহায্য চাই','स्थानीय वितरक वा मर्मत सहायता चाहिन्छ']
+};
+const entries=Object.entries(SAMPLES).flatMap(([intent,samples])=>samples.map(text=>({intent,text})));
+function validateIntent(input,previous={}){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('意向识别配置无效');
+ if(input.clear===true)return {enabled:false,key:''};
+ const key=input.clearKey===true?'':String(input.key||previous.key||'').trim();
+ if(key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
+ const enabled=input.enabled===true;if(enabled&&!key)throw Error('启用前请填写识别接口及模型');
+ return {enabled,key};
+}
+function publicIntent(s){return {enabled:s?.enabled===true,hasKey:!!s?.key,model:MODEL};}
+function redact(text){
+ return String(text??'').normalize('NFKC').trim().slice(0,1000)
+ .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email]')
+ .replace(/https?:\/\/[^\s]+/gi,'[url]')
+ .replace(/(?:\+|00)?\d(?:[\s().-]*\d){6,}/g,'[number]');
+}
+function vector(v){
+ if(!Array.isArray(v)||v.length!==1024||v.some(n=>typeof n!=='number'||!Number.isFinite(n)))throw Error('意向向量格式无效');
+ const norm=Math.hypot(...v);if(!Number.isFinite(norm)||!norm)throw Error('意向向量格式无效');
+ return Float32Array.from(v,n=>n/norm);
+}
+function rank(query,reference){
+ const scores=new Map();
+ for(let i=0;i<entries.length;i++){
+  let score=0;for(let j=0;j<query.length;j++)score+=query[j]*reference[i][j];
+  const intent=entries[i].intent;scores.set(intent,Math.max(scores.get(intent)??-1,score));
+ }
+ const sorted=[...scores].sort((a,b)=>b[1]-a[1]),[intent,score]=sorted[0],margin=score-sorted[1][1];
+ // Conservative starting thresholds, not calibrated probabilities.
+ return score>=0.76&&margin>=0.10?{intent,score,margin}:null;
+}
+async function embed(key,input,fetchImpl){
+ const response=await fetchImpl(URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model:MODEL,input,encoding_format:'float'}),redirect:'error',signal:AbortSignal.timeout(8000)});
+ if(!response.ok||!response.body){await discardBody(response);throw Error('意向识别服务请求失败');}
+ const data=JSON.parse((await readBounded(response.body,2*1024*1024,'意向识别响应过大')).toString('utf8')).data;
+ if(!Array.isArray(data)||data.length!==input.length)throw Error('意向向量格式无效');
+ const result=new Array(input.length);
+ for(const item of data){if(!Number.isInteger(item.index)||item.index<0||item.index>=input.length||result[item.index])throw Error('意向向量格式无效');result[item.index]=vector(item.embedding);}
+ if(result.some(x=>!x))throw Error('意向向量格式无效');
+ return result;
+}
+// Reuse only the public sample vectors, not customer messages or vectors.
+let cached=null,loading=null;
+async function references(key,fetchImpl){
+ if(cached&&cached.fetchImpl===fetchImpl)return cached.vectors;
+ if(loading&&loading.fetchImpl===fetchImpl)return loading.promise;
+ const request={fetchImpl,promise:null};request.promise=embed(key,entries.map(x=>x.text),fetchImpl).then(vectors=>{cached={fetchImpl,vectors};return vectors;}).finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
+}
+async function classify(settings,text,fetchImpl=globalThis.fetch){
+ if(!settings?.enabled||!settings.key)return null;
+ const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
+ try{const reference=await references(settings.key,fetchImpl);const [query]=await embed(settings.key,[clean],fetchImpl);return rank(query,reference);}catch{return null;}
+}
+async function testIntent(settings,fetchImpl=globalThis.fetch){
+ const s=validateIntent({...settings,enabled:true}),start=Date.now();
+ await embed(s.key,['Public test: product catalog'],fetchImpl);return {ok:true,elapsedMs:Date.now()-start};
+}
+module.exports={validateIntent,publicIntent,redact,classify,testIntent,rank,vector,SAMPLES};
