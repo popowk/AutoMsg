@@ -197,3 +197,10 @@ test('catalogue configuration reuses account-local PDF attachments and chat imag
  assert.match(js,/history\.chatRows\?\.scope!==scope/);
  assert.match(css,/cursor:zoom-in/);
 });
+
+test('chat exposes bounded history expansion, device source labels and visible synchronization state',()=>{
+ assert.match(html,/id="load-older-chat"/);
+ assert.match(js,/historyLimit=Math.min\(1000,loadConversation.historyLimit\+200\)/);
+ assert.match(js,/手机 \/ 其他设备/);assert.match(js,/AutoMsg 自动回复/);assert.match(js,/同步历史中/);
+ assert.match(js,/oldTop\+history.scrollHeight-oldHeight/);
+});

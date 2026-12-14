@@ -207,3 +207,17 @@ test('linked-device manual follow-up allows old conversations but retains opt-ou
   assert.equal(calls,2);
  }finally{s.close();}
 });
+
+test('bounded history expansion includes older inbound and device records without exposing media envelopes',()=>{
+ const clock=1800000000000,phone='254712345678',other='254712345679';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[]});
+ try{
+  const items=Array.from({length:405},(_,i)=>({id:'history-'+i,from:phone,name:'Customer',text:'Message '+i,timestamp:clock-100000+i,history:true}));
+  s.enqueue(items);s.enqueue([{id:'other-history',from:other,name:'Other',text:'Private',timestamp:clock,history:true}]);
+  s.enqueue([{id:'device-doc',from:phone,name:'Customer',text:'Document',timestamp:clock-200000,history:true,outgoing:true,attachment:{kind:'document',name:'a.pdf',mime:'application/pdf',raw:'secret-envelope'}}]);
+  const recent=s.conversation(phone,true);assert.equal(recent.inbound.length,200);assert.equal(recent.moreHistory,true);
+  const expanded=s.conversation(phone,true,[],400);assert.equal(expanded.inbound.length,400);assert.equal(expanded.moreHistory,true);
+  const all=s.conversation(phone,true,[],600);assert.equal(all.inbound.length,405);assert.equal(all.moreHistory,false);assert.equal(all.inbound.at(-1).id,'history-0');assert.equal(all.outgoing.length,1);assert.ok(!JSON.stringify(all).includes('secret-envelope'));assert.ok(!JSON.stringify(all).includes('other-history'));
+  assert.equal(s.conversation(phone,true,[],999999).historyLimit,1000);assert.equal(s.conversation(phone,true,[],'bad').historyLimit,200);assert.equal(s.conversation(phone,true).inbound.length,200);
+ }finally{s.close();}
+});
