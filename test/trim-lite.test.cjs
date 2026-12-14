@@ -33,13 +33,13 @@ test('trim removes declaration-only assets from pinned runtime packages, not run
   const has=name=>fs.existsSync(path.join(root,'node_modules',name));
   put('lru-cache/package.json',JSON.stringify({name:'lru-cache',version:'11.6.0',exports:{'.':{types:'./dist/index.d.ts',default:'./dist/index.js'}}}));
   put('lru-cache/dist/index.d.ts','123');put('lru-cache/dist/index.d.ts.map','4567');put('lru-cache/dist/index.js','keep');
-  put('lru-cache/dist/index.js.map','keep');put('lru-cache/LICENSE.md','keep');put('lru-cache/node_modules/inner/index.d.ts','keep');
+  put('lru-cache/dist/index.js.map','debug map');put('lru-cache/LICENSE.md','keep');put('lru-cache/node_modules/inner/index.d.ts','keep');
   put('protococktail/package.json',JSON.stringify({name:'protococktail',version:'3.1058448691.0',main:'index.js'}));
   put('protococktail/index.d.mts','89');put('protococktail/schema.json','keep');put('protococktail/index.js','keep');
   put('protobufjs/package.json',JSON.stringify({name:'protobufjs',version:'7.6.7',main:'index.js'}));put('protobufjs/index.d.ts','keep');
-  assert.deepEqual(trim(root),{files:3,bytes:9});
-  for(const name of ['lru-cache/dist/index.d.ts','lru-cache/dist/index.d.ts.map','protococktail/index.d.mts'])assert.equal(has(name),false,name);
-  for(const name of ['lru-cache/dist/index.js','lru-cache/dist/index.js.map','lru-cache/LICENSE.md','lru-cache/node_modules/inner/index.d.ts','protococktail/schema.json','protococktail/index.js','protobufjs/index.d.ts'])assert.equal(has(name),true,name);
+  assert.deepEqual(trim(root),{files:4,bytes:18});
+  for(const name of ['lru-cache/dist/index.d.ts','lru-cache/dist/index.d.ts.map','lru-cache/dist/index.js.map','protococktail/index.d.mts'])assert.equal(has(name),false,name);
+  for(const name of ['lru-cache/dist/index.js','lru-cache/LICENSE.md','lru-cache/node_modules/inner/index.d.ts','protococktail/schema.json','protococktail/index.js','protobufjs/index.d.ts'])assert.equal(has(name),true,name);
   assert.deepEqual(trim(root),{files:0,bytes:0});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

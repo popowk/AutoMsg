@@ -1,11 +1,12 @@
 'use strict';
 // Loaded by the native base host; VLESS uses an isolated authenticated local bridge.
-const {HttpsProxyAgent}=require('https-proxy-agent'),{SocksProxyAgent}=require('socks-proxy-agent'),{ProxyAgent,fetch}=require('undici');
+// Do not load proxy dependencies for accounts using the system network.
 function standardTransport(value){
+ const {ProxyAgent,fetch}=require('undici');
  const u=new URL(value),socks=u.protocol.startsWith('socks5');
  const ws=new URL(u.href);if(socks)ws.protocol='socks5h:';
  const http=new URL(u.href);if(socks)http.protocol='socks5:';
- const agent=socks?new SocksProxyAgent(ws.href):new HttpsProxyAgent(ws.href);
+ const agent=socks?new (require('socks-proxy-agent').SocksProxyAgent)(ws.href):new (require('https-proxy-agent').HttpsProxyAgent)(ws.href);
  let dispatcher;
  try{dispatcher=new ProxyAgent(http.href);}catch(e){agent.destroy();throw e;}
  const transport={agent,dispatcher,closed:false,fetch:(url,opts={})=>{
