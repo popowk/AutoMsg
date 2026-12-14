@@ -1,0 +1,18 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {createXrayRuntime}=require('../src/xray-runtime.cjs');
+test('optional Xray is lazy, single-flight, verified, reusable across restart, and repairs corrupt cache',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-xray-cache-')),archive=Buffer.from('mock verified archive'),target={name:'xray.zip',binary:'xray',arch:'arm64',sha:crypto.createHash('sha256').update(archive).digest('hex')};
+ let downloads=0,extracts=0,bad=false;
+ const options={platform:'darwin',arch:'arm64',target,fetchImpl:async()=>{downloads++;return new Response(bad?Buffer.from('bad'):archive);},run:async(exe,args)=>{if(exe==='/usr/bin/ditto'){extracts++;fs.writeFileSync(path.join(args[3],'xray'),'binary');}return {stdout:'Xray version'};}};
+ try{let runtime=createXrayRuntime(root,options);assert.equal(downloads,0);const a=runtime.ensure(),b=runtime.ensure();assert.equal(a,b);const binary=await a;assert.equal(downloads,1);assert.equal(extracts,1);
+ runtime=createXrayRuntime(root,options);assert.equal(await runtime.ensure(),binary);assert.equal(downloads,1);
+ fs.writeFileSync(binary,'damaged binary');runtime=createXrayRuntime(root,options);bad=true;await assert.rejects(runtime.ensure(),/校验失败/);assert.equal(extracts,1);
+ bad=false;assert.equal(await runtime.ensure(),binary);assert.equal(downloads,3);assert.equal(extracts,2);
+ assert.equal(fs.readdirSync(root).some(x=>x.startsWith('.download-')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('standard proxies do not request the optional core',async()=>{
+ const {createTransport}=require('../src/proxy-transport.cjs');
+ const transport=await createTransport('http://127.0.0.1:7890',{xrayRuntime:{ensure(){throw Error('unexpected core download');}}});transport.close();
+});

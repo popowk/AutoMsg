@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cryp
 const {createServer}=require('../src/server.cjs');
 const {nativeLoader}=require('../src/engine-loader.cjs');
 const {createTransport}=require('../src/proxy-transport.cjs');
+const {createXrayRuntime}=require('../src/xray-runtime.cjs');
 const {createHot}=require('../src/hot-update.cjs');
 const {createReleaseReader}=require('../src/releases.cjs');
 const installed=require('../package.json').version;
@@ -47,7 +48,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 AutoMsg 更新配置');
  const readReleaseRows=createReleaseReader(fetchImpl);
- const release=claim(root);let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
+ const release=claim(root),xrayRuntime=createXrayRuntime(path.join(root,'proxy-runtime'),{fetchImpl});let service,key,hot,boot,closing,timer,restartTimer,autoTimer,staged,busy=false,stopped=false,updatesStarted=false;
  let update={state:trust?'初始化':'开发模式'};
  let recheckTimer=null;
  const cancelTimers=()=>{clearInterval(timer);clearInterval(restartTimer);clearTimeout(autoTimer);clearTimeout(recheckTimer);recheckTimer=null;restartTimer=null;autoTimer=null;};
@@ -121,7 +122,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    try{
     if(boot.trial)await loadNative();
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:createTransport,defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
+    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:value=>createTransport(value,{xrayRuntime}),defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;

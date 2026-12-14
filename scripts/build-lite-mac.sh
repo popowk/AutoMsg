@@ -21,7 +21,7 @@ fi
 node scripts/hot-package.cjs prepare lite
 cp -R src "$resources/app/src"
 cp scripts/lite-host.cjs "$resources/app/scripts/"
-node scripts/xray-release.cjs "$resources"
+node scripts/xray-release.cjs
 node scripts/lite-dependencies.cjs "$resources/app"
 (cd "$resources/app" && npm ci --omit=dev --no-audit --no-fund --prefer-offline)
 node scripts/trim-lite.cjs "$resources/app"
@@ -103,7 +103,7 @@ unpacked="$work/unpacked/AutoMsg Lite.app"
 codesign --verify --deep --strict --verbose=2 "$unpacked"
 test ! -e "$unpacked/Contents/Resources/node"
 "$unpacked/Contents/MacOS/AutoMsgLite" --self-test
-"$unpacked/Contents/Resources/xray" version
+test ! -e "$unpacked/Contents/Resources/xray"
 if [[ "$identity" != "-" ]]; then
   xcrun stapler validate "$unpacked"
   spctl --assess --type execute --verbose=2 "$unpacked"

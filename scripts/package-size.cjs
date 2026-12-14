@@ -26,6 +26,7 @@ function report(app){
  const resources=process.platform==='darwin'?path.join(app,'Contents','Resources'):path.join(app,'resources');
  if(!fs.existsSync(resources))throw Error('Packaged resources missing');
  if(['node','node.exe'].some(name=>fs.existsSync(path.join(resources,name))))throw Error('Node.js must not be bundled');
+ if(['xray','xray.exe'].some(name=>fs.existsSync(path.join(resources,name))))throw Error('Xray must not be bundled');
  const root=process.platform==='darwin'?path.join(app,'Contents'):app;
  const lines=['### AutoMsg package size ('+process.platform+'/'+process.arch+')','Total application: '+mib(size(app))+' MiB (logical file size; symlinks excluded)','','| Component | MiB |','| --- | ---: |'];
  for(const [name,n] of breakdown(root))lines.push('| '+name+' | '+mib(n)+' |');
