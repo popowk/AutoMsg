@@ -193,3 +193,18 @@ test('video transcription is opt-in and uses MP4 only with an explicitly enabled
   }finally{s.close();}
  }
 });
+
+test('Cloudflare native Whisper uses JSON base64, strict endpoint matching and no alternate provider',async()=>{
+ const model='@cf/openai/whisper-large-v3-turbo',url='https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/run/'+model,settings={enabled:true,url,model,key:'cf-token'};
+ assert.equal(validateSpeech(settings).url,url);
+ assert.throws(()=>validateSpeech({...settings,url:url.replace('api.cloudflare.com','fake.example')}));
+ assert.throws(()=>validateSpeech({...settings,model:'whisper-1'}));
+ assert.throws(()=>validateSpeech({...settings,key:''}));
+ const text=await transcribe(settings,audio,async(endpoint,opts)=>{
+  assert.equal(endpoint,url);assert.equal(opts.headers.Authorization,'Bearer cf-token');assert.equal(opts.headers['Content-Type'],'application/json');assert.equal(opts.redirect,'error');
+  const payload=JSON.parse(opts.body);assert.equal(Buffer.from(payload.audio,'base64').toString(),'test fixture');assert.equal(payload.task,'transcribe');assert.equal(payload.vad_filter,true);assert.equal(payload.condition_on_previous_text,false);
+  return Response.json({success:true,result:{text:'  नमस्ते  '}});
+ });assert.equal(text,'नमस्ते');
+ await assert.rejects(transcribe(settings,audio,async()=>Response.json({success:false,result:{text:'bad'}})),/响应格式/);
+ assert.equal((await testSpeech(settings,async()=>Response.json({success:true,result:{text:''}}))).ok,true);
+});
