@@ -453,7 +453,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         }
         let advertisement=false;
         try{advertisement=referral(JSON.parse(m.referral||'null'))?.type==='ad'||first&&referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
-        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:(()=>{const name=country(c.phone_number||c.phone).country;return name&&!name.startsWith('共享区号')?name:'';})()};
+        const phoneInfo=country(c.phone_number||c.phone);
+        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
         const route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a

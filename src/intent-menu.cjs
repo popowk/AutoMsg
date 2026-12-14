@@ -89,13 +89,15 @@ function postAttachmentState(rule,plan,account,lang,clock){
  if(!plan?.done||!plan.handoff||!plan.mediaId||plan.sideReply||!/^(?:purchase|distributor|oem\/odm|采购订购|采购询价|代理合作)$/iu.test(String(rule?.intent||'').trim()))return null;
  return {postAttachment:true,account,intent:rule.intent,lang:lang||'en',expires:clock+FOLLOWUP_MS};
 }
-function postAttachmentRoute(message,state,clock,lang,phoneCountry=''){
- const intent=state.intent||'Sales',rule={intent},special=specialRequest(message,lang);
+function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCountryCode=''){
+ const intent=state.intent||'Sales',rule={intent};
+ if(clock>=state.expires)return {rule,match:{intent,reply:''},plan:{reply:'',mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment',expired:true}};
+ const special=specialRequest(message,lang);
  if(special?.kind==='location'||special?.kind==='local_dealer'){
   const country=String(phoneCountry||'').trim().slice(0,80),fields=[{field:'Customer location request',value:'Check for a suitable local distributor'}];
   if(special.place)fields.unshift({field:'Requested dealer location',value:special.place});
   if(country)fields.push({field:'Phone country (unconfirmed)',value:country});
-  const reply=special.place?dealerReply(lang,2):dealerReply(lang,country?1:0,country);
+  const reply=special.place?dealerReply(lang,2):dealerReply(lang,country?1:0,country,phoneCountryCode);
   const localIntent='Local distributor inquiry';
   return {rule:{intent:localIntent},match:{intent:localIntent,reply},plan:{reply,mediaId:'',state:null,fields,done:true,handoff:true,sideReply:true,postAttachment:true,dealerLocation:true},reason:{kind:'post_attachment',followup:'local_dealer'}};
  }
@@ -104,11 +106,11 @@ function postAttachmentRoute(message,state,clock,lang,phoneCountry=''){
  const reply=clock>=state.expires?'':special&&!special.handoff&&['email','website','headquarters','support_contact'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
  return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry=''}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
- if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(message,state,clock,lang,phoneCountry);
+ if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(message,state,clock,lang,phoneCountry,phoneCountryCode);
  const special=specialRequest(message,lang);
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
@@ -116,13 +118,13 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(special.place)fields.push({field:'Requested dealer location',value:special.place});
   if(country)fields.push({field:'Phone country (unconfirmed)',value:country});
   if(special.place)return dealerPlan(dealerReply(replyLang,2),null,fields,true);
-  if(current)return dealerPlan(dealerReply(replyLang,country?1:0,country),null,[{field:'Customer location request',value:'Check for a suitable local distributor'},...fields],true);
-  return dealerPlan(dealerReply(replyLang,country?1:0,country),{localDealer:true,account,lang:replyLang,phoneCountry:country,expires:clock+30*60000});
+  if(current)return dealerPlan(dealerReply(replyLang,country?1:0,country,phoneCountryCode),null,[{field:'Customer location request',value:'Check for a suitable local distributor'},...fields],true);
+  return dealerPlan(dealerReply(replyLang,country?1:0,country,phoneCountryCode),{localDealer:true,account,lang:replyLang,phoneCountry:country,phoneCountryCode,expires:clock+30*60000});
  }
  if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
  if(valid&&state.localDealer){
   const value=String(message??'').trim();
-  if(isAcknowledgement(value)||isGreeting(value)||!value)return dealerPlan(dealerReply(state.lang||lang,state.phoneCountry?1:0,state.phoneCountry),state);
+  if(isAcknowledgement(value)||isGreeting(value)||!value)return dealerPlan(dealerReply(state.lang||lang,state.phoneCountry?1:0,state.phoneCountry,state.phoneCountryCode),state);
   if(!change&&!matcher.decide(message,clock).match&&!explicitProduct(message,true)&&!splitProductQuantity(message)&&value.length<=120&&!/[?？\r\n@]/u.test(value)&&/\p{L}/u.test(value)&&!/^(?:yes|no|ok|sure|not sure|unknown|不知道|不清楚)$/iu.test(value)){
    return dealerPlan(dealerReply(state.lang||lang,2),null,[{field:'Requested dealer location',value},...(state.phoneCountry?[{field:'Phone country (unconfirmed)',value:state.phoneCountry}]:[])],true);
   }
