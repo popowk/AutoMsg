@@ -136,6 +136,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const now=Date.now();
       for(const [key,expires] of sessions) if(expires<=now) sessions.delete(key);
       const authed=Boolean(sid && sessions.has(sid));
+      if(method==='GET'&&route==='/logo.png'){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache'});return res.end(require('./brand.cjs'));}
       if(method==='GET' && ['/', '/ui.js','/ui.css'].includes(route)) {
         const name=route==='/'?'index.html':route.slice(1);
         const type=route==='/'?'text/html':route.endsWith('.js')?'text/javascript':'text/css';

@@ -98,7 +98,7 @@ sealed class TrayContext : ApplicationContext
         open.Enabled = false; status.Enabled = false;
         menu.Items.Add(open); menu.Items.Add(status); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(quit);
         open.Click += delegate { OpenPanel(); }; quit.Click += delegate { Quit(); };
-        tray.Icon = SystemIcons.Application; tray.Text = "AutoMsg Lite"; tray.ContextMenuStrip = menu; tray.Visible = true;
+        tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application; tray.Text = "AutoMsg Lite"; tray.ContextMenuStrip = menu; tray.Visible = true;
         tray.DoubleClick += delegate { OpenPanel(); };
         dispatcher.BeginInvoke(new Action(StartHost));
     }

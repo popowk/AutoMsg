@@ -27,10 +27,20 @@ try {
 } finally { Pop-Location }
 node scripts/trim-lite.cjs (Join-Path $resources 'app')
 if ($LASTEXITCODE -ne 0) { throw 'Dependency resource trimming failed' }
+$logo = Join-Path $resources 'AutoMsg.png'
+node -e 'require("fs").writeFileSync(process.argv[1],require("./src/brand.cjs"))' $logo
+if ($LASTEXITCODE -ne 0) { throw 'Logo generation failed' }
+Add-Type -AssemblyName System.Drawing
+$iconFile = Join-Path $resources 'AutoMsg.ico'
+$bitmap = New-Object System.Drawing.Bitmap($logo)
+$small = New-Object System.Drawing.Bitmap($bitmap, 32, 32)
+$icon = [System.Drawing.Icon]::FromHandle($small.GetHicon())
+$stream = [System.IO.File]::Create($iconFile)
+try { $icon.Save($stream) } finally { $stream.Dispose(); $icon.Dispose(); $small.Dispose(); $bitmap.Dispose() }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path $csc)) { throw '.NET Framework compiler missing' }
 $exe = Join-Path $app 'AutoMsgLite.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll (Join-Path $root 'lite\windows\Program.cs')
+& $csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$iconFile" "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll (Join-Path $root 'lite\windows\Program.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Native Windows shell compilation failed' }
 $signed = $false
 if ($env:WIN_CSC_LINK) {
