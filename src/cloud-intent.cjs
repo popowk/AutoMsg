@@ -4,11 +4,11 @@
 const {readBounded,discardBody}=require('./bounded-body.cjs');
 const URL='https://api.siliconflow.cn/v1/embeddings',MODEL='BAAI/bge-m3';
 const SAMPLES={
- purchase:['I want to order cameras and need a quotation','采购摄像机，想了解价格和数量','Quiero comprar cámaras de vigilancia','Je souhaite acheter des caméras','আমি ক্যামেরা কিনতে চাই','म क्यामेरा किन्न चाहन्छु'],
- distributor:['I want to become an authorized distributor','想成为品牌代理商','Quiero ser distribuidor autorizado','Je souhaite devenir distributeur','আমি পরিবেশক হতে চাই','म वितरक बन्न चाहन्छु'],
- catalog:['Please send the product catalog or datasheet PDF','请发产品目录或规格书','Envíeme el catálogo de productos','Envoyez-moi la fiche technique','পণ্যের ক্যাটালগ পাঠান','उत्पादन सूची पठाउनुहोस्'],
- technical:['Does the camera support ONVIF and what is the night vision range?','这款摄像机的分辨率、夜视距离是多少？','¿Cuál es la resolución y el alcance nocturno?','Quelle est la résolution de la caméra ?','নাইট ভিশনের দূরত্ব কত?','क्यामेराको रिजोलुसन कति छ?'],
- human:['I need help with a broken camera, payment, delivery, a local dealer or other request','售后维修、付款、运费或找当地代理商','Necesito ayuda con la instalación, el pago o un distribuidor local','Je cherche un revendeur local ou une assistance après-vente','স্থানীয় ডিলার বা মেরামতের সাহায্য চাই','स्थानीय वितरक वा मर्मत सहायता चाहिन्छ']
+ purchase:['I want to order cameras and need a quotation','采购摄像机，想了解价格和数量','Quiero comprar cámaras de vigilancia','Je souhaite acheter des caméras','আমি ক্যামেরা কিনতে চাই','म क्यामेरा किन्न चाहन्छु','Saya mahu membeli kamera','Saya ingin membeli kamera','Tôi muốn mua camera','Quero comprar câmeras','أريد شراء كاميرات'],
+ distributor:['I want to become an authorized distributor','想成为品牌代理商','Quiero ser distribuidor autorizado','Je souhaite devenir distributeur','আমি পরিবেশক হতে চাই','म वितरक बन्न चाहन्छु','Saya mahu menjadi pengedar','Saya ingin menjadi distributor','Tôi muốn trở thành đại lý','Quero ser distribuidor','أريد أن أصبح موزعا'],
+ catalog:['Please send the product catalog or datasheet PDF','请发产品目录或规格书','Envíeme el catálogo de productos','Envoyez-moi la fiche technique','পণ্যের ক্যাটালগ পাঠান','उत्पादन सूची पठाउनुहोस्','Hantar katalog produk','Kirim katalog produk','Gửi danh mục sản phẩm','Envie o catálogo de produtos','أرسل كتالوج المنتجات'],
+ technical:['Does the camera support ONVIF and what is the night vision range?','这款摄像机的分辨率、夜视距离是多少？','¿Cuál es la resolución y el alcance nocturno?','Quelle est la résolution de la caméra ?','নাইট ভিশনের দূরত্ব কত?','क्यामेराको रिजोलुसन कति छ?','Berapakah jarak penglihatan malam?','Berapa resolusi kamera?','Độ phân giải camera bao nhiêu?','Qual é a resolução da câmera?','ما هي دقة الكاميرا؟'],
+ human:['I need help with a broken camera, payment, delivery, a local dealer or other request','售后维修、付款、运费或找当地代理商','Necesito ayuda con la instalación, el pago o un distribuidor local','Je cherche un revendeur local ou une assistance après-vente','স্থানীয় ডিলার বা মেরামতের সাহায্য চাই','स्थानीय वितरक वा मर्मत सहायता चाहिन्छ','Perlu bantuan penghantaran atau pembaikan','Butuh bantuan pembayaran atau perbaikan','Cần hỗ trợ bảo hành hoặc giao hàng','Preciso de assistência ou entrega','أحتاج مساعدة في الشحن أو الصيانة']
 };
 const entries=Object.entries(SAMPLES).flatMap(([intent,samples])=>samples.map(text=>({intent,text})));
 function validateIntent(input,previous={}){
@@ -48,7 +48,7 @@ async function embed(key,input,fetchImpl){
  if(!Array.isArray(data)||data.length!==input.length)throw Error('意向向量格式无效');
  const result=new Array(input.length);
  for(const item of data){if(!Number.isInteger(item.index)||item.index<0||item.index>=input.length||result[item.index])throw Error('意向向量格式无效');result[item.index]=vector(item.embedding);}
- if(result.some(x=>!x))throw Error('意向向量格式无效');
+ if(result.filter(Boolean).length!==input.length)throw Error('意向向量格式无效');
  return result;
 }
 // Reuse only the public sample vectors, not customer messages or vectors.
