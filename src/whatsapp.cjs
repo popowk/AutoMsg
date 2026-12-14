@@ -146,7 +146,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(translationFlight.has(id))return translationFlight.get(id);
     const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,ingested_at,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
     if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||row.ingested_at<enabledAt||!['','pending'].includes(row.translation_state))return Promise.resolve();
-    if(translationFlight.size>=120){statement(db,\"UPDATE messages SET translation_state='pending' WHERE id=? AND translation_state=''\").run(id);return Promise.resolve();}
+    if(translationFlight.size>=120){statement(db,"UPDATE messages SET translation_state='pending' WHERE id=? AND translation_state=''").run(id);return Promise.resolve();}
     statement(db,"UPDATE messages SET translation_state='pending' WHERE id=?").run(id);
     const task=(async()=>{
       let value=null;
