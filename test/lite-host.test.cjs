@@ -205,3 +205,13 @@ test('update download result is discarded when selected channel changes in fligh
  "let channel='preview',stopped=false,busy=false,restartTimer=null,update={},boot={version:'0.1.1'},staged=null,recheckTimer=null,cancelled=0,finish;const service={getChannel:()=>channel,getProxy:()=>''},hot={check:()=>new Promise(r=>finish=r),cancelPending:()=>cancelled++},queueAutomatic=()=>{};const setTimeout=()=>({unref(){}}),clearTimeout=()=>{};return {check,switchChannel:()=>channel='stable',resolve:()=>finish({state:'staged',channel:'preview',version:'0.1.2'}),cancelled:()=>cancelled,staged:()=>staged};");
  const h=create(),p=h.check();h.switchChannel();h.resolve();assert.match((await p).state,/重新检查/);assert.equal(h.cancelled(),1);assert.equal(h.staged(),null);
 });
+
+test('macOS menu bar displays only a transparent appearance-aware template glyph',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'../lite/macos/main.swift'),'utf8');
+ assert.match(source,/statusItem\(withLength: NSStatusItem\.squareLength\)/);
+ assert.match(source,/item\.button\?\.title = ""/);
+ assert.match(source,/item\.button\?\.image = menuBarIcon\(\)/);
+ assert.match(source,/item\.button\?\.imagePosition = \.imageOnly/);
+ assert.match(source,/image\.isTemplate = true/);
+ assert.doesNotMatch(source,/item\.button\?\.title = "AutoMsg"/);
+});
