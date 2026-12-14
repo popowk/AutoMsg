@@ -88,6 +88,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     if(!valid)json(res,401,{error:'密码错误'});return valid;
   }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
+  // Legacy enabled configs get a fresh watermark: never backfill old chats.
+  if(config.translation?.enabled===true&&(!Number.isSafeInteger(config.translation.enabledAt)||config.translation.enabledAt<0||config.translation.enabledAt>Date.now()+60000))save({...config,translation:{...config.translation,enabledAt:Date.now()}});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
@@ -287,7 +289,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
       if(method==='POST'&&route==='/api/translation'){
-        try{const next=validateTranslation(await body(req),config.translation||{});save({...config,translation:next});return ok(publicTranslation(next));}catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
+        try{
+          const previous=config.translation||{},next=validateTranslation(await body(req),previous);
+          next.enabledAt=next.enabled?(previous.enabled===true&&Number.isSafeInteger(previous.enabledAt)?previous.enabledAt:Date.now()):0;
+          save({...config,translation:next});return ok(publicTranslation(next));
+        }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
         try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await testTranslation(next));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
