@@ -481,7 +481,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // Identical configured questions may belong to different steps. A
         // valid continuation must advance, while invalid answers and
         // repeated standalone responses retain the ordinary cooldown.
-        const advancing=(route?.reason?.kind==='flow'||plan.done&&!!asset)&&!plan.invalid&&!plan.menu;
+        const advancing=route?.reason?.kind==='flow'&&!plan.invalid&&!plan.menu;
         if(!advancing&&!switching&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
         return (async()=>{
         set('sending',match.intent,reply);

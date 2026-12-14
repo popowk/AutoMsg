@@ -218,3 +218,14 @@ test('reconnect holds automatic reception briefly for history but leaves manual 
  const [id,task]=timers.entries().next().value;assert.equal(task.delay,5000);timers.delete(id);task.fn();assert.equal(engine.receptionReady('12345'),true);engine.stop('12345');assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('native PDF send passes document bytes and filename, and explicit rejection is not success',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-pdf-')),ev=new EventEmitter(),calls=[];let rejected=false;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},sendMessage:async(to,payload)=>{calls.push({to,payload});return {key:{id:'pdf-id'},status:rejected?0:1};}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});const data=Buffer.from('%PDF-1.4\ncatalogue'),asset={kind:'document',name:'Product Manual.pdf',mime:'application/pdf',data};
+ assert.deepEqual(await engine.send('12345','123456789','Catalogue',asset),{ok:true,id:'pdf-id'});
+ assert.equal(calls[0].payload.fileName,asset.name);assert.equal(calls[0].payload.mimetype,asset.mime);assert.deepEqual(calls[0].payload.document,data);assert.equal(calls[0].payload.caption,'Catalogue');
+ rejected=true;assert.deepEqual(await engine.send('12345','123456789','Catalogue',asset),{ok:false,error:'平台拒绝发送附件',id:'pdf-id'});
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
