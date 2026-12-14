@@ -70,8 +70,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='purchase_group'))db.exec("ALTER TABLE messages ADD COLUMN purchase_group TEXT NOT NULL DEFAULT ''");
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='reply_media_id'))db.exec("ALTER TABLE messages ADD COLUMN reply_media_id TEXT NOT NULL DEFAULT ''");
   const messageColumns=new Set(statement(db,'PRAGMA table_info(messages)').all().map(c=>c.name));
-  for(const column of ['translation','translation_language','translation_state'])if(!messageColumns.has(column))db.exec("ALTER TABLE messages ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
-  db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(received) WHERE translation_state='pending'");
+  for(const [column,type] of [['translation','TEXT NOT NULL DEFAULT \'\''],['translation_language','TEXT NOT NULL DEFAULT \'\''],['translation_state','TEXT NOT NULL DEFAULT \'\''],['ingested_at','INTEGER NOT NULL DEFAULT 0']])if(!messageColumns.has(column))db.exec('ALTER TABLE messages ADD COLUMN '+column+' '+type);
+  db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(ingested_at,received) WHERE translation_state='pending'");
 
   const saveReplyMedia=statement(db,'UPDATE messages SET reply_media_id=? WHERE id=?');
   const saveDecision=statement(db,'UPDATE messages SET decision_trace=? WHERE id=?');
@@ -144,8 +144,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   // Translation is display-only. Never rewrite body, intent, fields or reply.
   function ensureTranslation(id){
     if(translationFlight.has(id))return translationFlight.get(id);
-    const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
-    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||!['','pending'].includes(row.translation_state)||translationFlight.size>=120)return Promise.resolve();
+    const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,ingested_at,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
+    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||row.ingested_at<enabledAt||!['','pending'].includes(row.translation_state))return Promise.resolve();
+    if(translationFlight.size>=120){statement(db,\"UPDATE messages SET translation_state='pending' WHERE id=? AND translation_state=''\").run(id);return Promise.resolve();}
     statement(db,"UPDATE messages SET translation_state='pending' WHERE id=?").run(id);
     const task=(async()=>{
       let value=null;
@@ -155,14 +156,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(!stillCurrent)value=null;
       const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state='pending'").run(value?.text||'',value?.language||'',stillCurrent?(value?(value.text?'translated':'same_language'):'failed'):'disabled',id,row.body);
       if(changed.changes)onChange();
-    })().finally(()=>{translationFlight.delete(id);finish();});
+    })().finally(()=>{translationFlight.delete(id);if(!closed&&!isDraining())queueMicrotask(resumeTranslations);finish();});
     translationFlight.set(id,task);return task;
   }
   function resumeTranslations(){
     const cfg=getTranslation(),enabledAt=Number(cfg?.enabledAt);
     if(!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||closed||isDraining())return;
-    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND state<>'history' AND received>=? ORDER BY received LIMIT 120").all(enabledAt);
-    for(const row of rows)void ensureTranslation(row.id).catch(()=>{});
+    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND state<>'history' AND received>=? AND ingested_at>=? ORDER BY received LIMIT 500").all(enabledAt,enabledAt);
+    for(const row of rows){if(translationFlight.size>=120)break;if(!translationFlight.has(row.id))void ensureTranslation(row.id).catch(()=>{});}
   }
   const notificationTarget=s=>crypto.createHash('sha256').update(JSON.stringify([s.url,s.format,s.secret||''])).digest('hex');
   function armNotification(){
@@ -203,7 +204,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }finally{notifying=false;try{armNotification();}finally{finish();}}
   }
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=CASE WHEN excluded.updated>=contacts.updated THEN excluded.name ELSE contacts.name END,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
-  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral) VALUES(?,?,?,?,?,?,?,?,?)");
+  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
   const enrichContent=statement(db,"UPDATE messages SET body=CASE WHEN body='' THEN ? ELSE body END,attachment=CASE WHEN attachment='' THEN ? ELSE attachment END WHERE id=? AND phone=? AND ((body='' AND ?<>'') OR (attachment='' AND ?<>''))");
@@ -276,7 +277,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           continue;
         }
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
-        if(insert.run(m.id,m.from,name,captionText(m.text,m.attachment),m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta).changes){
+        const body=captionText(m.text,m.attachment),translationConfig=getTranslation(),translationEnabledAt=Number(translationConfig?.enabledAt),kind=m.attachment?mediaKind(m.attachment):'';
+        const translationPending=!!translationConfig?.enabled&&!m.history&&Number.isSafeInteger(translationEnabledAt)&&translationEnabledAt>0&&now()>=translationEnabledAt&&m.timestamp>=translationEnabledAt&&(!!body.trim()||kind==='audio'||kind==='video');
+        if(insert.run(m.id,m.from,name,body,m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta,translationPending?'pending':'',now()).changes){
           added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history){liveAdded++;if(notificationEnabled)queueNotification.run(m.id);}
         }else{
           // Fill only absent fields. Do not re-open processed messages,
