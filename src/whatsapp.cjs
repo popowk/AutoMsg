@@ -181,6 +181,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   db.exec("CREATE INDEX IF NOT EXISTS messages_remote ON messages(remote_id) WHERE remote_id<>''; CREATE INDEX IF NOT EXISTS outgoing_remote ON outgoing(remote_id) WHERE remote_id<>''");
   const externalOutgoing=statement(db,"INSERT OR IGNORE INTO outgoing(id,phone,body,created,state,remote_id,attachment) VALUES(?,?,?,?,?,?,?)");
   const knownOutbound=statement(db,"SELECT 1 FROM outgoing WHERE remote_id=? UNION ALL SELECT 1 FROM messages WHERE remote_id=? LIMIT 1");
+  const deviceEcho=statement(db,"SELECT o.phone,c.phone_number FROM outgoing o LEFT JOIN contacts c ON c.phone=o.phone WHERE o.remote_id=? AND o.state IN ('device_sent','device_history')");
+  const storedNumber=statement(db,"SELECT phone_number FROM contacts WHERE phone=?");
   const promoteDevice=statement(db,"UPDATE outgoing SET state='device_sent' WHERE remote_id=? AND phone=? AND state='device_history'");
   const relatedContacts=statement(db,"SELECT phone,name,paused,opted_out,automation_resumed_at FROM contacts WHERE phone=? OR (?<>'' AND (phone_number=? OR phone=?))");
   // Reconcile a human reply recovered from history only when there was
@@ -212,14 +214,23 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const result=transaction(db,()=>{
       let added=0,enriched=0,liveAdded=0;const takeovers=new Set();
       for(const m of items){
-        const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
+        const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from)||(m.outgoing?digits(storedNumber.get(m.from)?.phone_number):'');
         if(m.outgoing){
           if(!m.id)continue;
           if(knownOutbound.get(m.id,m.id)){
-            if(m.attachment)enriched+=Number(enrichDevice.run(JSON.stringify(m.attachment),m.id,m.from).changes);
-            // A history batch may be delivered before the matching realtime
-            // event. Upgrade that stored device message exactly once.
-            if(!m.history&&promoteDevice.run(m.id,m.from).changes){enriched++;deviceTakeover(m,phone,takeovers);}
+            // A history batch and its realtime echo may use different routing
+            // addresses. Only reconcile an exact, known number mapping; retain
+            // the original conversation and never treat an automated echo as human.
+            const canonical=phone;
+            const echoes=deviceEcho.all(m.id);
+            for(const echo of echoes){
+              const original=digits(echo.phone)||digits(echo.phone_number);
+              if(echo.phone!==m.from&&(!canonical||canonical!==original))continue;
+              if(m.attachment)enriched+=Number(enrichDevice.run(JSON.stringify(m.attachment),m.id,echo.phone).changes);
+              if(!m.history&&promoteDevice.run(m.id,echo.phone).changes){
+                enriched++;deviceTakeover({...m,from:echo.phone},canonical||original,takeovers);
+              }
+            }
             continue;
           }
           const body=m.attachment?'[附件] '+String(m.attachment.name||'attachment').slice(0,120)+(m.text?'\n'+m.text:''):m.text;if(!body)continue;
