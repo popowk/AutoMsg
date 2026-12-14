@@ -11,3 +11,11 @@ test('local media cache is durable, scoped, path safe and bounded',()=>{
 test('inline media supports single byte ranges and rejects executable content types',()=>{
  assert.deepEqual(mediaRange('bytes=0-2',10),{start:0,end:2});assert.deepEqual(mediaRange('bytes=-3',10),{start:7,end:9});assert.deepEqual(mediaRange('bytes=3-',10),{start:3,end:9});assert.equal(mediaRange('bytes=10-',10),false);assert.equal(mediaRange('bytes=0-1,4-5',10),false);assert.equal(inlineTypes.has('text/html'),false);assert.equal(inlineTypes.has('image/svg+xml'),false);
 });
+
+test('cache size limit removes oldest copies without touching unrelated files',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-limit-'));
+ try{const cache=createChatCache(root,{limit:160}),asset={data:Buffer.alloc(55),mime:'image/png',name:'a'};
+ cache.put('media','old',asset);const file=fs.readdirSync(root).find(x=>x.endsWith('.cache'));fs.utimesSync(path.join(root,file),new Date(1000),new Date(1000));fs.writeFileSync(path.join(root,'keep.txt'),'untouched');
+ cache.put('media','new',asset);assert.equal(cache.get('media','old'),null);assert.ok(cache.get('media','new'));assert.equal(fs.readFileSync(path.join(root,'keep.txt'),'utf8'),'untouched');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

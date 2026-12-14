@@ -177,7 +177,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const saved=chatCache.get('avatar',phone);if(saved)return saved;
     const s=getSettings();if(closed||isDraining()||s?.archived||typeof s?.nativeAvatar!=='function'||!cacheRoot||avatarMiss.get(phone)>now())throw Error('头像不可用');
     if(avatarFlight.has(phone))return avatarFlight.get(phone);
-    if(avatarFlight.size>=24)throw Error('头像请求过多');
+    if(avatarFlight.size>=12)throw Error('头像请求过多');
     const job=avatarTail.then(async()=>{
       if(closed||isDraining()||getSettings()?.archived)throw Error('头像不可用');
       const url=new URL(await s.nativeAvatar(phone));
