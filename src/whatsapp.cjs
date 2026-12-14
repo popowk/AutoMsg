@@ -143,22 +143,24 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   // Translation is display-only. Never rewrite body, intent, fields or reply.
   function ensureTranslation(id){
     if(translationFlight.has(id))return translationFlight.get(id);
-    const cfg=getTranslation(),row=statement(db,'SELECT body,state,translation_state FROM messages WHERE id=?').get(id);
-    if(closed||isDraining()||!cfg?.enabled||!row?.body?.trim()||row.state==='history'||!['','pending'].includes(row.translation_state)||translationFlight.size>=120)return Promise.resolve();
+    const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
+    if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.state==='history'||row.received<enabledAt||!['','pending'].includes(row.translation_state)||translationFlight.size>=120)return Promise.resolve();
     statement(db,"UPDATE messages SET translation_state='pending' WHERE id=?").run(id);
     const task=(async()=>{
       let value=null;
       try{value=await translate(cfg,row.body,translationFetchImpl);}catch{}
       if(closed||isDraining())return;
-      if(getTranslation()!==cfg||getSettings()?.archived)value=null;
-      const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state='pending'").run(value?.text||'',value?.language||'',value?(value.text?'translated':'same_language'):'failed',id,row.body);
+      const current=getTranslation(),stillCurrent=current===cfg&&current?.enabled===true&&!getSettings()?.archived;
+      if(!stillCurrent)value=null;
+      const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state='pending'").run(value?.text||'',value?.language||'',stillCurrent?(value?(value.text?'translated':'same_language'):'failed'):'disabled',id,row.body);
       if(changed.changes)onChange();
     })().finally(()=>{translationFlight.delete(id);finish();});
     translationFlight.set(id,task);return task;
   }
   function resumeTranslations(){
-    if(!getTranslation()?.enabled||closed||isDraining())return;
-    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' LIMIT 120").all();
+    const cfg=getTranslation(),enabledAt=Number(cfg?.enabledAt);
+    if(!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||closed||isDraining())return;
+    const rows=statement(db,"SELECT id FROM messages WHERE translation_state='pending' AND body<>'' AND state<>'history' AND received>=? ORDER BY received LIMIT 120").all(enabledAt);
     for(const row of rows)void ensureTranslation(row.id).catch(()=>{});
   }
   const notificationTarget=s=>crypto.createHash('sha256').update(JSON.stringify([s.url,s.format,s.secret||''])).digest('hex');
