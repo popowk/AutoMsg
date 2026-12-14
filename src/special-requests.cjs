@@ -210,15 +210,17 @@ const sharedParameters=/(?:^|[^\p{L}\p{N}])(?:ONVIF|PoE|4G|Wi-?Fi|H\.?26[45]|IP6
 function technicalParameterRequest(raw,t,preferred){
  // Do not intercept direct orders, quote requests, or a negated specification request.
  if(/(?:\b(?:price|quote|quotation|buy|purchase|order|precio|devis|prix|pre[cç]o|harga|báo giá)\b|采购|订购|报价|询价|价格|多少钱|لا أريد|لا أحتاج|不需要|不要|无需|(?:^|\s)(?:no necesito|pas besoin de|não preciso de|tidak perlu|không cần)\s)/iu.test(t)||/\b(?:i|we)\s+(?:need|want|have)\b/iu.test(t)&&!/[?？؟]/u.test(raw))return null;
+ // Explicit sales language and unit counts take precedence even if a
+ // customer includes a technical question in the same purchase request.
+ if(/(?:\b(?:comprar|compra|acheter|achat|beli|membeli|pembelian|sebut harga|cotiza(?:ci[oó]n|r)|or[cç]amento|commander|pedido)\b|mua hàng|đặt hàng|muốn mua|nak beli|شراء|طلب شراء|عرض سعر|কিনতে চাই|ক্রয়|अर्डर|खरिद|किन्न चाहन्छु|(?:需要|想要|要买|购买).{0,40}\d+\s*(?:台|个|套))/iu.test(t))return null;
+ if(/(?:^|[^\p{L}\p{N}])\d+\s*(?:pcs?|pieces?|units?|nos|unidades?|pi[eè]ces?|unit|buah|c[aá]i|chi[eế]c|台|个|套|قطعة|قطع|টি|वटा)(?=$|[^\p{L}\p{N}])/iu.test(t)&&!/(?:how many|combien|cu[aá]nt[oa]s?|berapa|多少|几路|几台)/iu.test(t))return null;
  const punct=/[?？؟¿]/u.test(raw);
  const shared=sharedParameters.test(t);
  const ordered=[...parameterQuestions].sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
- for(const [lang,question,feature] of ordered){
-  const specific=feature.test(t),asks=question.test(t);
-  if((specific&&(asks||punct))||(shared&&asks&&(punct||lang==='zh'))){
-   return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang,reply:followup[lang],handoff:true};
-  }
- }
+ // First prefer language-specific question words and features; only then
+ // fall back to punctuation or shared protocol acronyms.
+ const detected=ordered.find(([,question,feature])=>question.test(t)&&feature.test(t))||ordered.find(([,question])=>shared&&question.test(t))||ordered.find(([, ,feature])=>punct&&feature.test(t));
+ if(detected){const [lang]=detected;return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang,reply:followup[lang],handoff:true};}
  return null;
 }
 function specialRequest(message,lang='en'){
