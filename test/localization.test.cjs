@@ -151,3 +151,17 @@ test('ad clarification labels are localized even for custom rules without transl
  }
  const turns=require('../src/reception-tools.cjs').simulate([p,d],['Hi','2'],{advertisement:true});assert.equal(turns[0].reason.kind,'ad_choice');assert.equal(turns[1].intent,'My partner');
 });
+
+test('product-only requests bypass directory and keep the supplied product',()=>{
+ const rule={...raw,id:'p',intent:'Purchase',steps:[{field:'Product',question:'Product?',type:'text'},{field:'Quantity',question:'Quantity?',type:'number'},{field:'Country',question:'Country?',type:'text'}],locales:undefined};
+ const m=compileRules(validateRules([rule]));
+ const a=routeIntent(m,'Solar CCTV',{first:true,clock,account,phoneCountry:'尼泊尔'});
+ assert.equal(a.reason.kind,'product');assert.equal(a.plan.fields[0].value,'Solar CCTV');assert.equal(a.plan.state.index,1);
+ const b=routeIntent(m,'4',{state:a.plan.state,clock,account,phoneCountry:'尼泊尔'});assert.equal(b.plan.done,true);assert.equal(b.plan.fields.at(-1).value,'尼泊尔');
+ const c=routeIntent(m,'4',{state:a.plan.state,clock,account});assert.equal(c.plan.state.index,2);
+});
+test('legacy native captions and image types remain recognizable',()=>{
+ const {captionText,mediaKind,unwrapMessage}=require('../src/inbound-media.cjs');
+ const a={kind:'imageMessage',provider:'native',raw:JSON.stringify({message:{ephemeralMessage:{message:{imageMessage:{caption:'Here is my menu'}}}}})};
+ assert.equal(mediaKind(a),'image');assert.equal(captionText('',a),'Here is my menu');assert.equal(unwrapMessage({ephemeralMessage:{message:{viewOnceMessage:{message:{imageMessage:{}}}}}}),null);
+});

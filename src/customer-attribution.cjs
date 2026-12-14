@@ -31,7 +31,7 @@ function nativeReferral(content){
  for(const key of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage']){
   const context=content?.[key]?.contextInfo;if(!context)continue;
   const ad=context.externalAdReply||{};
-  const result=referral({...ad,ctwaClid:ad.ctwaClid||context.ctwaClid,ctwaPayload:ad.ctwaPayload||context.ctwaPayload});
+  const result=referral({...ad,ctwaClid:ad.ctwaClid||context.ctwaClid,ctwaPayload:ad.ctwaPayload||context.ctwaPayload||(/^(?:ctwa|click_to_whatsapp|ads|ad)$/i.test(String(context.entryPointConversionSource||context.conversionSource||''))?true:undefined)});
   if(result)return result;
  }
  return null;

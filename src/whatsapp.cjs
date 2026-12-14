@@ -13,7 +13,7 @@ const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody}=require('./inbound-media.cjs');
 const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
 const {number,lid}=require('./message-address.cjs');
-const {digits,referral,attribution}=require('./customer-attribution.cjs');
+const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
 const {createBackups}=require('./backup.cjs');
 const {createChatCache,inlineTypes}=require('./chat-cache.cjs');
@@ -186,7 +186,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       const mime=String(response.headers.get('content-type')||'').split(';')[0].toLowerCase();
       if(!response.ok||!response.body||!['image/jpeg','image/png','image/webp'].includes(mime)||Number(response.headers.get('content-length'))>512*1024){await discardBody(response);throw Error('头像不可用');}
       const value=await readAttachment(response.body,mime,'avatar',512*1024);chatCache.put('avatar',phone,value);return value;
-    }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+3600000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
+    }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
     avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
   }
   function recognizeVoice(asset,s,speech,phone,id){
@@ -306,14 +306,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(!last||now()-last>=86400000){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
-    const text=callReply(state&&state.account===s.phone&&now()<state.expires?state.lang||c.language:c.language);
+    const options={state,clock:now(),account:s.phone,previousLanguage:c.language};
+    const route=routeMedia(matcher(),options,'call'),text=route.plan.reply;
     return (async()=>{
       set('sending',text);
       try{
         const result=await deliver({settings:s,phone:m.phone,text,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
         if(result.cancelled)set('call_received');
         else if(!result.ok)set('failed',text,'','HTTP '+result.status);
-        else set(result.id?'sent':'uncertain',text,result.id||'');
+        else {if(result.id&&route.plan.state&&!state)saveFlow.run(m.phone,JSON.stringify(route.plan.state));set(result.id?'sent':'uncertain',text,result.id||'');}
       }catch{set('uncertain',text,'','请求中断，避免重复发送');}
     })();
   }
@@ -342,7 +343,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         }
         let advertisement=false;
         try{advertisement=referral(JSON.parse(m.referral||'null'))?.type==='ad'||first&&referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
-        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement};
+        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:(()=>{const name=country(c.phone_number||c.phone).country;return name&&!name.startsWith('共享区号')?name:'';})()};
         const route=image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
