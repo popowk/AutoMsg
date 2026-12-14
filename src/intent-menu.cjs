@@ -23,14 +23,18 @@ function language(message,previous){
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  // Malay and Indonesian share many words; prefer distinctive cues and
  // retain the prior language on ambiguous shared vocabulary.
- if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng|đặt lại|mật khẩu|hủy liên kết|huỷ liên kết)(?=$|[^\p{L}])/u.test(input))return 'vi';
- if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej|kata laluan|set semula|nyahpaut)(?=$|[^\p{L}])/u.test(input))return 'ms';
- if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara|kata sandi|atur ulang|pengaturan ulang|putuskan tautan)(?=$|[^\p{L}])/u.test(input))return 'id';
- if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
- if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico|senha|resetar|redefinir|não funciona)(?=$|[^\p{L}])/u.test(input))return 'pt';
- if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique|mot de passe|réinitialiser|reinitialiser|désassocier|desassocier|dissocier|ne fonctionne pas)(?=$|[^\p{L}])/u.test(input))return 'fr';
- if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio|soporte técnico|contraseña|contrasena|restablecer|reiniciar|no funciona)(?=$|[^\p{L}])/u.test(input))return 'es';
+ if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng|mua hàng|danh mục(?: sản phẩm)?|đại lý|nhà phân phối|tài liệu kỹ thuật|bảng thông số|tờ rơi sản phẩm|đặt lại|mật khẩu|hủy liên kết|huỷ liên kết)(?=$|[^\p{L}])/u.test(input))return 'vi';
+ if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej|kata laluan|set semula|nyahpaut|nak beli|helaian data|spesifikasi teknikal)(?=$|[^\p{L}])/u.test(input))return 'ms';
+ if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara|kata sandi|atur ulang|pengaturan ulang|putuskan tautan|ingin membeli|pembelian|lembar data|spesifikasi teknis|distribusi)(?=$|[^\p{L}])/u.test(input))return 'id';
+ if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli|membeli|brosur)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
+ if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico|senha|resetar|redefinir|não funciona|garantia|catálogo de produtos|folheto|distribuição|revendedor)(?=$|[^\p{L}])/u.test(input))return 'pt';
+ if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique|mot de passe|réinitialiser|reinitialiser|désassocier|desassocier|dissocier|ne fonctionne pas|achat|acheter|revendeur|distributeur|catalogue (?:de )?produits|brochure produit|fiche technique|prix)(?=$|[^\p{L}])/u.test(input))return 'fr';
+ if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio|soporte técnico|contraseña|contrasena|restablecer|reiniciar|no funciona|garantía|precios|folleto|distribución)(?=$|[^\p{L}])/u.test(input))return 'es';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input)||/(?:^|[^\p{L}])(?:i (?:need|want|would like)|how much|please (?:send|quote|help|provide)|thank you|can you|could you|not working)(?=$|[^\p{L}])/u.test(input))return 'en';
+ // Shared short words cannot uniquely identify the language. Keep the
+ // customer's established language when compatible, otherwise use a stable fallback.
+ if(/(?:^|[^\p{L}])(?:catálogo|catalogo|comprar|compra|distribuidor|desvincular|ficha técnica|ficha tecnica)(?=$|[^\p{L}])/u.test(input))return ['es','pt'].includes(previous)?previous:'es';
+ if(/(?:^|[^\p{L}])garantie(?=$|[^\p{L}])/u.test(input))return previous&&Object.hasOwn(copy,previous)?previous:'fr';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function isGreeting(message){

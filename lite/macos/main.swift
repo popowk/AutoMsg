@@ -56,7 +56,7 @@ func launchHost(resources: URL, profile: URL, key: Data, port: Int, output: Pipe
     }
     return child
 }
-final // The menu bar needs a dedicated transparent template glyph, not the
+// The menu bar needs a dedicated transparent template glyph, not the
 // square launcher artwork. AppKit supplies the correct light/dark tint.
 func menuBarIcon() -> NSImage {
     let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
@@ -93,7 +93,7 @@ func menuBarIcon() -> NSImage {
     return image
 }
 
-class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var openItem: NSMenuItem!
     var stateItem: NSMenuItem!
