@@ -261,3 +261,12 @@ test('new identity statement prevents stale reuse throughout the current flow',(
  const b=advance(rule,a.state,'NVR',clock),c=reuseKnown(rule,advance(rule,b.state,'4',clock),known,clock,'4');
  assert.equal(c.done,false);assert.equal(c.reply,'Which country?');
 });
+
+test('greetings during active collection do not become customer answers',()=>{
+ const m=compileRules(rules),a=routeIntent(m,'buy',{first:true,clock,account});
+ for(const text of ['Hello','您好','Bonjour']){
+  const next=routeIntent(m,text,{state:a.plan.state,clock:clock+1,account});
+  assert.equal(next.rule.id,'purchase');assert.equal(next.plan.invalid,true);
+  assert.equal(next.plan.state.index,a.plan.state.index);assert.deepEqual(next.plan.fields,a.plan.fields);
+ }
+});

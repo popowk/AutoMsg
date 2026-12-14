@@ -25,7 +25,7 @@ func masterKey(profile: URL) throws -> Data {
     // Never silently replace a lost key for an existing profile.
     if FileManager.default.fileExists(atPath: profile.path) {
         let entries = try FileManager.default.contentsOfDirectory(atPath: profile.path)
-        guard entries.isEmpty else { throw LiteError(text: "已有 Lite 数据但钥匙串密钥缺失，请先恢复密钥") }
+        guard entries.isEmpty else { throw LiteError(text: "已有 AutoMsg 数据但钥匙串密钥缺失，请先恢复密钥") }
     }
     var key = Data(count: 32)
     let randomStatus = key.withUnsafeMutableBytes { buffer in SecRandomCopyBytes(kSecRandomDefault, 32, buffer.baseAddress!) }
@@ -146,7 +146,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if !process.isRunning { finished(process) }
         } catch {
             stateItem.title = "启动失败"
-            let alert = NSAlert(); alert.messageText = "AutoMsg Lite 无法启动"; alert.informativeText = error.localizedDescription
+            let alert = NSAlert(); alert.messageText = "AutoMsg 无法启动"; alert.informativeText = error.localizedDescription
             alert.runModal()
         }
     }

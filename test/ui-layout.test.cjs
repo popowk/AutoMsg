@@ -174,3 +174,14 @@ test('account workspace prioritizes session controls and separates maintenance f
  assert.match(css,/\.account-sidebar\{min-width:0/);
  assert.match(css,/\.managed-account-title strong\{min-width:0;overflow-wrap:anywhere\}/);
 });
+
+test('public brand is AutoMsg while legacy storage and update identifiers remain compatible',()=>{
+ const mac=fs.readFileSync(path.join(__dirname,'../lite/macos/main.swift'),'utf8'),win=fs.readFileSync(path.join(__dirname,'../lite/windows/Program.cs'),'utf8'),host=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8'),build=fs.readFileSync(path.join(__dirname,'../scripts/build-lite-mac.sh'),'utf8');
+ assert.match(read('index.html'),/<h1>AutoMsg<\/h1>/);
+ assert.match(mac,/appendingPathComponent\("AutoMsg Lite", isDirectory: true\)/);
+ assert.match(mac,/messageText = "AutoMsg 无法启动"/);
+ assert.match(win,/tray.Text = "AutoMsg"/);
+ assert.match(build,/<key>CFBundleDisplayName<\/key><string>AutoMsg<\/string>/);
+ assert.match(host,/需要完整 AutoMsg 安装包/);
+ assert.match(host,/\.automsg-lite-v1/);
+});

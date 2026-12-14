@@ -79,7 +79,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
- const continuation=current?advance(current,{...state,previousLang:state.lang,lang},message,clock):null;
+ const continuation=current?advance(current,{...state,previousLang:state.lang,lang},isGreeting(message)?'':message,clock):null;
  const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
@@ -88,7 +88,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  if(continuation){
   if(change?.text){
    const decision=matcher.decide(change.text,clock);
-   if(decision.match&&decision.match.id!==current.id)return choose(matcher.find(decision.match.id),{kind:'switch',from:current.intent,evidence:decision.evidence});
+   if(decision.match&&decision.match.id!==current.id)return choose(matcher.find(decision.match.id),{kind:'switch',from:current.intent,evidence:decision.evidence},change.text);
    // Do not consume an explicitly changed but ambiguous request as a field.
    // A normal "actually I need ..." product answer can still be valid.
    if(change.explicit||decision.candidates.length){
