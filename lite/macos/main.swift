@@ -50,10 +50,10 @@ func systemNode() throws -> URL {
     let env = nodeEnvironment()
     let home = fm.homeDirectoryForCurrentUser.path
     var candidates: [String] = []
-    if let bin = env["NVM_BIN"], bin.hasPrefix("/") { candidates.append(bin + "/node") }
     for dir in (env["PATH"] ?? "").split(separator: ":") where dir.hasPrefix("/") {
         candidates.append(String(dir) + "/node")
     }
+    if let bin = env["NVM_BIN"], bin.hasPrefix("/") { candidates.append(bin + "/node") }
     candidates += ["/opt/homebrew/bin/node", "/opt/homebrew/opt/node@26/bin/node", "/opt/homebrew/opt/node@24/bin/node",
                    "/usr/local/bin/node", "/usr/local/opt/node@26/bin/node", "/usr/local/opt/node@24/bin/node", "/usr/bin/node",
                    home + "/.volta/bin/node", home + "/.local/share/mise/shims/node",
@@ -66,7 +66,7 @@ func systemNode() throws -> URL {
             }
         }
     }
-    let bundled = Bundle.main.bundleURL.standardizedFileURL.path + "/"
+    let bundled = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path + "/"
     var seen = Set<String>()
     for path in candidates where seen.insert(path).inserted {
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
@@ -237,6 +237,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
 }
 
+if CommandLine.arguments.contains("--node-version") {
+    do {
+        let child = Process()
+        child.executableURL = try systemNode()
+        child.environment = nodeEnvironment()
+        child.arguments = ["--version"]
+        try child.run(); child.waitUntilExit(); exit(child.terminationStatus)
+    } catch { fputs(error.localizedDescription + "\n", stderr); exit(1) }
+}
 if CommandLine.arguments.contains("--self-test") {
     guard let resources = Bundle.main.resourceURL else { exit(1) }
     let child = Process()

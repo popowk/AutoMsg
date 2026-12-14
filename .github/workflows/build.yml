@@ -83,6 +83,7 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           archive="$(find dist-lite -maxdepth 1 -name '*-mac-arm64.zip' -print -quit)"
           ditto -x -k "$archive" "$work"
+          "$work/AutoMsg Lite.app/Contents/MacOS/AutoMsgLite" --node-version | grep -E '^v26\.'
           "$work/AutoMsg Lite.app/Contents/MacOS/AutoMsgLite" --self-test
       - uses: actions/upload-artifact@v4
         with:
@@ -138,7 +139,10 @@ jobs:
           try {
             $archive = Get-ChildItem dist-lite -Filter '*-win-x64.zip' | Select-Object -First 1
             Expand-Archive -LiteralPath $archive.FullName -DestinationPath $work
-            $p = Start-Process -FilePath (Join-Path $work 'AutoMsg Lite/AutoMsgLite.exe') -ArgumentList '--self-test' -Wait -PassThru
+            $exe = Join-Path $work 'AutoMsg Lite/AutoMsgLite.exe'
+            $p = Start-Process -FilePath $exe -ArgumentList '--verify-node-major 26' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw 'Launcher did not select Node.js 26' }
+            $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw 'Node.js 26 extracted package test failed' }
           } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4

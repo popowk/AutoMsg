@@ -49,8 +49,8 @@ static class Program
     internal static string SystemNode() {
         var dirs = new System.Collections.Generic.List<string>();
         string nvm = Environment.GetEnvironmentVariable("NVM_SYMLINK");
-        if (!String.IsNullOrEmpty(nvm)) dirs.Add(nvm);
         dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
+        if (!String.IsNullOrEmpty(nvm)) dirs.Add(nvm);
         dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"));
         dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "nodejs"));
         var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -97,6 +97,17 @@ static class Program
 
     [STAThread]
     static int Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--verify-node-major") {
+            try {
+                var info = new ProcessStartInfo(SystemNode(), "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                CleanNodeEnvironment(info);
+                using (var p = Process.Start(info)) {
+                    string version = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit();
+                    return p.ExitCode == 0 && version.StartsWith("v" + args[1] + ".", StringComparison.Ordinal) ? 0 : 1;
+                }
+            } catch { return 1; }
+        }
         if (args.Length == 1 && args[0] == "--self-test") {
             try {
                 byte[] key = new byte[32]; using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(key);

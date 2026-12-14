@@ -224,4 +224,5 @@ test('native launchers resolve installed Node 24 or 26 directly and release arch
  assert.doesNotMatch(mac,/child\.executableURL = resources\.appendingPathComponent\("node"\)/);
  assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.doesNotMatch(wb,/Copy-Item \(Get-Command node\.exe\)/);
  assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(wb,/Unexpected bundled Node.js in ZIP/);
+ assert.match(mac,/--node-version/);assert.match(win,/--verify-node-major/);
 });
