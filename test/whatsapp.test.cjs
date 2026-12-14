@@ -220,3 +220,15 @@ test('history echo using a verified alternate address upgrades the original devi
   clock+=1000;s.pause(phone,false);s.pause(alias,false);s.enqueue([{...sent,from:alias,history:false}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.contactRow(alias).paused,0);
  }finally{s.close();}
 });
+
+test('new live LID outgoing event without a phone field uses the stored verified mapping',()=>{
+ let clock=1800000000000;const phone='254712345678',alias='lid:123456789012345',other='254712345679';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[]});
+ try{
+  s.enqueue([{id:'known-alias',from:alias,phoneNumber:phone,name:'Customer',text:'Hello',timestamp:clock,history:true},{id:'known-phone',from:phone,name:'Customer',text:'Hello',timestamp:clock,history:true},{id:'unrelated-phone',from:other,name:'Other',text:'Hello',timestamp:clock,history:true}]);
+  clock+=1000;s.enqueue([{id:'lid-outgoing-no-number',from:alias,name:'Customer',text:'Manual reply',timestamp:clock,outgoing:true}]);
+  assert.equal(s.contactRow(alias).paused,1);assert.equal(s.contactRow(phone).paused,1);assert.equal(s.contactRow(other).paused,0);
+  assert.equal(s.conversation(alias).outgoing.length,1);assert.equal(s.conversation(phone).outgoing.length,0);
+  assert.equal(s.conversation(phone).customer.takeover_reason,'device');
+ }finally{s.close();}
+});
