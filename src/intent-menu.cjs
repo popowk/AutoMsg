@@ -75,9 +75,17 @@ function adGuide(rules,clock,account,lang,draft){
  const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
  return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
 }
+// Explicit requests for our contact address only; never interpret a
+// customer's own email, a quoted address, or unrelated email problems as a request.
+function requestsEmail(message){
+ const t=norm(message).replace(/[?!？。！.]+$/u,'').trim();
+ if(!t||t.length>180||t.includes('@')||/[\r\n]/.test(t))return false;
+ return /^(?:e-?mail(?: address)?(?: please)?|(?:your|company|sales|contact|official) e-?mail(?: address)?|(?:what(?: is|'s)|may i have|can i (?:have|get)|could i have|(?:please )?(?:send|share|provide|give)(?: me)?|(?:can|could) you (?:send|share|provide|give)(?: me)?|i (?:need|want)) (?:your |the |company |sales |contact |official )*e-?mail(?: address)?(?: please)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方|联系)?(?:邮箱|电子邮箱|电子邮件地址)(?:是多少|是什么|地址|吗)?|(?:votre |adresse )?(?:e-mail|email|courriel)(?: professionnel)?(?: s'il vous plaît)?|(?:quelle est |donnez-moi )votre adresse (?:e-mail|email|courriel)|(?:su |tu |el )?correo(?: electrónico)?(?: por favor)?|(?:cuál es|cual es) (?:su|tu) correo(?: electrónico)?|(?:seu |o )?e-mail(?: por favor)?|qual é o seu e-mail|(?:alamat )?emel(?: anda)?|(?:alamat )?email(?: anda| perusahaan)?|(?:cho tôi )?(?:địa chỉ )?email(?: của bạn)?|(?:البريد الإلكتروني|بريدكم الإلكتروني|ما هو بريدكم الإلكتروني)|(?:ইমেইল|ইমেল|আপনার ইমেইল|ইমেইল ঠিকানা)|(?:इमेल|ईमेल|तपाईंको इमेल|इमेल ठेगाना))$/iu.test(t);
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
+ if(requestsEmail(message)){const reply='info@jovision.com',rule={intent:'Email'};return {rule,match:{intent:rule.intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:!valid,handoff:false,menu:!!valid},reason:{kind:'email'}};}
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
  const continuation=current?advance(current,{...state,previousLang:state.lang,lang},isGreeting(message)?'':message,clock):null;
  const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
@@ -112,10 +120,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
  }
- const pair=splitProductQuantity(message);
- // A bare count is only a sales intent when the product itself is concrete;
- // keep resolution-only pairs such as "5 MP 4 nos" in the existing guide.
- if(purchaseRule&&(explicitProduct(message,true)||pair&&explicitProduct(pair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
+ const cataloguePair=splitProductQuantity(message);
+ if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
  // Ad entrants are sales leads, not automatically retail purchasers.
  // Honor explicit requests first. Only an unclear sales lead gets one
  // focused purchase/distributor question, not the full business menu.

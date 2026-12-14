@@ -185,3 +185,15 @@ test('public brand is AutoMsg while legacy storage and update identifiers remain
  assert.match(host,/需要完整 AutoMsg 安装包/);
  assert.match(host,/\.automsg-lite-v1/);
 });
+
+test('catalogue configuration reuses account-local PDF attachments and chat images support keyboard zoom',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ assert.match(html,/id="catalogue-config"/);assert.match(html,/id="catalogue-media"/);
+ assert.match(js,/r\.completionMediaId=id;else r\.mediaId=id/);
+ assert.match(js,/m\.mime==='application\/pdf'/);
+ assert.match(js,/isCurrent\(catalogueScope\)/);
+ assert.match(js,/media\.tabIndex=0/);assert.match(js,/previewFile\(url,a\.name/);
+ assert.match(js,/previous\?\.contactKey===key/);
+ assert.match(js,/history\.chatRows\?\.scope!==scope/);
+ assert.match(css,/cursor:zoom-in/);
+});
