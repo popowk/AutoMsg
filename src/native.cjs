@@ -62,7 +62,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    const {state,saveCreds}=vault?createAuthStore(folder,lib,vault):await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const transport=await network(id);if(closed||s.epoch!==epoch){try{transport?.close();}catch{}return;}s.transport=transport;if(transport?.closed)throw Error('代理连接已关闭');
-   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:false,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
+   const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:true,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.dispatcher,options:{dispatcher:transport.dispatcher,agent:transport.dispatcher}}:{})});
    s.socket=socket;
    socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    const current=()=>!closed&&s.epoch===epoch&&s.socket===socket;
@@ -123,15 +123,17 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg call reception failed');}
    });
    const recentAds=new Map();
-   socket.ev.on('messages.upsert',event=>{
-    if(closed||s.epoch!==epoch||event.type!=='notify')return;
+   function ingestMessages(messages,historical=false){
+    if(!current()||!Array.isArray(messages))return;
     const rows=[];
-    for(const msg of event.messages||[])try{
-      if(msg?.key?.fromMe===true){const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));if(from&&ad?.type==='ad'){if(recentAds.size>=500)recentAds.delete(recentAds.keys().next().value);recentAds.set(from,{ad,at:now()});}continue;}
-      const row=parse(msg,lib);if(!row)continue;const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}rows.push(row);
+    for(const msg of messages)try{
+      if(msg?.key?.fromMe===true){if(historical)continue;const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));if(from&&ad?.type==='ad'){if(recentAds.size>=500)recentAds.delete(recentAds.keys().next().value);recentAds.set(from,{ad,at:now()});}continue;}
+      const row=parse(msg,lib);if(!row)continue;if(historical){rows.push({...row,history:true});continue;}const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}rows.push(row);
     }catch{}
-    if(rows.length)try{onMessage(id,rows);void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
-   });
+    if(rows.length)try{for(let i=0;i<rows.length;i+=200)onMessage(id,rows.slice(i,i+200));void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from).slice(0,500)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
+   }
+   socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append');});
+   socket.ev.on('messaging-history.set',event=>ingestMessages(event?.messages,true));
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  // Called by the existing account monitor; no extra per-account timers.

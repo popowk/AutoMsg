@@ -89,3 +89,11 @@ test('first-contact burst prioritizes an explicit follow-up while retaining sepa
   assert.equal(calls.length,1);
  }finally{service.close();}
 });
+
+test('history sync is idempotent and never triggers old automatic replies or webhook notifications',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[];let inbound=0;
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],onInbound:n=>inbound+=n,fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ try{const msg={id:'old',from:phone,name:'Customer',text:'Price?',timestamp:clock-1000,history:true};service.enqueue([msg,msg]);await new Promise(r=>setImmediate(r));assert.equal(service.conversation(phone).inbound.length,1);assert.equal(service.conversation(phone).inbound[0].state,'history');assert.equal(service.conversation(phone).inbound[0].unread,0);assert.equal(calls.length,0);assert.equal(inbound,0);
+ service.enqueue([{...msg,id:'new',history:false,timestamp:clock}]);for(let i=0;i<20&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);assert.equal(inbound,1);
+ }finally{service.close();}
+});
