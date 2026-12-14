@@ -191,3 +191,15 @@ test('delayed live device message still interrupts pending automation without re
   ready=true;s.recover();for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,0);
  }finally{s.close();}
 });
+
+test('device takeover reason and timestamp survive repeated history and clear on explicit resume',()=>{
+ let clock=1800000000000;const phone='254712345678';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[]});
+ try{
+  const msg={id:'phone-takeover',from:phone,name:'Customer',text:'Manual',timestamp:clock,outgoing:true};
+  s.enqueue([msg]);let c=s.conversation(phone,true).customer;assert.equal(c.paused,1);assert.equal(c.takeover_reason,'device');assert.equal(c.takeover_at,clock);
+  clock+=1000;s.enqueue([{...msg,history:true}]);c=s.conversation(phone,true).customer;assert.equal(c.takeover_at,msg.timestamp);
+  s.pause(phone,false);c=s.conversation(phone,true).customer;assert.equal(c.paused,0);assert.equal(c.takeover_reason,'');assert.equal(c.takeover_at,0);
+  s.pause(phone,true);c=s.conversation(phone,true).customer;assert.equal(c.takeover_reason,'manual');assert.equal(c.takeover_at,clock);
+ }finally{s.close();}
+});
