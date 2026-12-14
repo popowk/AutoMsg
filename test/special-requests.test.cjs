@@ -8,10 +8,10 @@ test('verified business details and uncertain special requests are distinguished
  assert.match(specialRequest('Where are you located?').reply,/Jinan/);assert.equal(specialRequest('Where is your factory?').kind,'special_followup');assert.match(specialRequest('frais de livraison').reply,/vérifier/);
  assert.equal(specialRequest('Your website?').reply,'https://www.jovision.com/');
  assert.match(specialRequest('technical support phone').reply,/136 9860 6826/);
- for(const t of ['What is your MOQ?','Do you have a local distributor in Kenya?','Can you ship to Ghana?','What is the delivery time?','How much is the sample cost?','Payment terms','代理费用是多少','多久发货']){
+ for(const t of ['What is your MOQ?','What does it cost to be one of your distributors?','Do you have a local distributor in Kenya?','Can you ship to Ghana?','What is the delivery time?','How much is the sample cost?','Payment terms','代理费用是多少','多久发货']){
   const result=specialRequest(t,'en');assert.equal(result?.kind,'special_followup',t);assert.equal(result.handoff,true,t);assert.match(result.reply,/check the details/);
  }
- for(const t of ['my email is abc@example.com','I want to buy cameras','Solar CCTV 20 pcs','What is the price?','Malaysia','camera not working','my address is Nairobi','I have stock'])assert.equal(specialRequest(t),null,t);
+ for(const t of ['my email is abc@example.com','I want to buy cameras','Solar CCTV 20 pcs','What is the price?','Price list','Malaysia','camera not working','my address is Nairobi','I have stock'])assert.equal(specialRequest(t),null,t);
 });
 test('known FAQ preserves active purchase and commercial follow-up transfers to human without changing lead fields',async()=>{
  const clock=1800000000000,phone='123456789',calls=[],rules=validateRules([{id:'purchase',intent:'Purchase',priority:10,mode:'contains',keywords:['buy','price'],reply:'Thanks',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],completion:'Thank you',handoff:true}]);
