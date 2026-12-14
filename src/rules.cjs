@@ -7,29 +7,29 @@ function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().t
 // Intent aliases expand only keywords the administrator has actually configured.
 // Keep the vocabulary narrow: no generic product-to-intent assumptions.
 const groups=[
- ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce','harga','berapa harga','berapa harganya','berapa harga satu unit','giá bao nhiêu','giá bán','preço','quanto custa','combien ça coûte','بكم','السعر'],
- ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton','sebut harga','penawaran harga','báo giá','طلب عرض سعر','عرض سعر','cotação','orçamento'],
- ['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra'],
- ['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog','katalog','katalog produk','daftar produk','danh mục sản phẩm','danh mục','catalogue produits','catalogue de produits','catálogo de produtos','قائمة المنتجات'],
- ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商','pengedar','đại lý','nhà phân phối','distribuidor autorizado','موزع','وكيل','代理合作','代理','distribusi','đăng ký đại lý','devenir distributeur','distribuição','distribución'],
- ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发','borong','grosir','bán sỉ','bán buôn','atacado','جملة'],
- ['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修','jaminan','garansi','bảo hành','ضمان'],
- ['repair','repairs','repairing','reparación','reparacion','réparation','维修','pembaikan','perbaikan','sửa chữa','reparo','إصلاح'],
- ['support','technical support','customer support','technical assistance','售后','技术支持','sokongan teknikal','dukungan teknis','hỗ trợ kỹ thuật','soporte técnico','suporte técnico','assistance technique','دعم فني'],
- ['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用','tidak berfungsi','tak berfungsi','không hoạt động','não funciona','لا يعمل'],
- ["reset","factory reset","reset device","restablecer","reiniciar","réinitialiser","reinitialiser","redefinir","resetar","重置","恢复出厂设置","set semula","atur ulang","pengaturan ulang","đặt lại","khôi phục cài đặt gốc","إعادة ضبط","إعادة تعيين"],
- ["password","forgot password","contraseña","contrasena","mot de passe","senha","密码","忘记密码","kata laluan","kata sandi","mật khẩu","كلمة المرور"],
- ["unbind","unbinding","unlink device","desvincular","désassocier","desassocier","dissocier","解绑","解除绑定","nyahpaut","putuskan tautan","hủy liên kết","huỷ liên kết","فك الارتباط","إلغاء الربط"],
- ['brochure','brochures','产品手册','产品宣传册','brosur','broşür','tờ rơi sản phẩm','brochure produit','folleto','folleto de productos','folheto','folheto de produtos','كتيب المنتجات'],
- ['datasheet','data sheet','spec sheet','technical datasheet','规格书','技术参数','参数表','lembar data','helaian data','spesifikasi teknikal','spesifikasi teknis','bảng thông số','tài liệu kỹ thuật','fiche technique','ficha técnica','ficha tecnica','ورقة المواصفات','المواصفات الفنية'],
- ['camera','cameras','caméra','cámara','camara','摄像机','摄像头','kamera','máy ảnh','camera giám sát','كاميرا'],
- ['shipping','freight','delivery cost','shipping cost','运费','运输费用','kos penghantaran','ongkos kirim','biaya pengiriman','phí vận chuyển','frete','frais de livraison','تكلفة الشحن'],
+['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce','harga','berapa harga','berapa harganya','berapa harga satu unit','giá bao nhiêu','giá bán','preço','quanto custa','combien ça coûte','بكم','السعر',"দাম","মূল্য","কত দাম","দাম কত","मूल्य","कति पर्छ","दाम"],
+['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton','sebut harga','penawaran harga','báo giá','طلب عرض سعر','عرض سعر','cotação','orçamento',"মূল্য জানতে চাই","দরপত্র","মূল্যতালিকা","कोटेशन","मूल्य विवरण"],
+['buy','purchase','purchasing','want to buy','place an order','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra',"কিনতে চাই","ক্রয়","অর্ডার","खरिद","किन्न चाहन्छु","अर्डर"],
+['catalog','catalogue','catalogs','catalogues','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog','katalog','katalog produk','daftar produk','danh mục sản phẩm','danh mục','catalogue produits','catalogue de produits','catálogo de produtos','قائمة المنتجات',"ক্যাটালগ","পণ্যের তালিকা","क्याटलग","उत्पादन सूची"],
+['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','reseller','resellers','revendeur','经销商','代理商','pengedar','đại lý','nhà phân phối','distribuidor autorizado','موزع','وكيل','代理合作','代理','distribusi','đăng ký đại lý','devenir distributeur','distribuição','distribución',"ডিলার","পরিবেশক","ডিস্ট্রিবিউটর","ডিলারশিপ","डिलर","वितरक","डिलरशिप"],
+['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发','borong','grosir','bán sỉ','bán buôn','atacado','جملة',"পাইকারি","थोक"],
+['warranty','warranties','warrenty','garantía','garantia','garantie','质保','保修','jaminan','garansi','bảo hành','ضمان',"ওয়ারেন্টি","ওয়ারেন্টি","গ্যারান্টি","वारेन्टी","वारेन्टी अवधि","वारन्टी"],
+['repair','repairs','repairing','reparación','reparacion','réparation','维修','pembaikan','perbaikan','sửa chữa','reparo','إصلاح',"মেরামত","मर्मत"],
+['support','technical support','customer support','technical assistance','售后','技术支持','sokongan teknikal','dukungan teknis','hỗ trợ kỹ thuật','soporte técnico','suporte técnico','assistance technique','دعم فني',"প্রযুক্তিগত সহায়তা","টেকনিক্যাল সাপোর্ট","प्राविधिक सहायता","प्राविधिक सहयोग"],
+['broken','not working','does not work','doesn’t work',"doesn't work",'malfunction','no funciona','ne fonctionne pas','不工作','无法使用','tidak berfungsi','tak berfungsi','không hoạt động','não funciona','لا يعمل',"নষ্ট","কাজ করছে না","बिग्रिएको","काम गर्दैन"],
+["reset","factory reset","reset device","restablecer","reiniciar","réinitialiser","reinitialiser","redefinir","resetar","重置","恢复出厂设置","set semula","atur ulang","pengaturan ulang","đặt lại","khôi phục cài đặt gốc","إعادة ضبط","إعادة تعيين","রিসেট","রিসেট করুন","रिसेट","फ्याक्ट्री रिसेट"],
+["password","forgot password","contraseña","contrasena","mot de passe","senha","密码","忘记密码","kata laluan","kata sandi","mật khẩu","كلمة المرور","পাসওয়ার্ড","পাসওয়ার্ড","पासवर्ड"],
+["unbind","unbinding","unlink device","desvincular","désassocier","desassocier","dissocier","解绑","解除绑定","nyahpaut","putuskan tautan","hủy liên kết","huỷ liên kết","فك الارتباط","إلغاء الربط","আনবাইন্ড","লিঙ্ক বিচ্ছিন্ন","अनबाइन्ड","लिङ्क हटाउनुहोस्"],
+['brochure','brochures','产品手册','产品宣传册','brosur','broşür','tờ rơi sản phẩm','brochure produit','folleto','folleto de productos','folheto','folheto de produtos','كتيب المنتجات',"ব্রোশিওর","ब्रोसर"],
+['datasheet','data sheet','spec sheet','technical datasheet','规格书','技术参数','参数表','lembar data','helaian data','spesifikasi teknikal','spesifikasi teknis','bảng thông số','tài liệu kỹ thuật','fiche technique','ficha técnica','ficha tecnica','ورقة المواصفات','المواصفات الفنية',"স্পেসিফিকেশন","প্রযুক্তিগত তথ্য","प्राविधिक विवरण","स्पेसिफिकेसन"],
+['camera','cameras','caméra','cámara','camara','摄像机','摄像头','kamera','máy ảnh','camera giám sát','كاميرا',"ক্যামেরা","क्यामेरा"],
+['shipping','freight','delivery cost','shipping cost','运费','运输费用','kos penghantaran','ongkos kirim','biaya pengiriman','phí vận chuyển','frete','frais de livraison','تكلفة الشحن',"পরিবহন খরচ","ढुवानी खर्च"],
  ['oem','original equipment manufacturer','贴牌','代工'],
  ['odm','original design manufacturer','定制设计']
 ];
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
-const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{N}']+/gu,' ').trim();
-const wordTerm=s=>/^[\p{L}\p{N}'’]+(?:\s+[\p{L}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
+const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{M}\p{N}']+/gu,' ').trim();
+const wordTerm=s=>/^[\p{L}\p{M}\p{N}'’]+(?:\s+[\p{L}\p{M}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
 const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
 const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑)\s*$/;
 function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
@@ -42,6 +42,13 @@ function phrasePresent(input,{words,needle},negation=true){
   if(!negation||(!negativePrefix.test(prefix)&&!chineseNegative.test(prefix)))return true;
  }
  return false;
+}
+function adRole(rule){
+ if(rule.adRole)return rule.adRole==='none'?'':rule.adRole;
+ const name=normalize(rule.intent);
+ if(['purchase','sales','采购','采购询价','销售','询价'].includes(name))return 'purchase';
+ if(['distributor','dealer','partner','代理合作','代理商','经销商'].includes(name))return 'distributor';
+ return '';
 }
 function compileRules(rules=[]){
  const byId=new Map(rules.map(r=>[r.id,r])),ordered=rules.filter(r=>r.enabled!==false).sort((a,b)=>b.priority-a.priority);
@@ -83,7 +90,7 @@ function compileRules(rules=[]){
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
- return {match,direct,decide,find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
+ return {match,direct,decide,adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
 }
 function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {
@@ -102,6 +109,7 @@ function validateRules(rules) {
     if(typeof mediaId!=='string'||(mediaId&&!/^[0-9a-f-]{36}$/.test(mediaId))||(mediaId&&r.reply.length>1024))throw Error('附件说明最多 1024 字符');
     ids.add(r.id);
     const rule={...validateFlow(r),schedule:validateSchedule(r.schedule),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,menu:r.menu!==false,enabled:r.enabled !== false};
+    if(r.adRole!==undefined&&r.adRole!==''){if(!['none','purchase','distributor'].includes(r.adRole))throw Error('广告接待入口无效');rule.adRole=r.adRole;}
     const locales=validateLocales(r.locales,rule);if(locales)rule.locales=locales;
     for(const lang of languages){const first=start(rule,0,'validation',lang);if(first.mediaId&&first.reply.length>1024)throw Error('多语言首轮附件说明超过 1024 字符');if(rule.completionMediaId&&localized(rule,lang,'completion').length>1024)throw Error('多语言结束附件说明超过 1024 字符');for(const step of rule.steps){const s=localStep(rule,step,lang);if(s.mediaId&&s.question.length+s.choices.join('\n').length+s.choices.length*5>1024)throw Error('多语言问答附件说明超过 1024 字符');}}
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
