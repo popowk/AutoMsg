@@ -23,6 +23,7 @@ const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
+const {activateTranslation,migrateTranslationConfig,publicTranslation,testTranslation}=require('./translation.cjs');
 const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
@@ -87,6 +88,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     if(!valid)json(res,401,{error:'密码错误'});return valid;
   }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
+  // Legacy enabled configs get a fresh watermark: never backfill old chats.
+  const migratedTranslation=migrateTranslationConfig(config.translation);
+  if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
@@ -283,6 +287,16 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/vision'){
         const next=validateVision(await body(req),config.vision||{});save({...config,vision:next});return ok(publicVision(next));
+      }
+      if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
+      if(method==='POST'&&route==='/api/translation'){
+        try{
+          const previous=config.translation||{},next=activateTranslation(await body(req),previous);
+          save({...config,translation:next});return ok(publicTranslation(next));
+        }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
+      }
+      if(method==='POST'&&route==='/api/translation-test'){
+        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await testTranslation(next));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
