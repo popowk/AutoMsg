@@ -59,7 +59,7 @@ function importData(db,value){
     inserted+=Number(put.run(...values).changes);
    }
   }
-  db.exec('UPDATE contacts SET paused=1; UPDATE messages SET unread=0');
+  db.exec("UPDATE contacts SET paused=1,takeover_reason='',takeover_at=0; UPDATE messages SET unread=0");
   const compatible=compatibleRules(db,rules).map(r=>({...r,enabled:false}));
   return {inserted,rules:compatible,skipped:rules.length-compatible.length};
  });

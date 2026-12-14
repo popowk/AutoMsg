@@ -6,7 +6,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 
 test('inbox discards a response for an outdated search and schedules the current search',async()=>{
  const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
- const code=extract('function inboxQuery(){','async function loadConversation(){');
+ const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
   const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
@@ -21,7 +21,7 @@ test('inbox discards a response for an outdated search and schedules the current
 });
 test('empty last page automatically moves back without rendering the empty result',async()=>{
  const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
- const code=extract('function inboxQuery(){','async function loadConversation(){');
+ const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=2,scheduled=0;
   const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
@@ -214,7 +214,7 @@ test('global manual reconciliation releases only requested IDs actually confirme
 
 test('new account revision starts a fresh inbox read and old flight cannot clear it',async()=>{
  const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
- const code=extract('function inboxQuery(){','async function loadConversation(){');
+ const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const h=new Function('requests','controls','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
   const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision;
@@ -242,7 +242,7 @@ test('unchanged collected customer fields do not rebuild their DOM',()=>{
 });
 
 test('chat history patches only changed bubbles and drops rows from previous conversations',()=>{
- const code=extract('function patchChatHistory(history,scope,items,render){','async function loadConversation(){');
+ const code=extract('function patchChatHistory(history,scope,items,render){','async function loadConversation(older=false){');
  const patch=new Function(code+';return patchChatHistory;')();
  const children=[],history={replaceChildren(){children.splice(0);},get firstElementChild(){return children[0]||null;},insertBefore(node,cursor){node.remove();const i=cursor===null?children.length:children.indexOf(cursor);children.splice(i,0,node);}};
  let renders=0;

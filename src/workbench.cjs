@@ -12,6 +12,9 @@ function periods(clock=Date.now()){
 }
 function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  ensureAttributionColumns(db);
+ const contactColumns=new Set(columns(db,'contacts').map(c=>c.name));
+ if(contactColumns.size&&!contactColumns.has('takeover_reason'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_reason TEXT NOT NULL DEFAULT ''");
+ if(contactColumns.size&&!contactColumns.has('takeover_at'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_at INTEGER NOT NULL DEFAULT 0");
  db.exec("CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,phone TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,state TEXT NOT NULL,remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS outgoing_phone ON outgoing(phone,created); UPDATE outgoing SET state='interrupted' WHERE state='sending';");
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
  if(!statement(db,'PRAGMA table_info(profiles)').all().some(c=>c.name==='owner'))db.exec("ALTER TABLE profiles ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
@@ -34,21 +37,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group'].includes(name)).join(',')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
   return compactSql;
  }
- function readConversation(phone,compact){
+ function readConversation(phone,compact,limit){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
-  const outgoing=statement(db,outgoingSql).all(phone);
-  return {customer:attribution(customer),inbound:statement(db,compact?compactConversationSql():'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').all(phone).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing};
+  const outgoing=statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
+  const inbound=statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
+  const moreHistory=outgoing.length>limit||inbound.length>limit;
+  return {customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit};
  }
  // Cache one compact conversation per account connection, not full attachment envelopes.
  // Pending reply lookups stay separate and are scoped to the requested customer.
- let compactPhone=null,compactRows=null;
- function conversation(phone,compact=false,pendingIds=[]){
+ let compactPhone=null,compactLimit=0,compactRows=null;
+ function conversation(phone,compact=false,pendingIds=[],requestedLimit=200){
+  const requested=Number(requestedLimit),limit=Number.isSafeInteger(requested)?Math.min(1000,Math.max(200,requested)):200;
   let data;
   if(compact){
-   if(compactPhone!==phone||!compactRows){compactPhone=phone;compactRows=cachedQuery(db,()=>readConversation(phone,true));}
+   if(compactPhone!==phone||compactLimit!==limit||!compactRows){compactPhone=phone;compactLimit=limit;compactRows=cachedQuery(db,()=>readConversation(phone,true,limit));}
    data=structuredClone(compactRows());
-  }else data=readConversation(phone,false);
+  }else data=readConversation(phone,false,limit);
   if(!data)return null;
   data.manualWindowRequired=getSettings()?.kind!=='native';
   const {outgoing}=data;
@@ -156,7 +162,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   transaction(db,()=>{
    if(!c.paused){
-    statement(db,'UPDATE contacts SET paused=1 WHERE phone=?').run(phone);
+    statement(db,"UPDATE contacts SET paused=1,takeover_reason='manual_send',takeover_at=? WHERE phone=?").run(now(),phone);
     statement(db,'DELETE FROM flows WHERE phone=?').run(phone);
    }
    statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);
