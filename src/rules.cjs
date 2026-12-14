@@ -91,7 +91,7 @@ function compileRules(rules=[]){
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
- return {match,direct,decide,adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
+ return {match,direct,decide,purchaseFor:(message,clock)=>{const input={raw:normalize(message),words:' '+lexical(message)+' '};return entries.find(({rule,exclusions})=>rule.mode==='contains'&&adRole(rule)==='purchase'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)))?.rule;},adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
 }
 function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {

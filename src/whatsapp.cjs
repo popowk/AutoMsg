@@ -299,14 +299,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   // Calls are observations, not ordinary inbound messages: they never
   // open/extend a service window or consume a question in an active flow.
   function processCall(m,s,call){
-    const c=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone),intent=call.name;
+    const c=statement(db,'SELECT paused,opted_out,language,referral FROM contacts WHERE phone=?').get(m.phone),intent=call.name;
     const set=(state,reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
     if(!c||!s?.enabled||s.archived||c.paused||c.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>120000){set('call_received');return;}
     const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND received<=? AND (body<>'' OR attachment<>'') AND "+notCall).get(m.phone,m.received).last;
     if(s.kind!=='native'&&(!last||now()-last>=86400000)){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
     const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
-    const options={state,clock:now(),account:s.phone,previousLanguage:c.language};
+    let advertisement=false;try{advertisement=referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
+    const options={state,clock:now(),account:s.phone,previousLanguage:c.language,advertisement};
     const route=routeMedia(matcher(),options,'call'),text=route.plan.reply;
     return (async()=>{
       set('sending',text);

@@ -101,8 +101,18 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
- const inferred=explicitProduct(message,true),productRule=inferred?matcher.adSales(clock).find(r=>r.adRole==='purchase'||(!r.adRole&&/^(?:purchase|sales|采购|采购询价|销售|询价)$/iu.test(r.intent))):null;
- if(productRule&&!matcher.decide(message,clock).match&&!matcher.decide(message,clock).candidates.length)return choose(productRule,{kind:'product'},message);
+ const decision0=matcher.decide(message,clock),purchaseRule=matcher.purchaseFor?.(message,clock);
+ // A structured project inquiry already contains actionable detail. Keep the
+ // original brief intact and only auto-handoff standard sales flows that
+ // already enable human takeover. Never invent quantities or a company name.
+ const projectText=String(message||'').trim();
+ const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
+ const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.completionMediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
+ if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
+  const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
+  return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
+ }
+ if(purchaseRule&&explicitProduct(message,true)&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
  // Ad entrants are sales leads, not automatically retail purchasers.
  // Honor explicit requests first. Only an unclear sales lead gets one
  // focused purchase/distributor question, not the full business menu.
