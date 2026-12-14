@@ -45,7 +45,7 @@ async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
   if(!canSend())return {cancelled:true};
   return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset);
  }
- const payload=await messagePayload({settings,phone,text,asset,fetchImpl});
+ let payload;try{payload=await messagePayload({settings,phone,text,asset,fetchImpl});}catch(e){if(asset)return {ok:false,error:'附件上传失败，尚未发送给客户'};throw e;}
  if(!canSend())return {cancelled:true};
  const response=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+settings.token,'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!response.ok){await discardBody(response);return {ok:false,status:response.status};}

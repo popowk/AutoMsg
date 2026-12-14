@@ -111,7 +111,7 @@ function answer(step,body){
   return v;
 }
 function start(rule,clock,account,lang){
-  if(!rule?.steps?.length)return {reply:localized(rule,lang,'reply'),mediaId:rule?.mediaId||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
+  if(!rule?.steps?.length)return {reply:localized(rule,lang,'reply')||localized(rule,lang,'completion'),mediaId:rule?.mediaId||rule?.completionMediaId||'',state:null,fields:[],done:true,handoff:!!rule?.handoff};
   return {reply:[localized(rule,lang,'reply'),question(localStep(rule,rule.steps[0],lang))].filter(Boolean).join('\n\n'),mediaId:rule.mediaId||rule.steps[0].mediaId||'',state:{ruleId:rule.id,signature:fingerprint(rule),index:0,fields:[],expires:clock+30*60000,account,...(lang?{lang}:{})},fields:[],done:false,handoff:false};
 }
 function advance(rule,state,body,clock){

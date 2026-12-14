@@ -159,9 +159,9 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   try{
    const r=await deliver({settings:s,phone,text,asset,fetchImpl,canSend:()=>{const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(phone);return !!c?.paused&&!c.opted_out&&!getSettings()?.archived&&!pendingStop(db,phone);}});
    if(r.cancelled)mark('failed','','客户已恢复自动回复');
-   else if(!r.ok)mark('failed','','HTTP '+r.status);
-   else mark(r.id?'sent':'uncertain',r.id||'');
-  }catch{mark('uncertain','','发送结果未知，避免重复发送');}
+   else if(!r.ok)mark('failed',r.id||'',r.error||'HTTP '+r.status);
+   else mark(r.id?'sent':'uncertain',r.id||'',!r.id&&asset?'附件发送结果未确认，请核对手机端':'');
+  }catch{mark('uncertain','',asset?'附件发送结果未知，请核对手机端，避免重复发送':'发送结果未知，避免重复发送');}
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
