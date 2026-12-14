@@ -70,6 +70,18 @@ class CleanupTests(unittest.TestCase):
         release["assets"].pop()
         self.assertFalse(cleanup.complete(release))
 
+    def test_native_release_with_unified_brand_uses_asset_names(self):
+        release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg 1.2.3",
+                   "prerelease": True, "draft": False,
+                   "assets": [{"name": "AutoMsg-Lite-1.2.3-" + name, "size": 1, "state": "uploaded"}
+                              for name in ("mac-arm64.zip", "win-x64.zip", "hot.json")]}
+        self.assertTrue(cleanup.complete(release))
+        self.assertEqual(cleanup.release_plan([release], release["tag_name"]), ([], []))
+        release["assets"][1]["size"] = 0
+        self.assertFalse(cleanup.complete(release))
+        with self.assertRaises(RuntimeError):
+            cleanup.release_plan([release], release["tag_name"])
+
     def test_incomplete_history_preserved_and_not_counted_as_fallback(self):
         def release(n, preview=False, valid=True):
             v = f"1.2.{n}"
