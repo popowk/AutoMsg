@@ -8,6 +8,10 @@ test('calling code identifies numbering region without treating LID as a phone',
  assert.equal(country('919876543210').country,'印度');
  assert.equal(country('lid:60123456789').number,'');
  assert.equal(country('12025550123').country,'共享区号（+1）');
+ assert.equal(country('60123456789').countryEn,'Malaysia');
+ assert.equal(country('60123456789').region,'MY');
+ assert.equal(country('12025550123').countryEn,'');
+ assert.equal(country('12025550123').region,'');
  assert.equal(phoneFromJid('60123456789:2@s.whatsapp.net'),'60123456789');
  assert.equal(phoneFromJid('60123456789@lid'),'');
 });
