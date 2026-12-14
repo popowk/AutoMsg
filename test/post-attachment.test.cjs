@@ -10,7 +10,7 @@ test('sales attachment allows one responsive text then handoff; expires silently
   const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
   rules.push({id:'p',intent:'Purchase',priority:20,mode:'contains',keywords:['buy','price'],reply:'Thanks',steps:[{field:'Product',question:'Which product and quantity?',type:'text'},{field:'Quantity',question:'How many?',type:'number'}],completion:'Our team will follow up.',completionMediaId:doc.id,handoff:true});
   await push(a,'buy');await push(a,'Solar CCTV 20 pcs');assert.equal(calls.length,2);assert.equal(calls[1].asset.name,'Catalogue.pdf');assert.equal(s.conversation(a).awaitingFollowup,true);assert.equal(s.contactRow(a).paused,0);
-  await push(a,'Your website?');assert.equal(calls[2].text,'https://www.jovisionsecurity.com');assert.equal(calls[2].asset,undefined);assert.equal(s.contactRow(a).paused,1);assert.match(s.contactRow(a).fields,/Solar CCTV/);await push(a,'price');assert.equal(calls.length,3);
+  await push(a,'Your website?');assert.equal(calls[2].text,'https://www.jovisionsecurity.com');assert.equal(calls[2].asset,null);assert.equal(s.contactRow(a).paused,1);assert.match(s.contactRow(a).fields,/Solar CCTV/);await push(a,'price');assert.equal(calls.length,3);
   await push(b,'buy');await push(b,'NVR 12 pcs');assert.equal(s.conversation(b).awaitingFollowup,true);
   clock+=FOLLOWUP_MS+1;s.recover();await tick();assert.equal(s.contactRow(b).paused,1);assert.equal(calls.length,5);await push(b,'Hello');assert.equal(calls.length,5);
   await push(c,'buy');await push(c,'NVR 8 pcs');s.pause(c,true);await push(c,'Thanks');assert.equal(calls.length,7);
