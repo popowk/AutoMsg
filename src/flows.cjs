@@ -1,8 +1,8 @@
 'use strict';
 const {createHash}=require('node:crypto');
-const {localized,localStep,choiceValue}=require('./localization.cjs');
+const {localized,localStep,choiceValue,localDigits}=require('./localization.cjs');
 const validMedia=v=>typeof v==='string'&&(!v||/^[0-9a-f-]{36}$/.test(v));
-const normalize=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+const normalize=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 // Only stable customer identity fields are eligible. Delivery destinations,
 // products, quantities and support issues always belong to the current request.
 function reusableKey(step){
@@ -65,15 +65,15 @@ function question(step){
 }
 // Accept a single explicit count after a narrowly recognized CCTV
 // product/specification. Never scan arbitrary prose for numbers.
-const quantityOnly=/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)?$/u;
-const productQuantity=/^(.+?)\s+(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只)$/iu;
+const quantityOnly=/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只|টি|টা|পিস|वटा|थान|युनिट|وحدات?|قطعة)?$/u;
+const productQuantity=/^(.+?)\s+(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只|টি|টা|পিস|वटा|थान|युनिट|وحدات?|قطعة)$/iu;
 const productToken=/^(?:\d{1,3}(?:mp|ch|channels?|兆像素)|(?:\d{1,2}k|4g|5g|wi-fi|wifi|poe|ip|ptz|cctv|aov|nvr|dvr|xvr|camera|cameras|cam|bullet|dome|turret|solar|wireless|outdoor|indoor|摄像机|摄像头|球机|枪机|录像机)|[a-z]{2,12}-[a-z0-9][a-z0-9-]{0,39})$/iu;
 function positiveQuantity(raw){
  const n=Number(String(raw).replace(/,/g,''));
  return Number.isSafeInteger(n)&&n>0?String(n):null;
 }
 function splitProductQuantity(body){
- const input=String(body).normalize('NFKC').trim();
+ const input=localDigits(String(body).normalize('NFKC')).trim();
  if(!input||input.length>200||/[\r\n]/.test(input))return null;
  const m=input.match(productQuantity);if(!m)return null;
  const product=m[1].trim();
@@ -88,7 +88,7 @@ const productField=s=>s?.type==='text'&&namedProductField(s);
 const countryField=s=>s?.type==='text'&&/^(?:country|country or region|destination country|国家|国家或地区|目的国)$/u.test(normalize(s.field));
 const productKey=s=>normalize(s).replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').replace(/\s+/g,' ');
 const quantityField=s=>s?.type==='number'&&/^(?:qty|quantity|purchase quantity|order quantity|数量|采购数量|订购数量)$/u.test(normalize(s.field));
-const invalidCopy={ms:'Sila berikan jawapan yang sah.',id:'Silakan berikan jawaban yang valid.',vi:'Vui lòng cung cấp câu trả lời hợp lệ.',en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
+const invalidCopy={bn:'অনুগ্রহ করে একটি সঠিক উত্তর দিন।',ne:'कृपया मान्य उत्तर दिनुहोस्।',ms:'Sila berikan jawapan yang sah.',id:'Silakan berikan jawaban yang valid.',vi:'Vui lòng cung cấp câu trả lời hợp lệ.',en:'Please provide a valid answer.',zh:'请提供有效的答案。',es:'Por favor, proporcione una respuesta válida.',fr:'Veuillez fournir une réponse valide.',pt:'Por favor, forneça uma resposta válida.',ar:'يرجى تقديم إجابة صالحة.'};
 function answer(step,body){
   const v=String(body).trim();
   if(!v||v.length>2000)return null;

@@ -4,7 +4,7 @@ const {compileRules,validateRules}=require('./rules.cjs');
 const {routeIntent,language}=require('./intent-menu.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages){
+function simulate(rules,messages,{advertisement=false}={}){
  rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={};const result=[],clock=Date.now();
@@ -13,7 +13,7 @@ function simulate(rules,messages){
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
   previousLanguage=language(message,previousLanguage);
-  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer})||{};
+  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0})||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   state=plan.state;paused=plan.handoff;if(plan.done&&!plan.menu)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
   result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:plan.menu?'directory':paused?'handoff':plan.done?'completed':plan.invalid?'invalid':'collecting'});

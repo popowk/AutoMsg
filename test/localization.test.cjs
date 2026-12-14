@@ -111,3 +111,43 @@ test('purchase, distributor and catalogue templates detect local intent and repl
  const defaults=templateLocales('Purchase',['Product','Quantity','Country']);
  fillTemplateLocales(edited,defaults);assert.equal(edited.locales.fr.reply,'Bonjour personnalisé');assert.equal(edited.locales.fr.steps[0].question,'Votre produit ?');assert.equal(edited.locales.fr.steps.length,3);assert.ok(edited.locales.vi.reply);
 });
+
+test('Bengali and Nepali business templates and localized quantities',()=>{
+ const fs=require('node:fs'),path=require('node:path'),ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const code=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf("$('add-templates').onclick="));
+ const {templateLocales,supportTemplate}=new Function(code+';return {templateLocales,supportTemplate};')();
+ const make=(intent,keywords,fields)=>({...raw,id:intent,intent,keywords,steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:templateLocales(intent,fields)});
+ const matcher=compileRules(validateRules([make('Purchase',['price','buy'],['Quantity']),make('Distributor',['dealer'],['Company']),make('Catalog',['catalog'],['Product']),supportTemplate('Support')]));
+ for(const [message,lang,intent] of [['দাম','bn','Purchase'],['ডিলার','bn','Distributor'],['ক্যাটালগ','bn','Catalog'],['পাসওয়ার্ড','bn','Support'],['मूल्य','ne','Purchase'],['वितरक','ne','Distributor'],['क्याटलग','ne','Catalog'],['पासवर्ड','ne','Support'],['كلمة المرور','ar','Support']]){
+  assert.equal(language(message),lang);const route=routeIntent(matcher,message,{first:true,clock,account});
+  assert.equal(route.rule.id,intent,message);assert.ok(route.plan.reply.startsWith(route.rule.locales[lang].reply),message);
+ }
+ for(const [text,number] of [['দাম','৪ টি'],['मूल्य','४ वटा'],['السعر','٤ وحدات']]){
+  const a=routeIntent(matcher,text,{first:true,clock,account}),b=routeIntent(matcher,number,{state:a.plan.state,clock,account});
+  assert.equal(b.plan.fields[0].value,'4',number);assert.equal(b.plan.done,true);
+ }
+});
+test('advertisement sends one focused sales question and recognizes explicit distributor or support requests',()=>{
+ const purchase={...raw,id:'purchase',intent:'Purchase'},partner={...raw,id:'partner',intent:'Dealer',keywords:['dealer'],steps:[],locales:undefined},support={...raw,id:'support',intent:'Support',keywords:['password'],steps:[],locales:undefined},catalog={...raw,id:'catalog',intent:'Catalog',keywords:['catalog'],steps:[],locales:undefined};
+ const m=compileRules(validateRules([purchase,partner,support,catalog])),opts={advertisement:true,first:true,clock,account};
+ assert.equal(routeIntent(m,'dealer',opts).rule.id,'partner');
+ assert.equal(routeIntent(m,'password',opts).rule.id,'support');
+ assert.equal(routeIntent(m,'price',opts).rule.id,'purchase');
+ const a=routeIntent(m,'Hi',opts);assert.equal(a.reason.kind,'ad_choice');assert.equal(a.plan.state.menu.length,2);assert.doesNotMatch(a.plan.reply,/Support|Catalog/);
+ assert.equal(routeIntent(m,'2',{state:a.plan.state,clock,account}).rule.id,'partner');
+ assert.equal(routeIntent(m,'dealer',{state:a.plan.state,clock,account}).rule.id,'partner');
+ assert.equal(routeIntent(m,'Hi',{first:true,clock,account}).plan.state.menu.length,4);
+ assert.equal(routeIntent(compileRules(validateRules([purchase])),'Hi',opts).rule.id,'purchase');
+ assert.equal(routeIntent(compileRules(validateRules([support])),'Hi',opts),null);
+});
+
+test('ad clarification labels are localized even for custom rules without translated labels',()=>{
+ const p={...raw,id:'p',intent:'My sales',adRole:'purchase',steps:[],locales:undefined},d={...raw,id:'d',intent:'My partner',adRole:'distributor',keywords:['dealer'],steps:[],locales:undefined};
+ const m=compileRules(validateRules([p,d]));
+ for(const [greeting,lang,numeral] of [['হ্যালো','bn','২'],['नमस्ते','ne','२'],['مرحبا','ar','٢']]){
+  const a=routeIntent(m,greeting,{advertisement:true,first:true,clock,account});
+  assert.equal(a.reason.kind,'ad_choice');assert.equal(a.plan.state.lang,lang);assert.doesNotMatch(a.plan.reply,/My sales|My partner/);
+  assert.equal(routeIntent(m,numeral,{state:a.plan.state,clock,account}).rule.id,'d');
+ }
+ const turns=require('../src/reception-tools.cjs').simulate([p,d],['Hi','2'],{advertisement:true});assert.equal(turns[0].reason.kind,'ad_choice');assert.equal(turns[1].intent,'My partner');
+});

@@ -1,12 +1,14 @@
 'use strict';
 const {start,advance,startFromMessage,splitProductQuantity,reuseKnown}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
-const {localized}=require('./localization.cjs');
-const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+const {localized,localDigits}=require('./localization.cjs');
+const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
 // Built-in prompts and explicitly configured language variants use local text.
 const copy={
+ bn:["হ্যালো! আমরা কীভাবে আপনাকে সাহায্য করতে পারি?","অনুগ্রহ করে একটি বিকল্প বেছে নিন।","কোন বিকল্পটি আপনার প্রয়োজনের সঙ্গে মেলে?","নম্বর দিয়ে উত্তর দিন অথবা আপনার প্রয়োজন জানান।","ছবি পাঠানোর জন্য ধন্যবাদ। আমরা কীভাবে সাহায্য করতে পারি?","পণ্যের ছবির জন্য ধন্যবাদ। আপনি কি মূল্য জানতে চান, নাকি পণ্যের তথ্য চান?","ছবির জন্য ধন্যবাদ। আপনার কি প্রযুক্তিগত সহায়তা নাকি পণ্যের তথ্য প্রয়োজন?","অনুগ্রহ করে আপনার প্রয়োজন জানান।"],
+ ne:["नमस्कार! हामी तपाईंलाई कसरी सहयोग गर्न सक्छौँ?","कृपया उपलब्ध विकल्प छान्नुहोस्।","यीमध्ये कुन विकल्प तपाईंको आवश्यकतासँग मिल्छ?","नम्बर लेखेर जवाफ दिनुहोस् वा आफ्नो आवश्यकता बताउनुहोस्।","तस्बिर पठाउनुभएकोमा धन्यवाद। हामी कसरी सहयोग गर्न सक्छौँ?","उत्पादनको तस्बिरका लागि धन्यवाद। तपाईंलाई मूल्य विवरण वा उत्पादनको जानकारी चाहिन्छ?","तस्बिरका लागि धन्यवाद। तपाईंलाई प्राविधिक सहायता वा उत्पादनको जानकारी चाहिन्छ?","कृपया आफ्नो आवश्यकता बताउनुहोस्।"],
  ms:["Helo! Bagaimanakah kami boleh membantu anda?","Sila pilih pilihan yang tersedia.","Antara pilihan ini, yang manakah paling sesuai dengan keperluan anda?","Balas dengan nombor atau nyatakan keperluan anda.","Terima kasih atas gambar tersebut. Bagaimanakah kami boleh membantu?","Terima kasih atas gambar produk. Adakah anda memerlukan sebut harga atau maklumat produk?","Terima kasih atas gambar tersebut. Adakah anda memerlukan sokongan teknikal atau maklumat produk?","Sila nyatakan keperluan anda."],
  id:["Halo! Apa yang bisa kami bantu?","Silakan pilih opsi yang tersedia.","Opsi mana yang paling sesuai dengan kebutuhan Anda?","Balas dengan nomor atau jelaskan kebutuhan Anda.","Terima kasih atas gambarnya. Apa yang bisa kami bantu?","Terima kasih atas foto produk. Apakah Anda memerlukan penawaran harga atau informasi produk?","Terima kasih atas gambarnya. Apakah Anda memerlukan dukungan teknis atau informasi produk?","Silakan jelaskan kebutuhan Anda."],
  vi:["Xin chào! Chúng tôi có thể giúp gì cho bạn?","Vui lòng chọn một lựa chọn có sẵn.","Lựa chọn nào phù hợp nhất với nhu cầu của bạn?","Hãy trả lời bằng số hoặc mô tả nhu cầu của bạn.","Cảm ơn bạn đã gửi hình ảnh. Chúng tôi có thể giúp gì cho bạn?","Cảm ơn bạn đã gửi ảnh sản phẩm. Bạn cần báo giá hay thông tin sản phẩm?","Cảm ơn bạn đã gửi hình ảnh. Bạn cần hỗ trợ kỹ thuật hay thông tin sản phẩm?","Vui lòng mô tả nhu cầu của bạn."],
@@ -21,6 +23,9 @@ function language(message,previous){
  const input=norm(message);
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
+ if(/\p{Script=Bengali}/u.test(input))return 'bn';
+ // Devanagari is shared with Hindi; Nepali is the supported script fallback.
+ if(/\p{Script=Devanagari}/u.test(input))return 'ne';
  // Malay and Indonesian share many words; prefer distinctive cues and
  // retain the prior language on ambiguous shared vocabulary.
  if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng|mua hàng|danh mục(?: sản phẩm)?|đại lý|nhà phân phối|tài liệu kỹ thuật|bảng thông số|tờ rơi sản phẩm|đặt lại|mật khẩu|hủy liên kết|huỷ liên kết)(?=$|[^\p{L}])/u.test(input))return 'vi';
@@ -38,7 +43,7 @@ function language(message,previous){
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function isGreeting(message){
- return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم)[!！.。?？\s]*$/u.test(norm(message));
+ return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते)[!！.。?？\s]*$/u.test(norm(message));
 }
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
@@ -64,7 +69,13 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
  const reply=[candidates?words[2]:retry?words[1]:intro,list,words[3]].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer}={}){
+const adCopy={"en":["Are you looking to buy products or become our distributor?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
+function adGuide(rules,clock,account,lang,draft){
+ const words=adCopy[lang]||adCopy.en,items=rules.map((rule,i)=>({id:rule.id,label:words[i+1]}));
+ const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
+ return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
+}
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
@@ -90,6 +101,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
+ // Ad entrants are sales leads, not automatically retail purchasers.
+ // Honor explicit requests first. Only an unclear sales lead gets one
+ // focused purchase/distributor question, not the full business menu.
+ if(advertisement||valid&&state.adChoice){
+  const sales=matcher.adSales(clock),decision=matcher.decide(message,clock);
+  if(decision.match){const rule=matcher.find(decision.match.id);const draft=valid&&state.adChoice&&state.menu[0]?.id===rule.id&&sales.length===2&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input);return choose(rule,{kind:'match',evidence:decision.evidence},draft?state.purchaseDraft:prefillInput||message);}
+  const entry=valid&&state.adChoice&&(/^\d{1,2}$/.test(input)?state.menu[Number(input)-1]:state.menu.find(x=>norm(x.label)===input));
+  if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},state.menu[0].id===rule.id&&sales.length===2?state.purchaseDraft||'':'');}
+  if(!sales.length)return null;
+  if(decision.candidates.length&&decision.candidates.some(rule=>!sales.some(r=>r.id===rule.id)))return null;
+  if(sales.length===1)return choose(sales[0],{kind:'ad_sales'},prefillInput||message);
+  return adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:valid&&state.adChoice?state.purchaseDraft:'');
+ }
  if(waiting){
   const n=/^\d{1,2}$/.test(input)?Number(input):null;
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
@@ -136,6 +160,7 @@ function imageTextRoute(matcher,message,options){
  return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
 }
 function routeImage(matcher,message,options,category='unknown'){
+ if(options.advertisement||options.state?.adChoice)return routeIntent(matcher,message,options);
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
  const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?state.lang||previousLanguage:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];
@@ -143,6 +168,8 @@ function routeImage(matcher,message,options,category='unknown'){
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
 }
 const mediaCopy={
+ bn:["ভয়েস মেসেজের জন্য ধন্যবাদ। অনুগ্রহ করে আপনার প্রয়োজন লিখে জানান।","ভিডিও পাঠানোর জন্য ধন্যবাদ। অনুগ্রহ করে আপনার প্রয়োজন লিখে জানান।","কল করার জন্য ধন্যবাদ। অনুগ্রহ করে মেসেজে আপনার প্রয়োজন জানান।"],
+ ne:["भ्वाइस सन्देशका लागि धन्यवाद। कृपया आफ्नो आवश्यकता लेखेर पठाउनुहोस्।","भिडियो पठाउनुभएकोमा धन्यवाद। कृपया आफ्नो आवश्यकता लेखेर पठाउनुहोस्।","फोन गर्नुभएकोमा धन्यवाद। कृपया सन्देशमा आफ्नो आवश्यकता बताउनुहोस्।"],
  ms:["Terima kasih atas mesej suara anda. Sila nyatakan keperluan anda dalam teks.","Terima kasih atas video tersebut. Sila nyatakan keperluan anda dalam teks.","Terima kasih kerana menghubungi kami. Sila hantar mesej tentang keperluan anda."],
  id:["Terima kasih atas pesan suara Anda. Silakan jelaskan kebutuhan Anda melalui teks.","Terima kasih atas videonya. Silakan jelaskan kebutuhan Anda melalui teks.","Terima kasih telah menelepon. Silakan kirim pesan mengenai kebutuhan Anda."],
  vi:["Cảm ơn bạn đã gửi tin nhắn thoại. Vui lòng mô tả nhu cầu bằng văn bản.","Cảm ơn bạn đã gửi video. Vui lòng mô tả nhu cầu bằng văn bản.","Cảm ơn bạn đã gọi. Vui lòng gửi tin nhắn mô tả nhu cầu của bạn."],
@@ -154,7 +181,8 @@ const mediaCopy={
  ar:['شكرًا على رسالتك الصوتية. يرجى توضيح طلبك كتابةً.','شكرًا على الفيديو. يرجى توضيح احتياجك كتابةً.','شكرًا لاتصالك. يرجى إرسال طلبك في رسالة.']
 };
 function callReply(lang){return (mediaCopy[lang]||mediaCopy.en)[2];}
-function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage},kind){
+function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage,advertisement=false},kind){
+ if(advertisement||state?.adChoice)return routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});
  const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':'视频引导';
  // No transcript: ask for text but do not advance, clear or fill an active flow.
  const reply=words[kind==='audio'?0:1];

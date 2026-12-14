@@ -1,6 +1,7 @@
 'use strict';
-const languages=['en','zh','ms','id','vi','es','fr','pt','ar'];
-const norm=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+const languages=['en','zh','ms','id','vi','es','fr','pt','ar','bn','ne'];
+const localDigits=s=>String(s??'').replace(/[০-৯०-९٠-٩۰-۹]/gu,c=>String('০১২৩৪৫৬৭৮৯०१२३४५६७८९٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(c)%10));
+const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 function validateLocales(input,rule){
  if(input===undefined)return undefined;
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length>languages.length)throw Error('多语言话术无效');
@@ -47,4 +48,4 @@ function choiceValue(rule,step,body,lang,previous){
  }
  return hits.size===1?[...hits][0]:null;
 }
-module.exports={languages,validateLocales,localized,localStep,choiceValue};
+module.exports={languages,localDigits,validateLocales,localized,localStep,choiceValue};
