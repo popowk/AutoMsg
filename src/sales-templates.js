@@ -7,7 +7,8 @@ const distributorQuestions={en:'What products or distribution cooperation are yo
 const oldFields=['Product','Quantity','Country','Company','Sales channel','Model','Issue'];
 const names=['Purchase','Distributor','Support','Catalog'];
 const greeting='Thank you for contacting us.',completion='Thank you. Our team will follow up.';
-const stepsFor=intent=>intent==='Purchase'?[{field:'Product',type:'text',question:'What products do you need, and what quantity?'},{field:'Quantity',type:'number',question:'How many units do you need?'}]:intent==='Distributor'?[{field:'Distribution request',type:'text',question:distributorQuestions.en}]:[];
+const rawSteps=intent=>intent==='Purchase'?[{field:'Product',type:'text',question:'What products do you need, and what quantity?'},{field:'Quantity',type:'number',question:'How many units do you need?'}]:intent==='Distributor'?[{field:'Distribution request',type:'text',question:distributorQuestions.en}]:[];
+const stepsFor=intent=>rawSteps(intent).map(s=>({...s,choices:[],branches:[],mediaId:''}));
 function templateLocales(intent){
  return Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:c[names.indexOf(intent)],reply:intent==='Catalog'?c[5]:c[4],completion:c[5],steps:intent==='Purchase'?[{field:'Product',question:c[6]+' '+c[7]},{field:'Quantity',question:c[7]}]:intent==='Distributor'?[{field:'Distribution request',question:distributorQuestions[lang]}]:[]}]));
 }
@@ -30,7 +31,7 @@ function simplifyRules(rules){
   const isCatalog=r.intent==='Catalog',legacyMedia=r.mediaId||r.completionMediaId;
   // A distinctly configured catalog attachment may be intentional. Only
   // remove the old blanket association shared with the sales rules.
-  if(isCatalog&&!r.steps?.length&&!legacyMedia)return r;
+  if(isCatalog&&!r.steps?.length&&(!legacyMedia||!salesIds.has(legacyMedia)))return r;
   const steps=stepsFor(r.intent),defaults=templateLocales(r.intent);
   const locales=Object.fromEntries(Object.entries(defaults).map(([lang,l])=>[lang,{...l,...r.locales?.[lang],...(isCatalog?{reply:l.reply}:{}),steps:l.steps}]));
   let result={...r,steps,locales,...(isCatalog?{reply:completion,menu:false}:{} )};
