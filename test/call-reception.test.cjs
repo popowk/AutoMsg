@@ -49,7 +49,6 @@ test('native call-only customer receives apology and directory, preserving later
   assert.equal(sent.length,1);assert.match(sent[0].text,/Sorry/);assert.match(sent[0].text,/1\. Price/);assert.equal(notifications.length,1);
   assert.equal(s.conversation(phone,true) .inbound[0].state,'sent');
   assert.equal(callAsset(s.conversation(phone,true).inbound[0].attachment).kind,'voice_call');
-  await assert.rejects(s.manualReply(phone,'Hello','1234567890abcdef','',true),/24 小时/);
   await assert.rejects(s.downloadAttachment(first.id),/附件不存在/);
   time+=1000;s.enqueue([msg('p','price')]);await settle();assert.match(sent[1].text,/How many/);
   time+=301000;const voice=call('second'),video=call('third',true);s.enqueue([voice,video,voice]);await settle();
@@ -59,6 +58,8 @@ test('native call-only customer receives apology and directory, preserving later
   time+=1000;s.enqueue([msg('quantity','10 pcs')]);await settle();assert.equal(sent[3].text,'Thanks');
   time+=86400001;s.enqueue([call('expired-window')]);await settle();assert.equal(sent.length,5);
   assert.equal(notifications.filter(x=>x.message_type.endsWith('_call')).length,4);
+  // Manual follow-up is permitted on linked devices, including after a day.
+  const manual=await s.manualReply(phone,'Hello','1234567890abcdef','',true);assert.equal(manual.state,'sent');assert.equal(sent[5].text,'Hello');
  }finally{s.close();}
 });
 test('video captions enter normal rules and uncaptioned videos request text without uploading',async()=>{
