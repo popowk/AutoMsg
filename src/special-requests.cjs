@@ -191,6 +191,36 @@ function multilingualFAQ(t,preferred){
  }
  return null;
 }
+// Technical questions are different from requesting an existing datasheet or
+// stating a product preference. Never invent a model's specifications.
+const parameterQuestions=[
+ ['zh',/(?:请问|支持吗|支持不支持|是否支持|能否|可以吗|有没有|是多少|多少|多大|多远|多久|什么|哪种|几路|几倍|多高|多宽|能不能|怎么|是否|吗|呢)/u,/(?:技术参数|产品参数|分辨率|像素|夜视距离|红外距离|焦距|视角|防水等级|防护等级|供电|功耗|电池容量|续航|帧率|编码|存储容量|最大容量|兼容性|工作温度|网口|变焦|通道数|带宽|双向语音|音频|ONVIF|PoE|4G|Wi-?Fi|H\.?26[45]|IP6[5678])/iu],
+ ['en',/\b(?:what|which|how (?:many|much|far|long|wide|high)|does|do|is|are|can|could|will|would|supports?)\b/iu,/\b(?:technical (?:specifications?|parameters?|data)|resolution|megapixels?|night vision (?:range|distance)|infrared (?:range|distance)|focal length|field of view|viewing angle|waterproof(?: rating)?|ip rating|power supply|power consumption|battery (?:life|capacity)|frame rate|codec|storage (?:capacity|limit)|operating temperature|optical zoom|channels?|bandwidth|two.way audio|onvif|poe|4g|wi-?fi|h\.?26[45]|ip6[5678])\b/iu],
+ ['ms',/\b(?:berapa|apakah|adakah|bolehkah|boleh|menyokong|bagaimana)\b/iu,/(?:spesifikasi teknikal|resolusi|megapiksel|jarak penglihatan malam|panjang fokus|sudut pandangan|kalis air|bekalan kuasa|penggunaan kuasa|kapasiti bateri|hayat bateri|kadar bingkai|kapasiti storan|suhu operasi|zum optik)/iu],
+ ['id',/\b(?:berapa|apakah|bisakah|mendukung|bagaimana|apa)\b/iu,/(?:spesifikasi teknis|resolusi|megapiksel|jarak penglihatan malam|panjang fokus|sudut pandang|tahan air|catu daya|konsumsi daya|kapasitas baterai|daya tahan baterai|kecepatan bingkai|kapasitas penyimpanan|suhu operasi|zoom optik)/iu],
+ ['vi',/(?:bao nhiêu|có hỗ trợ|hỗ trợ .* không|có .* không|là gì|thế nào|bao xa|bao lâu|xin hỏi)/iu,/(?:thông số kỹ thuật|độ phân giải|megapixel|tầm nhìn ban đêm|khoảng cách hồng ngoại|tiêu cự|góc nhìn|chống nước|nguồn điện|công suất|dung lượng pin|thời lượng pin|tốc độ khung hình|dung lượng lưu trữ|nhiệt độ hoạt động|zoom quang)/iu],
+ ['es',/(?:cu[aá]l|cu[aá]nt[oa]s?|qu[eé]|admite|soporta|compatible|tiene|puede)/iu,/(?:especificaciones? t[eé]cnicas?|resoluci[oó]n|megap[ií]xeles|alcance (?:de visi[oó]n nocturna|infrarrojo)|distancia focal|[aá]ngulo de visi[oó]n|resistencia al agua|alimentaci[oó]n|consumo de energ[ií]a|capacidad de la bater[ií]a|duraci[oó]n de la bater[ií]a|tasa de fotogramas|capacidad de almacenamiento|temperatura de funcionamiento|zoom [oó]ptico)/iu],
+ ['fr',/(?:quel(?:le)?s?|combien|est-ce que|prend en charge|compatible|peut.on|peut-il|dispose-t-il)/iu,/(?:caract[eé]ristiques techniques|sp[eé]cifications techniques|r[eé]solution|m[eé]gapixels|port[eé]e (?:infrarouge|de vision nocturne)|distance focale|angle de vision|[eé]tanch[eé]it[eé]|alimentation|consommation [eé]lectrique|capacit[eé] de la batterie|autonomie|fr[eé]quence d.images|capacit[eé] de stockage|temp[eé]rature de fonctionnement|zoom optique)/iu],
+ ['pt',/(?:qual|quant[oa]s?|suporta|compat[ií]vel|tem|pode)/iu,/(?:especifica[cç][oõ]es t[eé]cnicas|resolu[cç][aã]o|megapixels|alcance (?:da vis[aã]o noturna|infravermelho)|dist[aâ]ncia focal|[aâ]ngulo de vis[aã]o|resist[eê]ncia [aà] [aá]gua|alimenta[cç][aã]o|consumo de energia|capacidade da bateria|dura[cç][aã]o da bateria|taxa de quadros|capacidade de armazenamento|temperatura de opera[cç][aã]o|zoom [oó]ptico)/iu],
+ ['ar',/(?:ما|كم|هل|يدعم|يمكن|ماذا)/u,/(?:المواصفات الفنية|الدقة|ميجابكسل|ميغابكسل|مدى الرؤية الليلية|البعد البؤري|زاوية الرؤية|مقاومة الماء|مصدر الطاقة|استهلاك الطاقة|سعة البطارية|عمر البطارية|معدل الإطارات|سعة التخزين|درجة حرارة التشغيل|التقريب البصري)/u],
+ ['bn',/(?:কত|কী|কি|সমর্থন করে|আছে|পারবে)/u,/(?:প্রযুক্তিগত তথ্য|স্পেসিফিকেশন|রেজোলিউশন|মেগাপিক্সেল|নাইট ভিশন|ফোকাল দৈর্ঘ্য|দেখার কোণ|ওয়াটারপ্রুফ|বিদ্যুৎ সরবরাহ|বিদ্যুৎ খরচ|ব্যাটারির ক্ষমতা|ব্যাটারি লাইফ|ফ্রেম রেট|স্টোরেজ ক্ষমতা|অপারেটিং তাপমাত্রা|অপটিক্যাল জুম)/u],
+ ['ne',/(?:कति|के हो|कस्तो|गर्छ|छ|सक्छ|हुन्छ)/u,/(?:प्राविधिक विवरण|स्पेसिफिकेसन|रिजोलुसन|रिजोल्युसन|मेगापिक्सेल|नाइट भिजन|फोकल लम्बाइ|हेर्ने कोण|वाटरप्रुफ|विद्युत् आपूर्ति|बिजुली खपत|ब्याट्री क्षमता|ब्याट्री आयु|फ्रेम दर|स्टोरेज क्षमता|सञ्चालन तापक्रम|अप्टिकल जुम)/u]
+];
+const sharedParameters=/(?:^|[^\p{L}\p{N}])(?:ONVIF|PoE|4G|Wi-?Fi|H\.?26[45]|IP6[5678]|RTSP|WDR)(?=$|[^\p{L}\p{N}])/iu;
+function technicalParameterRequest(raw,t,preferred){
+ // Do not intercept direct orders, quote requests, or a negated specification request.
+ if(/(?:\b(?:price|quote|quotation|buy|purchase|order|precio|devis|prix|pre[cç]o|harga|báo giá)\b|采购|订购|报价|询价|价格|多少钱|لا أريد|لا أحتاج|不需要|不要|无需|(?:^|\s)(?:no necesito|pas besoin de|não preciso de|tidak perlu|không cần)\s)/iu.test(t)||/\b(?:i|we)\s+(?:need|want|have)\b/iu.test(t)&&!/[?？؟]/u.test(raw))return null;
+ const punct=/[?？؟¿]/u.test(raw);
+ const shared=sharedParameters.test(t);
+ const ordered=[...parameterQuestions].sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
+ for(const [lang,question,feature] of ordered){
+  const specific=feature.test(t),asks=question.test(t);
+  if((specific&&(asks||punct))||(shared&&asks&&(punct||lang==='zh'))){
+   return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang,reply:followup[lang],handoff:true};
+  }
+ }
+ return null;
+}
 function specialRequest(message,lang='en'){
  const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
@@ -211,6 +241,7 @@ function specialRequest(message,lang='en'){
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;
+ const parameter=technicalParameterRequest(raw,t,lang);if(parameter)return parameter;
  const topic=topics.find(([,re])=>re.test(t));
  const partnerIntent=/\b(?:dealers?|dealerships?|distributors?|distribution partners?|resellers?|oem|odm|private label|custom(?:ization|isation| brand| logo)?)\b|代理|经销|分销|贴牌|代工|定制/iu.test(t);
  // Partner fees, eligibility and OEM/ODM pricing belong to their configured
