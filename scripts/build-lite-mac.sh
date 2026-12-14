@@ -27,12 +27,22 @@ node scripts/lite-dependencies.cjs "$resources/app"
 (cd "$resources/app" && npm ci --omit=dev --no-audit --no-fund --prefer-offline)
 node scripts/trim-lite.cjs "$resources/app"
 version="$(node -p 'require("./package.json").version')"
+node -e 'require("fs").writeFileSync(process.argv[1],require("./src/brand.cjs"))' "$resources/AutoMsg.png"
+iconset="$(mktemp -d)/AutoMsg.iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$resources/AutoMsg.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z "$((size*2))" "$((size*2))" "$resources/AutoMsg.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$resources/AutoMsg.icns"
+rm -rf "$(dirname "$iconset")"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>pet.tmd.automsg.lite</string>
 <key>CFBundleName</key><string>AutoMsg Lite</string>
+<key>CFBundleIconFile</key><string>AutoMsg.icns</string>
 <key>CFBundleExecutable</key><string>AutoMsgLite</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>

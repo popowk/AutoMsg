@@ -63,3 +63,22 @@ test('grouped multilingual greeting preserves customer language before a languag
   assert.equal(calls.length,3);
  }finally{s.close();}
 });
+
+test('built-in technical support responds directly in supported languages and retains exact supplied English copy',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const ui=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const source=ui.slice(ui.indexOf('const templateLocaleCopy='),ui.indexOf('function templateLocales('));
+ const template=new Function(source+';return supportTemplate;')();
+ const [rule]=validateRules([template('support')]),matcher=compileRules([rule]);
+ assert.deepEqual(rule.keywords,['support','broken','warranty','reset','password','unbind']);
+ assert.deepEqual(rule.steps,[]);assert.equal(rule.handoff,false);
+ assert.equal(rule.reply,'You can add Whatsapp technical support:+86 136 9860 6826,he will help you solve it.');
+ for(const [message,lang] of [['support','en'],['broken','en'],['warranty','en'],['reset','en'],['password','en'],['unbind','en'],['忘记密码','zh'],['kata laluan','ms'],['kata sandi','id'],['mật khẩu','vi'],['contraseña','es'],['mot de passe','fr'],['senha','pt'],['كلمة المرور','ar']]){
+  const result=routeIntent(matcher,message,{first:true,clock,account});
+  assert.equal(language(message),lang,message);assert.equal(result.rule.id,'support',message);assert.equal(result.plan.done,true);assert.equal(result.plan.reply,lang==='en'?rule.reply:rule.locales[lang].reply);assert.match(result.plan.reply,/\+86 136 9860 6826/);
+ }
+ assert.equal(compileRules(validateRules([{...rule,keywords:['price']}])).direct('password'),null);
+});
+test('brand uses a single valid PNG asset',()=>{
+ const data=require('../src/brand.cjs');assert.equal(data.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(data.readUInt32BE(16),128);assert.equal(data.readUInt32BE(20),128);
+});

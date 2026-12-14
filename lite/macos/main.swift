@@ -69,6 +69,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "AutoMsg"
+        if let url = Bundle.main.url(forResource: "AutoMsg", withExtension: "png"), let image = NSImage(contentsOf: url) {
+            image.size = NSSize(width: 18, height: 18)
+            item.button?.image = image
+            item.button?.imagePosition = .imageLeft
+        }
         let menu = NSMenu()
         openItem = NSMenuItem(title: "打开管理后台", action: #selector(openPanel), keyEquivalent: "")
         openItem.target = self; openItem.isEnabled = false

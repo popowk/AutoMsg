@@ -23,13 +23,13 @@ function language(message,previous){
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  // Malay and Indonesian share many words; prefer distinctive cues and
  // retain the prior language on ambiguous shared vocabulary.
- if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng)(?=$|[^\p{L}])/u.test(input))return 'vi';
- if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej)(?=$|[^\p{L}])/u.test(input))return 'ms';
- if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara)(?=$|[^\p{L}])/u.test(input))return 'id';
+ if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng|đặt lại|mật khẩu|hủy liên kết|huỷ liên kết)(?=$|[^\p{L}])/u.test(input))return 'vi';
+ if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej|kata laluan|set semula|nyahpaut)(?=$|[^\p{L}])/u.test(input))return 'ms';
+ if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara|kata sandi|atur ulang|pengaturan ulang|putuskan tautan)(?=$|[^\p{L}])/u.test(input))return 'id';
  if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
- if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico)(?=$|[^\p{L}])/u.test(input))return 'pt';
- if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique)(?=$|[^\p{L}])/u.test(input))return 'fr';
- if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio)(?=$|[^\p{L}])/u.test(input))return 'es';
+ if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico|senha|resetar|redefinir|não funciona)(?=$|[^\p{L}])/u.test(input))return 'pt';
+ if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique|mot de passe|réinitialiser|reinitialiser|désassocier|desassocier|dissocier|ne fonctionne pas)(?=$|[^\p{L}])/u.test(input))return 'fr';
+ if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio|soporte técnico|contraseña|contrasena|restablecer|reiniciar|no funciona)(?=$|[^\p{L}])/u.test(input))return 'es';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input)||/(?:^|[^\p{L}])(?:i (?:need|want|would like)|how much|please (?:send|quote|help|provide)|thank you|can you|could you|not working)(?=$|[^\p{L}])/u.test(input))return 'en';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
