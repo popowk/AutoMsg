@@ -635,6 +635,19 @@ async function clearRecognition(kind){
  try{const result=await globalApi('recognition',{[kind]:{clear:true}});if(auth===authRevision)renderRecognition(kind,result[kind]);}finally{form.inert=false;}
 }
 $('recognition-form').onsubmit=action(saveRecognition);
+function speechPreset(currentUrl,url,model){
+ return {url,model,clearDraftKey:String(currentUrl||'').trim()!==url};
+}
+function chooseSpeechPreset(url,model){
+ const preset=speechPreset($('speech-url').value,url,model);
+ if(preset.clearDraftKey){$('speech-key').value='';$('speech-clear-key').checked=false;}
+ $('speech-url').value=preset.url;$('speech-model').value=preset.model;
+ configChanged('speech');
+ $('speech-status').textContent='已选择在线服务 · 填写密钥并测试后保存';
+}
+$('speech-groq').onclick=()=>chooseSpeechPreset('https://api.groq.com/openai/v1/audio/transcriptions','whisper-large-v3');
+$('speech-groq-turbo').onclick=()=>chooseSpeechPreset('https://api.groq.com/openai/v1/audio/transcriptions','whisper-large-v3-turbo');
+$('speech-siliconflow').onclick=()=>chooseSpeechPreset('https://api.siliconflow.cn/v1/audio/transcriptions','FunAudioLLM/SenseVoiceSmall');
 $('speech-test').onclick=action(()=>checkRecognition('speech'));
 $('vision-test').onclick=action(()=>checkRecognition('vision','image'));
 $('vision-test-video').onclick=action(()=>checkRecognition('vision','video'));
