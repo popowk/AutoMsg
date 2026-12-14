@@ -119,12 +119,25 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
   const enrichContact=statement(db,"UPDATE contacts SET phone_number=CASE WHEN phone_number='' THEN ? ELSE phone_number END,referral=CASE WHEN referral='' THEN ? ELSE referral END WHERE phone=? AND ((phone_number='' AND ?<>'') OR (referral='' AND ?<>'')) AND EXISTS(SELECT 1 FROM messages WHERE id=? AND phone=contacts.phone)");
+  db.exec("CREATE INDEX IF NOT EXISTS messages_remote ON messages(remote_id) WHERE remote_id<>''; CREATE INDEX IF NOT EXISTS outgoing_remote ON outgoing(remote_id) WHERE remote_id<>''");
+  const externalOutgoing=statement(db,"INSERT OR IGNORE INTO outgoing(id,phone,body,created,state,remote_id) VALUES(?,?,?,?,?,?)");
+  const knownOutbound=statement(db,"SELECT 1 FROM outgoing WHERE remote_id=? UNION ALL SELECT 1 FROM messages WHERE remote_id=? LIMIT 1");
   function enqueue(items){
     if(!items.length)return;const notificationEnabled=!!getNotification()?.enabled;
     const result=transaction(db,()=>{
-      let added=0,enriched=0,liveAdded=0;
+      let added=0,enriched=0,liveAdded=0;const takeovers=new Set();
       for(const m of items){
         const source=referral(m.referral),meta=source?JSON.stringify(source):'',phone=digits(m.phoneNumber)||digits(m.from);
+        if(m.outgoing){
+          if(!m.id||knownOutbound.get(m.id,m.id))continue;
+          const body=m.attachment?'[附件] '+String(m.attachment.name||'attachment').slice(0,120)+(m.text?'\n'+m.text:''):m.text;if(!body)continue;
+          const id='device-'+crypto.createHash('sha256').update(m.id).digest('hex');
+          if(externalOutgoing.run(id,m.from,body,m.timestamp,m.history?'device_history':'device_sent',m.id).changes){
+            const prior=statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from);contact.run(m.from,prior?.name||phone||m.from,m.timestamp,phone,'');added++;
+            if(!m.history&&Math.abs(now()-m.timestamp)<=120000){pauseContact.run(1,m.from);clearFlow.run(m.from);takeovers.add(m.from);}
+          }
+          continue;
+        }
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
         if(insert.run(m.id,m.from,name,captionText(m.text,m.attachment),m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta).changes){
           added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history){liveAdded++;if(notificationEnabled)queueNotification.run(m.id);}
@@ -135,11 +148,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           enriched+=Number(enrichContact.run(phone,meta,m.from,phone,meta,m.id).changes);
         }
       }
-      return {added,enriched,liveAdded};
+      return {added,enriched,liveAdded,takeovers};
     });
+    for(const phone of result.takeovers){burstWaits.delete(phone);replyWaitIds.delete(phone);}
     if(result.added||result.enriched)onChange();
     if(result.liveAdded)try{onInbound(result.liveAdded);}catch{}
-    if(cacheRoot&&result.added){for(const m of items)if(!m.history&&m.attachment&&['image','audio','video','sticker'].includes(mediaKind(m.attachment))&&prefetchQueue.size<64&&!chatCache.get('media',m.id))prefetchQueue.add(m.id);void prefetchMedia();}
+    if(cacheRoot&&result.added){for(const m of items)if(!m.outgoing&&!m.history&&m.attachment&&['image','audio','video','sticker'].includes(mediaKind(m.attachment))&&prefetchQueue.size<64&&!chatCache.get('media',m.id))prefetchQueue.add(m.id);void prefetchMedia();}
     void drain().catch(()=>console.error('AutoMsg reception worker failed'));
     void notify().catch(()=>console.error('AutoMsg notification worker failed'));
   }
