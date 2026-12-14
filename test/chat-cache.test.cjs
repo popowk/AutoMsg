@@ -43,3 +43,16 @@ test('native avatar cache uses account-provided endpoint and avoids repeat remot
   await assert.rejects(s.customerAvatar('00000'),/客户不存在/);
  }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('linked device media is prefetched after reconnect and can be opened offline',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-device-cache-'));
+ const file=path.join(root,'chat.sqlite'),cacheRoot=path.join(root,'cache'),clock=1800000000000;
+ const asset={data:Buffer.from('phone image'),mime:'image/png',name:'phone.png'};let online=false,downloads=0,s;
+ const options={file,cacheRoot,now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:false,nativeReady:()=>online,nativeDownload:async()=>{downloads++;if(!online)throw Error('offline');return asset;}}),getRules:()=>[]};
+ try{s=createReception(options);s.enqueue([{id:'phone-image',from:'123456789',name:'Customer',text:'photo',timestamp:clock,outgoing:true,history:true,attachment:{provider:'native',raw:'{}',kind:'image',mime:'image/png',name:'phone.png'}}]);
+ assert.equal(downloads,0);s.close();online=true;s=createReception(options);s.recover();
+ for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+ assert.equal(downloads,1);const id=s.conversation('123456789').outgoing[0].id;assert.equal(createChatCache(cacheRoot).has('media',id),true);
+ s.close();online=false;s=createReception(options);assert.deepEqual(await s.downloadAttachment(id),asset);assert.equal(downloads,1);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});

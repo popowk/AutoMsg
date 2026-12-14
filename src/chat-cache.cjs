@@ -4,9 +4,21 @@ const {MAX}=require('./inbound-media.cjs');
 // Account-local cache, never a public static directory. Store metadata and
 // bytes atomically in a single file; identifiers never become paths.
 function createChatCache(root,{limit=1024*1024*1024,now=Date.now}={}){
- if(!root)return {get:()=>null,put:()=>false};
+ if(!root)return {get:()=>null,has:()=>false,put:()=>false};
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const file=(kind,id)=>path.join(root,crypto.createHash('sha256').update(kind+'\0'+id).digest('hex')+'.cache');
+ // Existence checks for prefetch should not load multi-megabyte media.
+ function has(kind,id){
+  let fd;
+  try{const name=file(kind,id),stat=fs.statSync(name);
+   if(!stat.isFile()||stat.size>MAX+2048||stat.size<5||kind==='avatar'&&now()-stat.mtimeMs>7*86400000)return false;
+   fd=fs.openSync(name,'r');const head=Buffer.alloc(4);
+   if(fs.readSync(fd,head,0,4,0)!==4)return false;
+   const len=head.readUInt32BE(0);if(len<2||len>2044||len+4>=stat.size)return false;
+   const bytes=Buffer.alloc(len);if(fs.readSync(fd,bytes,0,len,4)!==len)return false;
+   const meta=JSON.parse(bytes.toString('utf8'));return meta.kind===kind&&typeof meta.mime==='string'&&typeof meta.name==='string';
+  }catch{return false;}finally{if(fd!==undefined)try{fs.closeSync(fd);}catch{}}
+ }
  function get(kind,id){
   try{
    const name=file(kind,id),stat=fs.statSync(name);
@@ -34,7 +46,7 @@ function createChatCache(root,{limit=1024*1024*1024,now=Date.now}={}){
   try{fs.writeFileSync(temp,Buffer.concat([head,meta,asset.data]),{mode:0o600});fs.renameSync(temp,target);prune();return true;}
   catch{try{fs.unlinkSync(temp);}catch{}return false;}
  }
- return {get,put};
+ return {get,has,put};
 }
 const inlineTypes=new Set(['image/jpeg','image/png','image/webp','video/mp4','audio/ogg','audio/mpeg','audio/mp4','audio/aac','audio/amr','audio/wav','audio/x-wav','audio/webm']);
 function mediaRange(header,size){

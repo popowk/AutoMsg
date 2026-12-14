@@ -45,6 +45,9 @@ function language(message,previous){
 function isGreeting(message){
  return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते)[!！.。?？\s]*$/u.test(norm(message));
 }
+function isAcknowledgement(message){
+ return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ठीक छ|धन्यवाद)[!！.。?\s]*$/iu.test(norm(message));
+}
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
  if(/^(?:back to (?:the )?menu|return to (?:the )?menu|show (?:the )?menu|返回(?:业务)?目录|返回菜单|volver al menú|retour au menu|voltar ao menu|kembali ke menu|trở về menu|quay lại menu)[.!?。！\s]*$/u.test(input))return {menu:true};
@@ -87,6 +90,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  if(requestsEmail(message)){const reply='info@jovision.com',rule={intent:'Email'};return {rule,match:{intent:rule.intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:!valid,handoff:false,menu:!!valid},reason:{kind:'email'}};}
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
+ if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
  if(listRule&&(!current||current.id===listRule.id&&state.index<2)){
