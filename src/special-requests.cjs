@@ -90,7 +90,7 @@ const dealerCopy={
 };
 const becomingDealer=t=>/(?:\b(?:become|becoming|be|work as|apply (?:as|to be|to become)|want to be|want to become|interested in becoming|looking to become|hope to become|plan to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|\b(?:interested in|looking to|applying to)\s+(?:becoming|be|join)\s+(?:your |a |an )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
- const t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
+ const t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
  if(becomingDealer(t)||/^(?:je (?:veux|souhaite|voudrais) devenir|(?:quiero|quisiera|deseo) ser|(?:quero|gostaria de) (?:ser|me tornar)|(?:saya|kami) (?:ingin|mahu|mau|nak) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|أريد أن أصبح|আমি .*হতে চাই|म .*बन्न चाहन्छु)/iu.test(t))return null;
@@ -126,7 +126,7 @@ function localDealerRequest(raw,lang='en'){
   ar:/(?:موزع|وكيل)\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u
  };
  const localizedPlace=placePatterns[language]?.exec(text)?.[1];
- let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？,，;；]+$/u,'').trim();
+ let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？؟,，;；]+$/u,'').trim();
  if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي)$/iu.test(place))place='';
  return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place};
 }
@@ -179,7 +179,7 @@ function multilingualFAQ(t,preferred){
  return null;
 }
 function specialRequest(message,lang='en'){
- const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
+ const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
  // A single request for both verified contact channels must not be
  // mistaken for a product answer in an active purchase flow.
