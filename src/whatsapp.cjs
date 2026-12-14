@@ -475,7 +475,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function armBurst(){
     clearTimeout(burstTimer);burstTimer=null;
     if(closed||isDraining()||!burstWaits.size||active.size>=limit)return;
-    const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())return;
+    const s=getSettings();if(s?.kind==='native'&&(s.nativeReceptionReady||s.nativeReady)&&!(s.nativeReceptionReady||s.nativeReady)())return;
     const pending=pendingPhones(db,[...burstWaits.keys()]);
     for(const phone of burstWaits.keys())if(!pending.has(phone)){burstWaits.delete(phone);replyWaitIds.delete(phone);}
     if(!burstWaits.size)return;
@@ -568,7 +568,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(running||closed||isDraining())return;running=true;
     try{
       while(!closed&&!isDraining()&&active.size<limit){
-        const s=getSettings();if(s?.kind==='native'&&s.nativeReady&&!s.nativeReady())break;
+        const s=getSettings();if(s?.kind==='native'&&(s.nativeReceptionReady||s.nativeReady)&&!(s.nativeReceptionReady||s.nativeReady)())break;
         const excluded=[...active];while(excluded.length<3)excluded.push('');
         const clock=Date.now(),waiting=[...burstWaits].filter(([,due])=>due>clock).map(([phone])=>phone);
         const stops=pendingPhones(db,waiting,true),held=waiting.filter(phone=>!stops.has(phone));

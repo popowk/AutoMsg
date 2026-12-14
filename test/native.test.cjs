@@ -203,6 +203,18 @@ test('native history diagnostics report batches without claiming complete phone 
  const engine=createNative({root,load:async()=>lib,now:()=>clock,onMessage:(_id,m)=>rows.push(...m)});
  try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').historySync.batches,0);
  ev.emit('messaging-history.set',{messages:[{key:{id:'a',fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:clock/1000,message:{conversation:'hello'}}],isLatest:false});
- ev.emit('messaging-history.set',{messages:[],isLatest:true});assert.deepEqual(engine.status('12345').historySync,{batches:2,received:1,lastAt:clock,latest:true});
+ ev.emit('messaging-history.set',{messages:[],isLatest:true});assert.deepEqual(engine.status('12345').historySync,{batches:2,received:1,lastAt:clock,latest:true,waiting:false});
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('reconnect holds automatic reception briefly for history but leaves manual transport ready',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-history-grace-')),ev=new EventEmitter(),timers=new Map(),rows=[];let seq=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){}})};
+ const engine=createNative({root,load:async()=>lib,historyGraceMs:5000,onMessage:(_id,batch)=>rows.push(batch.length),schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);assert.equal(engine.receptionReady('12345'),false);
+ const messages=Array.from({length:405},(_,i)=>({key:{id:'m'+i,fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:1800000000,message:{conversation:'hello'}}));
+ ev.emit('messaging-history.set',{messages,isLatest:true});assert.deepEqual(rows,[200,200,5]);assert.equal(engine.receptionReady('12345'),true);assert.equal(timers.size,0);
+ engine.stop('12345');await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(engine.receptionReady('12345'),false);
+ const [id,task]=timers.entries().next().value;assert.equal(task.delay,5000);timers.delete(id);task.fn();assert.equal(engine.receptionReady('12345'),true);engine.stop('12345');assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });

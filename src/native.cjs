@@ -24,7 +24,7 @@ function parse(msg,lib,outgoing=false){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt)||phoneFromJid(key.senderPn),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
+function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,historyGraceMs=0,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
  function networkKey(){
   try{
@@ -34,13 +34,13 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
   }catch{return null;}
  }
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
   cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
  }
  function clearHandshake(s){cancel(s.handshake);s.handshake=null;}
- function release(s){clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
+ function release(s){cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
  function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  // Deleted accounts must not leave session entries or active callbacks behind.
  function forget(id){
@@ -99,10 +99,11 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    socket.ev.on('lid-mapping.update',value=>{
     for(const item of Array.isArray(value)?value:[value])if(item)applyMapping(item.lid,item.pn);
    });
+   function finishHistoryWait(){if(!current()||!s.historyWaiting)return;cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;onChange(id);}
    socket.ev.on('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){clearHandshake(s);s.qr=u.qr;s.state='SCAN_QR_CODE';}
-    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;s.networkLost=false;try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
+    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;s.networkLost=false;cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=historyGraceMs>0&&!s.historySync.latest;if(s.historyWaiting){s.historyTimer=schedule(finishHistoryWait,Math.min(10000,historyGraceMs));s.historyTimer?.unref?.();}try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       const isReason=(name,fallback)=>code===fallback||(code!==undefined&&code===lib.DisconnectReason?.[name]);
@@ -125,7 +126,9 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    const recentAds=new Map();
    function ingestMessages(messages,historical=false,append=false){
     if(!current()||!Array.isArray(messages))return;
-    const rows=[];
+    let rows=[],unknown=new Set();
+    const flush=()=>{if(!rows.length)return;const batch=rows;rows=[];try{onMessage(id,batch);for(const row of batch)if(!row.phoneNumber&&unknown.size<500)unknown.add(row.from);}catch{console.error('AutoMsg native reception failed');}};
+    const appendRow=row=>{rows.push(row);if(rows.length>=200)flush();};
     for(const msg of messages)try{
       if(msg?.key?.fromMe===true){
        const from=fromJid(msg.key.remoteJid,'s.whatsapp.net'),ad=nativeReferral(unwrapMessage(msg.message));
@@ -133,14 +136,14 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
        if(s.localIds.has(msg.key.id))continue;
        const row=parse(msg,lib,true);if(!row||(!row.text&&!row.attachment))continue;
        const freshAppend=append&&s.openedAt>0&&row.timestamp>=Math.floor(s.openedAt/1000)*1000&&Math.abs(now()-row.timestamp)<=60000;
-       rows.push({...row,outgoing:true,history:historical&&!freshAppend});continue;
+       appendRow({...row,outgoing:true,history:historical&&!freshAppend});continue;
       }
-      const row=parse(msg,lib);if(!row)continue;if(historical){rows.push({...row,history:true});continue;}const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}rows.push(row);
+      const row=parse(msg,lib);if(!row)continue;if(historical){appendRow({...row,history:true});continue;}const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}appendRow(row);
     }catch{}
-    if(rows.length)try{for(let i=0;i<rows.length;i+=200)onMessage(id,rows.slice(i,i+200));void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from).slice(0,500)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
+    flush();if(unknown.size)void resolveNumbers([...unknown]).catch(()=>{});
    }
    socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
-   socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true)s.historySync.latest=true;onChange(id);});
+   socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true){s.historySync.latest=true;if(s.historyWaiting){finishHistoryWait();return;}}onChange(id);});
    socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}}});
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
@@ -175,7 +178,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,historySync:{...s.historySync}};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,historySync:{...s.historySync,waiting:s.historyWaiting}};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}
@@ -205,6 +208,6 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    },asset.mime,asset.name,45000,limit);
   }finally{s.busy--;}
  }
- return {start,stop,forget,action,qr,status,send,read,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
+ return {start,stop,forget,action,qr,status,receptionReady:id=>status(id).ok&&!sessions.get(id)?.historyWaiting,send,read,download,avatar,checkNetwork,canConfigure:id=>{const s=get(id);return !s.busy&&!s.socket&&!s.timer&&['STOPPED','FAILED','LOGGED_OUT','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED'].includes(s.state);},idle:id=>id===undefined?[...sessions.values()].every(s=>!s.busy):!sessions.get(id)?.busy,close:()=>{closed=true;for(const id of sessions.keys())stop(id);sessions.clear();}};
 }
 module.exports={createNative,parse,jid};

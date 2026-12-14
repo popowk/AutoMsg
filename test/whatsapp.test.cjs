@@ -147,3 +147,13 @@ test('recent recovered human reply interrupts an existing flow but never overrid
  s.enqueue([{...msg,id:'new-history-customer',from:'987654321',outgoing:true,history:true,text:'Old conversation',timestamp:clock}]);assert.equal(s.contactRow('987654321').paused,0);
  }finally{s.close();}
 });
+
+test('reconnect reception waits for recovered manual takeover before sending pending messages',async()=>{
+ let clock=1800000000000,ready=false;const phone='123456789',calls=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeReceptionReady:()=>ready,nativeSend:async()=>{calls.push(1);return {ok:true,id:'auto'};}}),getRules:()=>[{id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['buy'],reply:'Which product?'}]});
+ try{s.enqueue([{id:'pending',from:phone,name:'Customer',text:'buy',timestamp:clock}]);assert.equal(calls.length,0);
+ clock+=1000;s.enqueue([{id:'offline-phone',from:phone,name:'Customer',text:'Human reply',timestamp:clock,outgoing:true,history:true}]);assert.equal(s.contactRow(phone).paused,1);
+ ready=true;s.recover();for(let i=0;i<30&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,0);assert.equal(s.conversation(phone).inbound[0].state,'paused');
+ }finally{s.close();}
+});
