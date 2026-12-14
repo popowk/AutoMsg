@@ -145,8 +145,12 @@ function dealerReply(lang,index,country='',countryCode=''){
 function specialRequest(message,lang='en'){
  const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
+ // A single request for both verified contact channels must not be
+ // mistaken for a product answer in an active purchase flow.
+ const channels=/^(?:(?:(?:what (?:is|are)|what's|can you|could you|please|may i|can i|could i) )?(?:(?:send|share|provide|give|get|have) (?:me )?)?(?:your |the |company |official )?(?:e-?mail(?: address| id)?\s*(?:and|&|,)\s*(?:your |official |company )?(?:website|web site)(?: (?:address|link))?|(?:website|web site)(?: (?:address|link))?\s*(?:and|&|,)\s*(?:your |company )?e-?mail(?: address| id)?)(?: please| pls)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方)?(?:邮箱(?:地址)?(?:和|及|、|与)官网(?:地址)?|官网(?:地址)?(?:和|及|、|与)邮箱(?:地址)?))$/iu;
+ if(channels.test(t))return {kind:'contact_details',intent:'Contact details',reply:'Email: '+facts.email+'\nWebsite: '+facts.website};
  if(requestsEmail(raw))return {kind:'email',intent:'Email',reply:facts.email};
- if(website.test(t))return {kind:'website',intent:'Website',reply:facts.website};
+ if(website.test(t)||/^(?:(?:what is|what's|please (?:send|share|provide)|(?:can|could) you (?:send|share|provide)) (?:me )?)?(?:your |company |official )*(?:website|web site) (?:address|link|url)(?: please| pls)?$/iu.test(t))return {kind:'website',intent:'Website',reply:facts.website};
  if(technical.test(t)&&!/微信/u.test(t))return {kind:'support_contact',intent:'Technical support contact',reply:'WhatsApp: '+facts.support};
  for(const [code,re] of headquartersLocation)if(re.test(t))return {kind:'headquarters',intent:'Headquarters',reply:headquarters[code]||headquarters.en};
  const explicit=explicitLocation(raw);
