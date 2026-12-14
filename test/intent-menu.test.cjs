@@ -315,3 +315,11 @@ test('explicit multi-product orders preserve every item and quantity and send th
  assert.notEqual(routeIntent(m,'4MP 2 pcs\n4G 3 pcs',{first:true,clock,account})?.reason?.kind,'product_list');
  assert.notEqual(routeIntent(m,'JVS-N47-AOR 12 pcs\nbroken camera',{first:true,clock,account})?.reason?.kind,'product_list');
 });
+
+test('polite acknowledgements in an active flow preserve fields and do not send a mechanical reply',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account},active=routeIntent(m,'buy',opts).plan.state;
+ for(const input of ['Thank you','OK','Got it','谢谢','收到','Merci','Gracias','Obrigado','Terima kasih','Cảm ơn','شكرا','ধন্যবাদ','धन्यवाद']){
+  const r=routeIntent(m,input,{...opts,state:active});assert.equal(r.reason.kind,'acknowledgement',input);assert.equal(r.plan.reply,'');assert.deepEqual(r.plan.state,active);assert.deepEqual(r.plan.fields,[]);
+ }
+ assert.equal(routeIntent(m,'NVR',{...opts,state:active}).plan.fields[0].value,'NVR');
+});
