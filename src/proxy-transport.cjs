@@ -17,9 +17,10 @@ function standardTransport(value){
  }};
  return transport;
 }
-function createTransport(value){
+function createTransport(value,{xrayRuntime}={}){
  if(!String(value).startsWith('vless://'))return standardTransport(value);
- return require('./xray-client.cjs').startXray(value).then(bridge=>{
+ require('./vless.cjs').parseVless(value);
+ return Promise.resolve().then(async()=>require('./xray-client.cjs').startXray(value,xrayRuntime?{binary:await xrayRuntime.ensure()}:undefined)).then(bridge=>{
   let transport;
   try{transport=standardTransport(bridge.url);}catch(e){bridge.close();throw e;}
   const close=transport.close;transport.close=()=>{if(transport.closed)return;try{close();}finally{bridge.close();}};
