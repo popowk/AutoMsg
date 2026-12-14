@@ -124,3 +124,14 @@ test('multilingual local office and dealer lookups preserve explicit places with
   const r=routeIntent(m,message,opts);assert.equal(r.plan.handoff,true,message);assert.equal(r.plan.state,null);assert.equal(r.plan.fields[0].value,place);assert.equal(r.plan.mediaId,'');
  }
 });
+
+test('technical parameter questions across eleven languages never steal explicit purchase or datasheet requests',()=>{
+ const examples=[['en','What is the night vision range?'],['zh','这款摄像头支持ONVIF吗？'],['ms','Berapa jarak penglihatan malam?'],['id','Berapa kapasitas baterai?'],['vi','Độ phân giải bao nhiêu?'],['es','¿Cuál es la resolución?'],['fr','Quelle est la résolution ?'],['pt','Qual é a resolução?'],['ar','هل يدعم ONVIF؟'],['bn','রেজোলিউশন কত?'],['ne','ब्याट्री क्षमता कति?']];
+ for(const [lang,message] of examples){const r=specialRequest(message);assert.equal(r?.kind,'technical_parameters',message);assert.equal(r.lang,lang,message);assert.equal(r.handoff,true);assert.ok(r.reply);}
+ for(const message of ['Need 20 4G cameras with 5MP resolution','需要20台4G摄像头，分辨率500万','Buy 20 4G cameras, does it support PoE?','Quiero comprar 20 cámaras, ¿qué resolución tienen?','20 pcs 5 MP cameras?','4G solar CCTV','Please send the datasheet','I need 4G cameras','No need for a technical datasheet'])assert.equal(specialRequest(message),null,message);
+ const m=compileRules(validateRules([{id:'purchase',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Thanks',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],completion:'Thank you',handoff:true}]));
+ const opts={clock:1800000000000,account:'12345',first:true};
+ const purchase=routeIntent(m,'Buy 20 4G cameras, does it support PoE?',opts);assert.equal(purchase.rule.id,'purchase');
+ const state={postAttachment:true,account:opts.account,intent:'Purchase',lang:'en',expires:opts.clock+60000};
+ for(const [lang,message] of examples){const r=routeIntent(m,message,{...opts,state});assert.equal(r.plan.reply,specialRequest(message,lang).reply);assert.equal(r.plan.handoff,true);assert.equal(r.plan.mediaId,'');}
+});
