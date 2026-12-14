@@ -59,8 +59,19 @@ const location=[
  ['bn',/^(?:আপনাদের কোম্পানি কোথায়|আপনাদের ঠিকানা|কোম্পানির ঠিকানা)$/u],
  ['ne',/^(?:तपाईंको कम्पनी कहाँ छ|कम्पनीको ठेगाना|तपाईं कहाँ हुनुहुन्छ)$/u]
 ];
+// Questions about an office in a named market are not headquarters questions.
+const internationalOffice=[
+ ['fr',/^(?:o[uù] (?:est|se trouve) votre (?:bureau|entreprise)|adresse de votre (?:bureau|entreprise))\s+(?:en|à|au|aux)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['es',/^(?:d[oó]nde (?:est[aá]|se encuentra) su (?:oficina|empresa)|direcci[oó]n de su (?:oficina|empresa))\s+en\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['pt',/^(?:onde fica (?:a )?sua (?:empresa|loja)|endere[cç]o (?:da|de sua) (?:empresa|loja))\s+(?:em|no|na)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['ms',/^(?:alamat|lokasi) (?:syarikat|pejabat) (?:anda )?di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['id',/^(?:alamat|lokasi) (?:perusahaan|kantor) (?:anda )?di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['vi',/^(?:địa chỉ|vị trí) (?:công ty|văn phòng) (?:của bạn )?ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['ar',/^(?:أين (?:تقع شركتكم|يقع مكتبكم)|عنوان (?:الشركة|المكتب))\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u]
+];
 function explicitLocation(raw){
- const text=String(raw??'').normalize('NFKC').trim();
+ const text=String(raw??'').normalize('NFKC').trim().replace(/^[¿¡]+/u,'');
+ for(const [lang,re] of internationalOffice){const match=text.match(re);if(match)return {lang,place:match[1].trim().replace(/[.]+$/u,'')};}
  const en=text.match(/^(?:where (?:are you|is (?:your )?(?:company|office))(?: located| based)?|(?:(?:what is|what's) )?(?:your |company )?(?:address|location))\s+(?:in|at)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu);
  if(en)return {lang:'en',place:en[1].trim().replace(/[.]+$/u,'')};
  const zh=text.match(/^(?:请问)?(?:你们(?:的)?公司?|贵公司|公司)(?:在|位于)([\p{L}\p{M}]{2,30})(?:哪里|哪儿|地址|位置)[？?！!。.]?$/u);
