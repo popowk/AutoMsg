@@ -182,7 +182,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         const target=notificationTarget(settings);
         if(m.notification_target&&m.notification_target!==target){mark('failed','Webhook 配置已变更，未重试');continue;}
-        if(getTranslation()?.enabled&&m.body){await ensureTranslation(m.id);if(closed||isDraining())break;if(getNotification()!==settings)continue;}
+        if(getTranslation()?.enabled&&m.body){await ensureTranslation(m.id);if(closed||isDraining())break;const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         mark('sending');
         try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName()},fetchImpl);mark('sent');}
