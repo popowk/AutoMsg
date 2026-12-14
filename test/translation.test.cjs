@@ -83,3 +83,18 @@ test('Azure retries one explicit transient response but does not retry authentic
  assert.equal(value.text,'你好');assert.equal(attempts,2);
  attempts=0;await assert.rejects(translate(cfg,'Hello',async()=>{attempts++;return Response.json({error:'unauthorized'},{status:401});}),/请求失败/);assert.equal(attempts,1);
 });
+
+test('turning translation off while a request is in flight discards the result',async()=>{
+ const clock=1800000000000;let active={enabled:true,key:'secret',region:'eastasia',enabledAt:clock-1},resolveFetch;
+ const settings={kind:'native',enabled:false,phone:'12345'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>active,translationFetchImpl:async()=>new Promise(resolve=>{resolveFetch=resolve;})});
+ try{
+  s.enqueue([{id:'disable-midflight',from:'254700000009',name:'Customer',text:'Hello',timestamp:clock}]);
+  for(let i=0;i<50&&!resolveFetch;i++)await new Promise(r=>setImmediate(r));
+  assert.equal(typeof resolveFetch,'function');
+  active={enabled:false,key:'secret',region:'eastasia',enabledAt:0};
+  resolveFetch(Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:'你好'}]}]));
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  const row=s.conversation('254700000009').inbound[0];assert.equal(row.translation,'');assert.equal(row.translation_state,'disabled');
+ }finally{s.close();}
+});
