@@ -134,3 +134,16 @@ test('offline desktop read survives restart and forwards only the matching inbou
   assert.equal(calls.length,2);
  }finally{service?.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('recent recovered human reply interrupts an existing flow but never overrides later explicit resume',async()=>{
+ let clock=1800000000000;const phone='123456789',calls=[];
+ const rule={id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['buy'],reply:'Hello',steps:[{field:'Product',question:'Which product?',type:'text'},{field:'Quantity',question:'How many?',type:'number'}],completion:'Thank you',handoff:true};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[rule],fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'auto-'+calls.length}]})};}});
+ const tick=async()=>{for(let i=0;i<30&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
+ const msg={from:phone,name:'Customer',text:'buy',timestamp:clock};
+ try{s.enqueue([{...msg,id:'in'}]);await tick();assert.equal(calls.length,1);assert.equal(s.contactRow(phone).paused,0);
+ clock+=60000;s.enqueue([{...msg,id:'offline-human',outgoing:true,history:true,text:'Human reply',timestamp:clock-1000}]);assert.equal(s.contactRow(phone).paused,1);
+ s.pause(phone,false);clock+=60000;s.enqueue([{...msg,id:'replayed-human',outgoing:true,history:true,text:'Old reply',timestamp:clock-61000}]);assert.equal(s.contactRow(phone).paused,0);
+ s.enqueue([{...msg,id:'new-history-customer',from:'987654321',outgoing:true,history:true,text:'Old conversation',timestamp:clock}]);assert.equal(s.contactRow('987654321').paused,0);
+ }finally{s.close();}
+});
