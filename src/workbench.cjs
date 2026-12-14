@@ -16,9 +16,10 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
  if(!statement(db,'PRAGMA table_info(profiles)').all().some(c=>c.name==='owner'))db.exec("ALTER TABLE profiles ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='unread'))db.exec("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0");
- db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1; CREATE INDEX IF NOT EXISTS outgoing_sent ON outgoing(created) WHERE state=\'sent\'');
+ db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1');
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE outgoing ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
+ db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
  let active=0,compactSql;
  // Never return the native download envelope in conversation responses.
  const outgoingSql="SELECT id,phone,body,created,state,remote_id,error,media_id,CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',substr(json_extract(attachment,'$.name'),1,120),'caption',substr(json_extract(attachment,'$.caption'),1,4096),'kind',substr(json_extract(attachment,'$.kind'),1,32),'mime',substr(json_extract(attachment,'$.mime'),1,100)) ELSE '' END AS attachment FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200";
@@ -117,7 +118,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  function readStats(clock){
   const ranges=periods(clock),entries=Object.entries(ranges);
   const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
-  const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state='sent'").join(' UNION ALL ');
+  const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state IN ('sent','device_sent','device_history')").join(' UNION ALL ');
   const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
   const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
   const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
@@ -127,7 +128,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // Incoming timestamps may be slightly ahead of the local clock. Invalidate
   // exactly when the next stored future message becomes eligible, or at the
   // next Beijing midnight, even if no SQL write occurs.
-  const next=statement(db,"SELECT MIN(t) AS next FROM (SELECT MIN(received) AS t FROM messages WHERE received>? UNION ALL SELECT MIN(created) AS t FROM outgoing WHERE state='sent' AND created>?)").get(clock,clock).next;
+  const next=statement(db,"SELECT MIN(t) AS next FROM (SELECT MIN(received) AS t FROM messages WHERE received>? UNION ALL SELECT MIN(created) AS t FROM outgoing WHERE state IN ('sent','device_sent','device_history') AND created>?)").get(clock,clock).next;
   return {value,clock,until:Math.min(ranges.today[0]+86400000,next??Infinity)};
  }
  const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
