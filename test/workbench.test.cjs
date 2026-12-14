@@ -185,3 +185,25 @@ test('manual statistics include deduplicated linked-device sends and their origi
  assert.equal(s.conversation(phone).outgoing.length,2);
  }finally{s.close();}
 });
+
+test('linked-device manual follow-up allows old conversations but retains opt-out and API service windows',async()=>{
+ let clock=1800000000000,kind='native',calls=0;
+ const phone='123456789',s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind,enabled:false,phone:'12345',version:'v25.0',token:'test',nativeReady:()=>true,nativeSend:async()=>({ok:true,id:'native-'+(++calls)})}),getRules:()=>[],fetchImpl:async()=>{throw Error('unexpected API send');}});
+ try{
+  s.enqueue([{id:'old-in',from:phone,name:'Customer',text:'Hello',timestamp:clock}]);
+  for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  clock+=3*86400000;
+  assert.equal(s.conversation(phone).manualWindowRequired,false);
+  const first=await s.manualReply(phone,'Following up','0123456789abcdef','',true);assert.equal(first.state,'sent');assert.equal(calls,1);
+  const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
+  const second=await s.manualReply(phone,'', '0123456789abcde1',doc.id,true);assert.equal(second.state,'sent');assert.equal(calls,2);
+  for(const apiKind of ['cloud','gateway']){
+   kind=apiKind;assert.equal(s.conversation(phone).manualWindowRequired,true);
+   await assert.rejects(s.manualReply(phone,'Follow up','0123456789abcde2','',true),/24 小时/);
+  }
+  kind='native';s.enqueue([{id:'stop-in',from:phone,name:'Customer',text:'STOP',timestamp:clock}]);
+  for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  await assert.rejects(s.manualReply(phone,'Follow up','0123456789abcde3','',true),/已退订/);
+  assert.equal(calls,2);
+ }finally{s.close();}
+});

@@ -50,6 +50,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
    data=structuredClone(compactRows());
   }else data=readConversation(phone,false);
   if(!data)return null;
+  data.manualWindowRequired=getSettings()?.kind!=='native';
   const {outgoing}=data;
   // Recover only explicitly supplied request IDs, scoped to this customer and database.
   if(Array.isArray(pendingIds)&&pendingIds.length<=64){
@@ -142,8 +143,13 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   if(c.opted_out||pendingStop(db,phone))throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');if(s.kind==='native'&&s.nativeReady&&!s.nativeReady())throw Error('扫码账号未连接');
   if(!c.paused&&takeover!==true)throw Error('请先人工接管');
-  const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND (body<>'' OR attachment<>'') AND "+notCall).get(phone).last;
-  if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
+  // The 24-hour customer service window is a Business Platform rule.
+  // A linked-device account may manually follow up with an existing customer.
+  // Keep the API/gateway guard and all opt-out, archive and in-flight checks.
+  if(s.kind!=='native'){
+   const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND (body<>'' OR attachment<>'') AND "+notCall).get(phone).last;
+   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
+  }
   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
   if(phone.startsWith('lid:')&&!['gateway','native'].includes(s.kind))throw Error('无效客户地址');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
