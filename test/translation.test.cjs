@@ -74,7 +74,7 @@ test('only post-activation messages are translated across reconnect recovery; ol
   assert.equal(s.conversation('254700000004').inbound[0].translation,'');
   // Replayed delivery of an older message cannot backfill it.
   await push([{id:'before-open',from:'254700000001',name:'Old',text:'Old message',timestamp:clock-1}]);
-  assert.deepEqual(calls,['New message']);
+  assert.deepEqual(calls,['New message','Recovered after reconnect']);
  }finally{s.close();}
 });
 test('Azure retries one explicit transient response but does not retry authentication failures',async()=>{
