@@ -34,7 +34,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
   }catch{return null;}
  }
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
   cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
@@ -55,7 +55,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  async function start(id,reset=false,retrying=!reset){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
-  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const key=networkKey();if(key!==null){s.networkKey=key;s.networkLost=key==='[]';}const epoch=++s.epoch;s.state='STARTING';s.qr='';s.busy++;onChange(id);
+  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const key=networkKey();if(key!==null){s.networkKey=key;s.networkLost=key==='[]';}const epoch=++s.epoch;s.state='STARTING';s.qr='';s.historySync={batches:0,received:0,lastAt:0,latest:false};s.busy++;onChange(id);
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
@@ -140,7 +140,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     if(rows.length)try{for(let i=0;i<rows.length;i+=200)onMessage(id,rows.slice(i,i+200));void resolveNumbers(rows.filter(row=>!row.phoneNumber).map(row=>row.from).slice(0,500)).catch(()=>{});}catch{console.error('AutoMsg native reception failed');}
    }
    socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
-   socket.ev.on('messaging-history.set',event=>ingestMessages(event?.messages,true));
+   socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true)s.historySync.latest=true;onChange(id);});
    socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}}});
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
@@ -175,7 +175,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,historySync:{...s.historySync}};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}

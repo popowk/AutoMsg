@@ -67,7 +67,14 @@ function question(step){
 // product/specification. Never scan arbitrary prose for numbers.
 const quantityOnly=/^(?:(?:qty|quantity|数量)\s*[:：=]?\s*)?(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只|টি|টা|পিস|वटा|थान|युनिट|وحدات?|قطعة)?$/u;
 const productQuantity=/^(.+?)\s+(\d{1,12}|\d{1,3}(?:,\d{3}){1,3})\s*(?:pcs?\.?|pieces?|nos?\.?|units?|sets?|台|个|件|套|只|টি|টা|পিস|वटा|थान|युनिट|وحدات?|قطعة)$/iu;
-const productToken=/^(?:\d{1,3}(?:mp|ch|channels?|兆像素)|(?:\d{1,2}k|4g|5g|wi-fi|wifi|poe|ip|ptz|cctv|aov|nvr|dvr|xvr|camera|cameras|cam|bullet|dome|turret|solar|wireless|outdoor|indoor|摄像机|摄像头|球机|枪机|录像机)|[a-z]{2,12}-[a-z0-9][a-z0-9-]{0,39})$/iu;
+// Product vocabulary from Jovision Product Manual 20260916, pp. 15–48 (printed).
+// Keep specifications distinct from devices; generic terms alone do not establish intent.
+const productToken=/^(?:\d{1,3}(?:mp|ch|channels?|兆像素)|\d{1,3}(?:tb|gb|w|ah|v)|\d{1,2}(?:k|inch)|(?:4g|5g|wi-fi|wifi|poe|ip|ipc|ptz|cctv|aov|nvr|dvr|xvr|camera|cameras|cam|bullet|dome|turret|solar|wireless|outdoor|indoor|hd|analog|smart|home|ai|full-color|full-colour|starlight|dual|light|lens|multi-lens|motorized|zoom|thermal|laser|long|range|lpr|anpr|license|plate|recognition|fire|detection|ocr|meter|panel|panels|monitoring|people|visitor|flow|counting|statistics|led|lcd|video|wall|decoder|decoders|monitor|monitors|switch|switches|vms|server|servers|storage|hard|disk|drive|hdd|bracket|brackets|battery|batteries|solar-panel|colornext|pro|oculinext|greennext|agisense|jovision|摄像机|摄像头|球机|枪机|录像机|交换机|解码器|监视器|热成像|车牌识别|太阳能摄像头|硬盘|支架|太阳能板)|[a-z]{2,12}-[a-z0-9][a-z0-9-]{0,39}|jvs-[a-z0-9-]+&[a-z0-9]+)$/iu;
+const concreteDevice=/^(?:nvr|dvr|xvr|cctv|ipc|cameras?|cam|bullet|dome|turret|decoders?|hdd|摄像机|摄像头|球机|枪机|录像机|交换机|解码器|监视器|太阳能摄像头|硬盘|支架|太阳能板)$/iu;
+const concretePhrase=/(?:\b(?:poe|ai poe) switch(?:es)?\b|\b(?:led|lcd|cctv|video wall) monitors?\b|\bvms servers?\b|\bstorage servers?\b|\bvideo wall\b|\bhard (?:disk|drive)\b|\bsolar panels?\b|\b(?:camera|cctv) brackets?\b|\b(?:colornext|oculinext|greennext)\b)/iu;
+function concreteProduct(text,tokens){
+ return concretePhrase.test(text)||tokens.some(t=>concreteDevice.test(t)||/^[a-z]{2,12}-[a-z0-9-]*\d[a-z0-9&-]*$/iu.test(t));
+}
 function positiveQuantity(raw){
  const n=Number(String(raw).replace(/,/g,''));
  return Number.isSafeInteger(n)&&n>0?String(n):null;
@@ -147,7 +154,7 @@ function explicitProduct(message,allowBare=false){
  if(!request||!request.text||!allowBare&&!request.wrapped)return null;
  const tokens=request.text.replace(/(\d{1,3})\s+(mp|ch|channels?|兆像素)(?=\s|$)/giu,'$1$2').split(/\s+/);
  if(tokens.length>8||!tokens.every(t=>productToken.test(t)))return null;
- if(!tokens.some(t=>/^(?:nvr|dvr|xvr|cctv|cameras?|cam|bullet|dome|turret|摄像机|摄像头|球机|枪机|录像机)$/iu.test(t)||/^[a-z]{2,12}-[a-z0-9-]*\d[a-z0-9-]*$/iu.test(t)))return null;
+ if(!concreteProduct(request.text,tokens))return null;
  return request.text;
 }
 // Recognize only explicit product/count expressions and an optional
@@ -170,6 +177,41 @@ function purchaseDetails(message){
   if(product&&quantity)pair={product,quantity};
  }
  return pair?{...pair,country}:null;
+}
+// Parse an explicit itemized list without guessing the quantities in prose.
+function purchaseList(message){
+ const input=String(message??'').normalize('NFKC').trim();if(!input||input.length>1800)return null;
+ const lines=input.split(/[\r\n;；]+/u).map(x=>x.trim()).filter(Boolean);
+ if(lines.length<2||lines.length>13)return null;
+ let country='';
+ const destination=lines.at(-1).match(/^(?:country|destination country|国家|目的国)\s*[:：]\s*([\p{L}][\p{L}\p{M} .’'-]{1,59})$/iu);
+ if(destination){country=destination[1];lines.pop();}
+ if(lines.length<2||lines.length>12)return null;
+ const items=[];
+ for(const line of lines){
+  const text=line.replace(/^(?:[-•]\s+|\d{1,2}[.)]\s+)/u,'');
+  const pair=purchaseAnswer(text);
+  if(!pair||!explicitProduct(pair.product,true))return null;
+  items.push(pair);
+ }
+ const quantity=items.reduce((n,x)=>n+Number(x.quantity),0);
+ if(!Number.isSafeInteger(quantity))return null;
+ return {items,quantity:String(quantity),country};
+}
+function startPurchaseList(rule,clock,account,details,lang){
+ const steps=rule?.steps||[];
+ if(!details||!rule?.handoff||!canPrefillPurchase(rule)||steps.length<2||steps.length>3||steps.length===3&&!countryField(steps[2])||steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice'))return null;
+ const initial=start(rule,clock,account,lang);
+ const fields=[{field:steps[0].field,value:details.items.map(x=>x.product+' × '+x.quantity).join('\n')},{field:steps[1].field,value:details.quantity}];
+ let plan;
+ if(steps.length===3){
+  const state={...initial.state,index:2,fields};
+  plan=details.country?advance(rule,state,details.country,clock):{reply:question(localStep(rule,steps[2],lang)),mediaId:'',state,fields,done:false,handoff:false};
+ }else plan={reply:localized(rule,lang,'completion'),mediaId:rule.completionMediaId||'',state:null,fields,done:true,handoff:true};
+ if(!plan||plan.invalid)return null;
+ const reply=[localized(rule,lang,'reply'),plan.reply].filter(Boolean).join('\n\n');
+ if(reply.length>(plan.mediaId?1024:4096))return null;
+ return {...plan,reply};
 }
 function purchasePrefill(message){
  const pair=purchaseDetails(message);
@@ -223,4 +265,4 @@ function reuseKnown(rule,plan,raw,clock,message='',phoneCountry=''){
  if(reply.length>(plan.mediaId?1024:4096))return initial;
  return {...plan,reply:reply.trimEnd()};
 }
-module.exports={explicitProduct,validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};
+module.exports={purchaseList,startPurchaseList,explicitProduct,validateFlow,start,advance,startFromMessage,splitProductQuantity,purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,reusableKey,readKnown,rememberKnown,reuseKnown};

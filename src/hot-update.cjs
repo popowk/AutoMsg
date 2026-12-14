@@ -82,7 +82,13 @@ function createHot({root,trust,installed,fetchImpl=globalThis.fetch,manual=false
   for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error(label+' too large');chunks.push(Buffer.from(chunk));}
   return Buffer.concat(chunks,size);
  }
- async function check(current,channel,proxy=''){
+ const checks=new Map();let checkTail=Promise.resolve();
+ function check(current,channel,proxy=''){
+  const key=JSON.stringify([current,channel,proxy]);if(checks.has(key))return checks.get(key);
+  const pending=checkTail.then(()=>performCheck(current,channel,proxy));checks.set(key,pending);
+  checkTail=pending.catch(()=>{});void pending.finally(()=>{if(checks.get(key)===pending)checks.delete(key);}).catch(()=>{});return pending;
+ }
+ async function performCheck(current,channel,proxy=''){
   if(!trust?.abi)return {state:'unconfigured'};
   const pending=load(state.pending),staged=pending&&compare(pending.version,current)>0&&(channel==='preview'||pending.channel==='stable')&&(!state.rejected||compare(pending.version,state.rejected)>0)?pending:null;
   const stagedResult=()=>({state:'staged',version:staged.version,channel:staged.channel});

@@ -280,3 +280,38 @@ test('explicit company email requests are answered directly across supported lan
  const r=routeIntent(m,'Your email?',{...opts,state:active});assert.deepEqual(r.plan.state,active);assert.deepEqual(r.plan.fields,[]);
  for(const text of ['my email is me@example.com','email not working','I do not want your email','buy email cameras'])assert.notEqual(routeIntent(m,text,opts)?.reason?.kind,'email',text);
 });
+
+test('catalogue product categories and concrete product counts enter purchase without a directory',()=>{
+ const m=compileRules(rules),opts={first:true,clock,account};
+ for(const product of ['Solar CCTV','ColorNext Pro','OculiNext','GreenNext','AI PoE Switch','VMS Server','LCD Video Wall Monitor','HD Analog Camera','Long Range Thermal Camera','LPR Camera','Fire Detection Camera','JVS-N47-AOR','JVS-ND7932-HV','JVS-S10-8P-120W','JVS-60W30AH-12V&5V']){
+  const route=routeIntent(m,product,opts);
+  assert.equal(route.rule.id,'purchase',product);assert.equal(route.reason.kind,'product',product);
+  assert.deepEqual(route.plan.fields,[{field:'Product',value:product}],product);
+  assert.match(route.plan.reply,/How many/);
+ }
+ for(const product of ['PoE Switch','JVS-N47-AOR','Thermal Camera']){
+  const route=routeIntent(m,product+' 12 pcs',opts);
+  assert.equal(route.rule.id,'purchase',product);assert.equal(route.plan.done,true);
+  assert.deepEqual(route.plan.fields,[{field:'Product',value:product},{field:'Quantity',value:'12'}]);
+ }
+ for(const input of ['4MP','4G','AI','H.265+','5 MP 4 nos','switch','server','I do not want a camera']){
+  assert.equal(routeIntent(m,input,opts).plan.menu,true,input);
+ }
+ assert.equal(routeIntent(m,'JVS-N47-AOR broken',opts).rule.id,'support');
+});
+
+test('explicit multi-product orders preserve every item and quantity and send the configured catalogue',()=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ const m=compileRules(validateRules([{...purchase,completionMediaId:id},support,welcome]));
+ const input='JVS-N47-AOR 12 pcs\nAI PoE Switch 4 pcs\nThermal Camera 2 units';
+ const r=routeIntent(m,input,{first:true,clock,account});
+ assert.equal(r.reason.kind,'product_list');assert.equal(r.plan.done,true);assert.equal(r.plan.handoff,true);assert.equal(r.plan.mediaId,id);
+ assert.deepEqual(r.plan.fields,[{field:'Product',value:'JVS-N47-AOR × 12\nAI PoE Switch × 4\nThermal Camera × 2'},{field:'Quantity',value:'18'}]);
+ const countryRule={...purchase,steps:[...purchase.steps,{field:'Country',question:'Which country?',type:'text'}],completionMediaId:id};
+ const c=compileRules(validateRules([countryRule,support,welcome]));
+ assert.equal(routeIntent(c,input,{first:true,clock,account}).plan.state.index,2);
+ assert.equal(routeIntent(c,input,{first:true,clock,account,phoneCountry:'Malaysia'}).plan.mediaId,id);
+ assert.equal(routeIntent(c,input+'\nCountry: Kenya',{first:true,clock,account}).plan.fields.at(-1).value,'Kenya');
+ assert.notEqual(routeIntent(m,'4MP 2 pcs\n4G 3 pcs',{first:true,clock,account})?.reason?.kind,'product_list');
+ assert.notEqual(routeIntent(m,'JVS-N47-AOR 12 pcs\nbroken camera',{first:true,clock,account})?.reason?.kind,'product_list');
+});

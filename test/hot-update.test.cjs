@@ -181,3 +181,10 @@ test('healthy startup prunes orphan hot cache files but preserves pending packag
   assert.equal(h.approvePending('0.1.2','preview'),true);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('identical concurrent update checks share one verified download',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-hot-singleflight-')),bytes=pack();let metadata=0,downloads=0;
+ const readRows=async()=>{metadata++;return [{tag_name:'v0.1.2-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}];};
+ const h=createHot({root,trust,installed:'0.1.1',readRows,fetchImpl:async()=>{downloads++;return new Response(bytes);},manual:true});
+ try{const a=h.check('0.1.1','preview'),b=h.check('0.1.1','preview');assert.equal(a,b);assert.equal((await a).state,'staged');assert.equal(metadata,1);assert.equal(downloads,1);assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(downloads,1);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
