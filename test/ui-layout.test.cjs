@@ -160,3 +160,15 @@ test('system settings categories retain every form and expose a bounded delay ra
  assert.match(js,/payload\.replyDelay=\{min,max\}/);
  assert.doesNotMatch(js,/globalApi\('reply-delay'/);
 });
+
+test('account management separates creation, selection, and destructive maintenance',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ assert.match(html,/<div class="account-actions"><button id="new-account"[^>]*>新增账号<\/button><\/div>/);
+ assert.match(html,/<details id="account-lifecycle" hidden>[\s\S]*?id="archive-account"[\s\S]*?id="delete-account"[\s\S]*?<\/details>/);
+ assert.match(html,/id="managed-accounts-empty"/);
+ assert.match(js,/state\.dataset\.state=item\.archived\?'archived':item\.enabled\?'enabled':'disabled'/);
+ assert.match(js,/\$\('account-lifecycle'\)\.hidden=!account/);
+ assert.match(js,/\$\('managed-accounts-empty'\)\.hidden=!!accountChoices\.length/);
+ assert.match(css,/\.managed-accounts\{display:grid;grid-template-columns:repeat\(auto-fill/);
+ assert.match(css,/\.managed-account-state\[data-state=enabled\]/);
+});

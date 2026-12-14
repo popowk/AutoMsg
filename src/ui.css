@@ -118,3 +118,18 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .customer-avatar{position:relative}.customer-avatar img{position:absolute;inset:0;opacity:0}.customer-avatar.avatar-loaded img{opacity:1}
 
 .settings-tabs{display:flex;gap:4px;flex-wrap:wrap;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin:0 0 14px}.settings-tabs button{flex:1;white-space:nowrap;background:transparent;border-color:transparent;box-shadow:none}.settings-tabs button[aria-pressed=true]{background:var(--selected);color:var(--accent);border-color:var(--border);font-weight:650}.settings-page[hidden]{display:none!important}.settings-page{align-items:start}.settings-page[data-settings-page=notify]{grid-template-columns:minmax(0,1fr)}.settings-page[data-settings-page=notify] .settings-card{max-width:none}.delay-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.delay-row label{max-width:150px;flex:1;min-width:95px}.delay-row>span{padding-bottom:9px}.account-reception{border-top:1px solid var(--border);padding-top:12px}.account-reception .settings-heading{margin-bottom:8px}.account-reception h3{font-size:14px}.account-reception .delay-row{justify-content:flex-start}.account-reception .delay-row label{max-width:120px}.settings-page .settings-card{min-width:0}.settings-page .settings-heading{padding-bottom:10px;border-bottom:1px solid var(--border)}@media(max-width:600px){.settings-tabs button{flex:0 0 auto}.delay-row button{margin-left:0}.delay-row{gap:8px}}
+
+/* Account management: compact wrapping list; keep destructive controls away from account creation. */
+.account-directory{margin-bottom:12px}
+.managed-accounts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px;overflow:visible;padding:0;margin:0}
+.managed-account{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;max-width:none;width:100%;min-height:56px;padding:8px 11px}
+.managed-account-identity{display:grid;gap:1px;min-width:0;flex:1}
+.managed-account-identity strong{overflow-wrap:anywhere}
+.managed-account-state{flex:0 0 auto;font-size:11px;color:var(--muted);white-space:nowrap}
+.managed-account-state[data-state=enabled]{color:var(--success)}
+.managed-account[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent)}
+.account-directory #managed-accounts-empty{margin:0;padding:12px;border:1px dashed var(--border);border-radius:var(--radius)}
+.account-lifecycle-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.account-lifecycle-actions #delete-account{color:var(--danger);background:var(--surface);border-color:var(--danger)}
+#gateway-state{margin:0 0 10px}
+@media(max-width:760px){.managed-accounts{grid-template-columns:1fr}.managed-account{min-height:48px}.account-lifecycle-actions button{flex:1}}
