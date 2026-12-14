@@ -52,7 +52,7 @@ test('translator outage keeps original text and webhook',async()=>{
  }finally{s.close();}
 });
 
-test('only messages received after translation activation are translated; history and replay remain untouched',async()=>{
+test('only post-activation messages are translated across reconnect recovery; older history and replay stay untouched',async()=>{
  const clock=1800000000000,enabledAt=clock+500,config={enabled:true,key:'secret',region:'eastasia',enabledAt},calls=[];
  const settings={kind:'native',enabled:false,phone:'12345'};
  const s=createReception({file:':memory:',now:()=>clock+1000,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,translationFetchImpl:async(url,opts)=>{
