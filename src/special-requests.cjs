@@ -88,12 +88,13 @@ const dealerCopy={
  bn:['আপনি কোন দেশ ও শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','আপনি কোন শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','ধন্যবাদ। আমরা আপনার এলাকার উপযুক্ত পরিবেশক যাচাই করে জানাব।'],
  ne:['तपाईं कुन देश र सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','तपाईं कुन सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','धन्यवाद। हामी तपाईंको क्षेत्रमा उपयुक्त वितरकबारे जाँच गरेर जवाफ दिनेछौँ।']
 };
+const partnerApplication=t=>/^(?:[¿¡]\s*)?(?:comment devenir|je (?:veux|souhaite|voudrais) devenir|(?:c[oó]mo puedo|c[oó]mo ser|quiero|quisiera|deseo) (?:ser|convertirme en)|como (?:posso|ser) (?:ser |me tornar )?|(?:quero|gostaria de) (?:ser|me tornar)|(?:bagaimana cara|macam mana nak|(?:saya|kami) (?:ingin|mahu|mau|nak)) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|làm sao để trở thành|كيف أصبح|أريد أن أصبح|আমি .*হতে চাই|কিভাবে .*হতে পারি|म .*बन्न चाहन्छु|कसरी .*बन्न सकिन्छ)/iu.test(t);
 const becomingDealer=t=>/(?:\b(?:become|becoming|be|work as|apply (?:as|to be|to become)|want to be|want to become|interested in becoming|looking to become|hope to become|plan to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|\b(?:interested in|looking to|applying to)\s+(?:becoming|be|join)\s+(?:your |a |an )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
  const t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
- if(becomingDealer(t)||/^(?:je (?:veux|souhaite|voudrais) devenir|(?:quiero|quisiera|deseo) ser|(?:quero|gostaria de) (?:ser|me tornar)|(?:saya|kami) (?:ingin|mahu|mau|nak) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|أريد أن أصبح|আমি .*হতে চাই|म .*बन्न चाहन्छु)/iu.test(t))return null;
+ if(becomingDealer(t)||partnerApplication(t))return null;
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country)|(?:do you|does (?:jovision|your company)) have (?:a |an |any |your )?(?:local )?(?:dealers?|distributors?|agents?|resellers?)|(?:i|we) (?:need|want|am looking for|are looking for) (?:a |an |your |local )?(?:dealer|distributor|agent|reseller)|(?:buy|purchase|order) from (?:your|a|the) (?:local )?(?:dealer|distributor|agent|reseller))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|有无|怎么找|想找|需要|寻找)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)|(?:有|有没有)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|位于)[\p{L}\p{M}]{2,25}(?:有|是否有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?/u],
@@ -104,8 +105,8 @@ function localDealerRequest(raw,lang='en'){
  ['ms',/(?:pengedar|ejen) (?:tempatan|berdekatan|di )/iu],
  ['id',/(?:distributor|agen) (?:lokal|terdekat|di )/iu],
  ['ar',/(?:موزع محلي|وكيل محلي|موزع في|وكيل في|أقرب موزع)/u],
- ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার)/u],
- ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर)/u]];
+ ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার|[\p{L}\p{M}]+(?:ে|য়|তে)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে)/u],
+ ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर|[\p{L}\p{M}]+मा\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ)/u]];
  const hit=cues.find(([,re])=>re.test(t));if(!hit)return null;
  const language=hit[0]==='en'?lang:hit[0],copy=dealerCopy[language]||dealerCopy.en;
  // Record only a place explicitly supplied by the customer; phone country is a hint.
@@ -125,9 +126,10 @@ function localDealerRequest(raw,lang='en'){
   vi:/(?:đại lý|nhà phân phối)\s+ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
   ar:/(?:موزع|وكيل)\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u
  };
- const localizedPlace=placePatterns[language]?.exec(text)?.[1];
+ const precedingPlace=language==='bn'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে[?!.]*$/u)?.[1]:language==='ne'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ[?!.]*$/u)?.[1]:'';
+ const localizedPlace=placePatterns[language]?.exec(text)?.[1]||precedingPlace;
  let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？؟,，;；]+$/u,'').trim();
- if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي)$/iu.test(place))place='';
+ if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي|আমার দেশে|আমার শহরে|मेरो देशमा|मेरो सहरमा)$/iu.test(place))place='';
  return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place};
 }
 const dealerCountryCopy={
@@ -193,6 +195,7 @@ function specialRequest(message,lang='en'){
  const explicit=explicitLocation(raw);
  if(explicit)return {kind:'location',intent:'Location',lang:explicit.lang,place:explicit.place};
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
+ if(partnerApplication(t))return null;
  const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
