@@ -122,6 +122,7 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 /* Compact account management: list, connection, configuration and maintenance. */
 .account-workspace{grid-template-columns:minmax(180px,230px) minmax(0,1fr);gap:12px}
 .account-sidebar{min-width:0;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:10px}
+#managed-account-search{width:100%;min-width:0;margin:0 0 8px}
 .account-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 3px 9px}
 .account-main{min-width:0;display:grid;gap:12px}
 .managed-accounts{display:grid;gap:5px;max-height:65vh;overflow:auto;padding:0;margin:0}
