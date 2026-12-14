@@ -73,6 +73,17 @@ jobs:
         timeout-minutes: 30
         run: bash scripts/build-lite-mac.sh
       - run: node scripts/hot-package.cjs bundle preview lite
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Test Node.js 26 and extracted system-runtime package
+        run: |
+          npm test
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          archive="$(find dist-lite -maxdepth 1 -name '*-mac-arm64.zip' -print -quit)"
+          ditto -x -k "$archive" "$work"
+          "$work/AutoMsg Lite.app/Contents/MacOS/AutoMsgLite" --self-test
       - uses: actions/upload-artifact@v4
         with:
           name: mac-lite-build
@@ -115,6 +126,21 @@ jobs:
         shell: pwsh
         run: ./scripts/build-lite-win.ps1
       - run: node scripts/hot-package.cjs bundle preview lite
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Test Node.js 26 and extracted system-runtime package
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Node.js 26 regression tests failed' }
+          $work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+          try {
+            $archive = Get-ChildItem dist-lite -Filter '*-win-x64.zip' | Select-Object -First 1
+            Expand-Archive -LiteralPath $archive.FullName -DestinationPath $work
+            $p = Start-Process -FilePath (Join-Path $work 'AutoMsg Lite/AutoMsgLite.exe') -ArgumentList '--self-test' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw 'Node.js 26 extracted package test failed' }
+          } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4
         with:
           name: win-lite-build

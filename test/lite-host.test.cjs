@@ -216,11 +216,11 @@ test('macOS menu bar displays only a transparent appearance-aware template glyph
  assert.doesNotMatch(source,/item\.button\?\.title = "AutoMsg"/);
 });
 
-test('native launchers resolve installed Node 24 directly and release archives omit bundled runtime',()=>{
+test('native launchers resolve installed Node 24 or 26 directly and release archives omit bundled runtime',()=>{
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
  const mac=read('lite/macos/main.swift'),win=read('lite/windows/Program.cs'),mb=read('scripts/build-lite-mac.sh'),wb=read('scripts/build-lite-win.ps1');
  assert.match(mac,/func systemNode\(\)/);assert.match(mac,/\/opt\/homebrew\/opt\/node@24\/bin\/node/);assert.match(mac,/require\('node:sqlite'\)/);
- assert.match(win,/ProcessStartInfo\(SystemNode\(\)/);assert.match(win,/NVM_SYMLINK/);assert.match(win,/require\('node:sqlite'\)/);
+ assert.match(win,/ProcessStartInfo\(SystemNode\(\)/);assert.match(win,/NVM_SYMLINK/);assert.ok(mac.includes("['24','26']"));assert.ok(win.includes("['24','26']"));assert.match(win,/require\('node:sqlite'\)/);
  assert.doesNotMatch(mac,/child\.executableURL = resources\.appendingPathComponent\("node"\)/);
  assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.doesNotMatch(wb,/Copy-Item \(Get-Command node\.exe\)/);
  assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(wb,/Unexpected bundled Node.js in ZIP/);

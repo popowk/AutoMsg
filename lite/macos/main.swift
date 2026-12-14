@@ -54,14 +54,14 @@ func systemNode() throws -> URL {
     for dir in (env["PATH"] ?? "").split(separator: ":") where dir.hasPrefix("/") {
         candidates.append(String(dir) + "/node")
     }
-    candidates += ["/opt/homebrew/opt/node@24/bin/node", "/opt/homebrew/bin/node",
-                   "/usr/local/opt/node@24/bin/node", "/usr/local/bin/node", "/usr/bin/node",
+    candidates += ["/opt/homebrew/bin/node", "/opt/homebrew/opt/node@26/bin/node", "/opt/homebrew/opt/node@24/bin/node",
+                   "/usr/local/bin/node", "/usr/local/opt/node@26/bin/node", "/usr/local/opt/node@24/bin/node", "/usr/bin/node",
                    home + "/.volta/bin/node", home + "/.local/share/mise/shims/node",
                    home + "/.asdf/shims/node"]
     for root in [env["NVM_DIR"] ?? home + "/.nvm", home + "/.local/share/fnm"] where root.hasPrefix("/") {
         for folder in [root + "/versions/node", root + "/node-versions"] {
             let versions = (try? fm.contentsOfDirectory(atPath: folder)) ?? []
-            for v in versions.filter({ $0.hasPrefix("v24.") }).sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) {
+            for v in versions.filter({ ($0.hasPrefix("v24.") || $0.hasPrefix("v26.")) }).sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending }) {
                 candidates += [folder + "/" + v + "/bin/node", folder + "/" + v + "/installation/bin/node"]
             }
         }
@@ -75,7 +75,7 @@ func systemNode() throws -> URL {
         probe.executableURL = url
         probe.environment = env
         probe.currentDirectoryURL = URL(fileURLWithPath: home, isDirectory: true)
-        probe.arguments = ["-e", "if(process.versions.node.split('.')[0]!=='24'||process.arch!=='arm64')process.exit(1);require('node:sqlite')"]
+        probe.arguments = ["-e", "if(!['24','26'].includes(process.versions.node.split('.')[0])||process.arch!=='arm64')process.exit(1);require('node:sqlite')"]
         probe.standardOutput = FileHandle.nullDevice
         probe.standardError = FileHandle.nullDevice
         do {
@@ -86,7 +86,7 @@ func systemNode() throws -> URL {
             if probe.terminationStatus == 0 { return url }
         } catch { continue }
     }
-    throw LiteError(text: "未找到可用的 Node.js 24 (Apple Silicon)。请安装 Node.js 24 后重新打开 AutoMsg。Homebrew: brew install node@24")
+    throw LiteError(text: "未找到可用的 Node.js 24 或 26 (Apple Silicon)。请安装 Node.js 后重新打开 AutoMsg。Homebrew: brew install node@24")
 }
 func launchHost(resources: URL, profile: URL, key: Data, port: Int, output: Pipe?) throws -> Process {
     let child = Process()
