@@ -75,3 +75,9 @@ test('a proxy that closes during initialization never creates a socket',async()=
   assert.equal(n.status('12345').state,'FAILED');assert.equal(created,0);assert.equal(closed,1);assert.equal(n.canConfigure('12345'),true);
  }finally{n.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('system-network startup does not eagerly load proxy libraries',()=>{
+ const {execFileSync}=require('node:child_process'),path=require('node:path');
+ const script="const assert=require('node:assert/strict');const before=new Set(Object.keys(require.cache));require("+JSON.stringify(path.resolve(__dirname,'../src/proxy-transport.cjs'))+");const added=Object.keys(require.cache).filter(p=>!before.has(p));assert.ok(!added.some(p=>/[\\\\/]node_modules[\\\\/](?:undici|https-proxy-agent|socks-proxy-agent)[\\\\/]/.test(p)));";
+ execFileSync(process.execPath,['-e',script],{stdio:'pipe',timeout:10000});
+});
