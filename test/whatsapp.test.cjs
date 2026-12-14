@@ -203,3 +203,20 @@ test('device takeover reason and timestamp survive repeated history and clear on
   s.pause(phone,true);c=s.conversation(phone,true).customer;assert.equal(c.takeover_reason,'manual');assert.equal(c.takeover_at,clock);
  }finally{s.close();}
 });
+
+test('history echo using a verified alternate address upgrades the original device message once',()=>{
+ let clock=1800000000000;const phone='254712345678',alias='lid:123456789012345',other='254712345679';
+ const asset={kind:'image',name:'phone.png',mime:'image/png',provider:'native'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[]});
+ try{
+  s.enqueue([{id:'alias-in',from:alias,phoneNumber:phone,name:'Customer',text:'Hello',timestamp:clock,history:true},{id:'phone-in',from:phone,name:'Customer',text:'Hello',timestamp:clock,history:true},{id:'other-in',from:other,name:'Other',text:'Hello',timestamp:clock,history:true}]);
+  clock+=1000;const sent={id:'cross-address',from:phone,name:'Customer',text:'Human reply',timestamp:clock,outgoing:true,history:true};
+  s.enqueue([sent]);assert.equal(s.contactRow(phone).paused,0);
+  s.enqueue([{...sent,from:other,history:false,attachment:asset}]);assert.equal(s.contactRow(other).paused,0);assert.equal(s.conversation(phone).outgoing[0].state,'device_history');assert.equal(s.conversation(phone).outgoing[0].attachment,'');
+  s.enqueue([{...sent,from:alias,history:false,attachment:asset}]);
+  assert.equal(s.contactRow(phone).paused,1);assert.equal(s.contactRow(alias).paused,1);assert.equal(s.contactRow(other).paused,0);
+  assert.equal(s.conversation(phone).outgoing.length,1);assert.equal(s.conversation(alias).outgoing.length,0);
+  assert.equal(s.conversation(phone).outgoing[0].state,'device_sent');assert.equal(JSON.parse(s.conversation(phone).outgoing[0].attachment).name,'phone.png');
+  clock+=1000;s.pause(phone,false);s.pause(alias,false);s.enqueue([{...sent,from:alias,history:false}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.contactRow(alias).paused,0);
+ }finally{s.close();}
+});
