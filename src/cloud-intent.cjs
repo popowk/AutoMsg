@@ -58,10 +58,11 @@ async function references(key,fetchImpl){
  if(loading&&loading.fetchImpl===fetchImpl)return loading.promise;
  const request={fetchImpl,promise:null};request.promise=(async()=>{const vectors=[];for(let i=0;i<entries.length;i+=16)vectors.push(...await embed(key,entries.slice(i,i+16).map(x=>x.text),fetchImpl));cached={fetchImpl,vectors};return vectors;})().finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
 }
+let active=0;
 async function classify(settings,text,fetchImpl=globalThis.fetch){
- if(!settings?.enabled||!settings.key)return null;
+ if(!settings?.enabled||!settings.key||active>=3)return null;
  const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
- try{const reference=await references(settings.key,fetchImpl);const [query]=await embed(settings.key,[clean],fetchImpl);return rank(query,reference);}catch{return null;}
+ active++;try{const reference=await references(settings.key,fetchImpl);const [query]=await embed(settings.key,[clean],fetchImpl);return rank(query,reference);}catch{return null;}finally{active--;}
 }
 async function testIntent(settings,fetchImpl=globalThis.fetch){
  const s=validateIntent({...settings,enabled:true}),start=Date.now();
