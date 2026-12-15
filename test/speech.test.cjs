@@ -245,3 +245,9 @@ test('manual re-transcription updates only the selected voice transcript and nev
   assert.equal(calls.replies.length,replyCount);assert.equal(calls.notifications.length,noticeCount);assert.equal(calls.recognition,2);
  }finally{s.close();}
 });
+
+test('non-Whisper models do not receive unsupported language parameters',async()=>{
+ await transcribe({...cfg,model:'FunAudioLLM/SenseVoiceSmall',language:'bn'},audio,async(url,opts)=>{
+  assert.equal(opts.body.get('language'),null);return Response.json({text:'hello'});
+ });
+});
