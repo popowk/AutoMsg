@@ -2,12 +2,19 @@
 const {createHash}=require('node:crypto');
 // In-memory, keyed by endpoint/model/credential; never expose or log credentials.
 function createCloudGuard({now=Date.now}={}){
- const entries=new Map();
+ const entries=new Map(),usage=new Map();
  const fingerprint=(kind,s)=>createHash('sha256').update(JSON.stringify([kind,s?.url||'',s?.model||'',s?.region||'',s?.key||''])).digest('hex');
  function clear(kind,s){entries.delete(fingerprint(kind,s));}
  function status(kind,s){
   const e=entries.get(fingerprint(kind,s));return e&&e.until>now()?{state:'cooldown',retryAt:e.until,reason:e.reason}:{state:'ready'};
  }
+ function counters(kind){
+  const day=new Date(now()+8*3600000).toISOString().slice(0,10);
+  let c=usage.get(kind);
+  if(!c||c.day!==day){c={day,started:0,succeeded:0,failed:0,blocked:0};usage.set(kind,c);}
+  return c;
+ }
+ function summary(kind,s){return {...status(kind,s),...counters(kind)};}
  async function run(kind,s,task,{probe=false}={}){
   const key=fingerprint(kind,s);
   let e=entries.get(key);
@@ -17,17 +24,21 @@ function createCloudGuard({now=Date.now}={}){
    entries.set(key,e);
   }
   const blocked=e.until>now(),halfOpen=e.until>0;
+  const c=counters(kind);
   if(e.probing||blocked&&!probe){
+   c.blocked++;
    const error=Error('云端服务暂时暂停，请稍后重试');error.cooldown=true;throw error;
   }
   const recovery=halfOpen||probe;
   if(recovery)e.probing=true;
+  c.started++;
   try{
-   const result=await task();
+   const result=await task();c.succeeded++;
    // A concurrent earlier success must not clear a newly opened cooldown.
    if(entries.get(key)===e&&(recovery||!e.until)){e.until=0;e.reason='';e.failures=0;}
    return result;
   }catch(error){
+   c.failed++;
    if(entries.get(key)===e){
     const code=error?.status,transient=error?.transient===true||[500,502,503,504].includes(code);
     let delay=0,reason='';
@@ -41,7 +52,7 @@ function createCloudGuard({now=Date.now}={}){
    throw error;
   }finally{if(recovery)e.probing=false;}
  }
- return {run,clear,status};
+ return {run,clear,status,summary};
 }
 const sharedCloudGuard=createCloudGuard();
 module.exports={createCloudGuard,sharedCloudGuard};
