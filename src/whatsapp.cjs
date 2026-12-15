@@ -79,8 +79,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function classifyCustomer(phone,intent,manual=true){
     if(closed||getSettings()?.archived)throw Error('账号不可修改');
     if(typeof phone!=='string'||typeof manual!=='boolean'||typeof intent!=='string'||intent.length>200)throw Error('分类无效');
-    if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
-    if(manual)statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
+    const previous=statement(db,'SELECT intent,intent_manual FROM contacts WHERE phone=?').get(phone);
+    if(!previous)throw Error('客户不存在');
+    if(manual){
+      statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
+      if(previous.intent&&previous.intent!==intent.trim()){
+        const latest=statement(db,"SELECT id FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 1").get(phone);
+        if(latest)utilities.task(latest.id,'intent',performance.now(),'corrected','manual_category');
+      }
+    }
     else statement(db,'UPDATE contacts SET intent_manual=0 WHERE phone=?').run(phone);
     onChange();return {ok:true};
   }
@@ -679,6 +686,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
             const started=performance.now(),result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard});
             if(!closed)utilities.task(m.id,'intent',started,result?'matched':'unresolved',result?.intent||'');
             if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
+            const latest=statement(db,'SELECT paused,opted_out,intent,intent_manual,automation_resumed_at,takeover_at FROM contacts WHERE phone=?').get(m.phone);
+            // Do not deliver an old AI result if a human changed the classification
+            // or took over and resumed while the network request was in flight.
+            if(latest&&!latest.paused&&!latest.opted_out&&
+              (latest.intent_manual&&(latest.intent!==c.intent||!c.intent_manual)||latest.automation_resumed_at!==c.automation_resumed_at||latest.takeover_at!==c.takeover_at)){
+              set('paused','','','','识别期间人工操作，已取消本次自动回复');return;
+            }
             return processMessage(m,getSettings(),{config:intentConfig,rules,result});
           })();
           if(cloud.config===intentConfig&&cloud.rules===rules&&cloud.result){
