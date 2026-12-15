@@ -611,7 +611,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
-            const result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed});
+            const result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard});
             if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
             return processMessage(m,getSettings(),{config:intentConfig,rules,result});
           })();
@@ -632,6 +632,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const reason=route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120)};
+          if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
           if(Array.isArray(reason.candidates))trace.candidates=reason.candidates.slice(0,20).map(x=>String(x).slice(0,100));
