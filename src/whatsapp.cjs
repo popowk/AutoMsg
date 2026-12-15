@@ -44,7 +44,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
   const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map();let prefetchRunning=false,avatarTail=Promise.resolve();
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
@@ -192,8 +192,18 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     notificationTimer=setTimeout(()=>{notificationTimer=null;void notify().catch(()=>console.error('AutoMsg notification worker failed'));},Math.max(1,Math.min(2147483647,next-now())));
     notificationTimer.unref?.();
   }
+  async function waitForNotificationTranslation(id,deadline){
+    // Translation continues independently. Never delay a whole notification
+    // burst by the per-message cloud retry/queue timeout.
+    const task=ensureTranslation(id),remaining=deadline-performance.now();
+    if(remaining<=0){void task.catch(()=>{});return;}
+    let timer;
+    try{await Promise.race([task.catch(()=>{}),new Promise(resolve=>{timer=setTimeout(resolve,Math.ceil(remaining));})]);}
+    finally{clearTimeout(timer);}
+  }
   async function notify(){
     if(notifying||closed||isDraining())return;notifying=true;
+    const deadline=performance.now()+Math.max(0,Math.min(5000,Number.isFinite(translationNotificationWaitMs)?translationNotificationWaitMs:2500));
     try{
       for(;;){
         if(closed||isDraining())break;
@@ -204,7 +214,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         const target=notificationTarget(settings);
         if(m.notification_target&&m.notification_target!==target){mark('failed','Webhook 配置已变更，未重试');continue;}
-        if(getTranslation()?.enabled&&m.body){await ensureTranslation(m.id);if(closed||isDraining())break;const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
+        if(getTranslation()?.enabled&&m.body){await waitForNotificationTranslation(m.id,deadline);if(closed||isDraining())break;const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         mark('sending');
         try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName()},fetchImpl);mark('sent');}
