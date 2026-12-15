@@ -54,7 +54,11 @@ async function requestTranslation(settings,text,fetchImpl,allowed,recordUsage){
   const item=data?.[0],output=item?.translations?.find(x=>x.to==='zh-Hans')?.text;
   if(typeof output!=='string'||!output.trim())throw Error('翻译响应无效');
   const lang=String(item.detectedLanguage?.language||'').slice(0,24);
-  return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
+  const translated=output.trim(),han=/\p{Script=Han}/u,foreignScript=/[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Thai}\p{Script=Hangul}]/u;
+  // An echoed foreign-language transcript is not a Chinese translation.
+  if((foreignScript.test(text)||!han.test(text)&&/\p{L}/u.test(text))&&!han.test(translated))throw Error('翻译未返回中文译文');
+  if(translated===text&&foreignScript.test(text))throw Error('翻译未返回中文译文');
+  return {text:translated===text?'':translated.slice(0,8192),language:lang};
  }
 }
 async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false,recordUsage=delta=>cloudGuard?.recordUsage('translation',delta)}={}){
