@@ -25,7 +25,7 @@ function parse(msg,lib,outgoing=false){
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt)||phoneFromJid(key.senderPn),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
 function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onReceipt=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,historyGraceMs=0,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
- const sessions=new Map();let closed=false;
+ const sessions=new Map();let closed=false,lastNetworkCheck=now();
  function networkKey(){
   try{
    const rows=Object.entries(networkInterfaces()).flatMap(([name,items])=>(items||[]).filter(x=>x&&!x.internal&&typeof x.address==='string'&&x.address&& !/^(?:169\.254\.|fe80:)/i.test(x.address)).map(x=>({name,address:x.address,family:x.family})));
@@ -37,7 +37,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
-  cancel(s.timer);s.nextRetryAt=now()+delay;s.timer=schedule(()=>{if(closed||s.epoch!==epoch)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}const key=networkKey();if(key==='[]'){const changed=!s.networkLost;s.networkLost=true;reconnect(id,s,epoch,5000);if(changed)onChange(id);return;}if(key!==null&&s.networkLost){s.networkLost=false;s.networkKey=key;s.attempts=0;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer?.unref?.();
+  cancel(s.timer);s.nextRetryAt=now()+delay;const timer=schedule(()=>{if(closed||s.epoch!==epoch||s.timer!==timer)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}const key=networkKey();if(key==='[]'){const changed=!s.networkLost;s.networkLost=true;reconnect(id,s,epoch,5000);if(changed)onChange(id);return;}if(key!==null&&s.networkLost){s.networkLost=false;s.networkKey=key;s.attempts=0;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer=timer;s.timer?.unref?.();
  }
  function clearHandshake(s){cancel(s.handshake);s.handshake=null;}
  function release(s){cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
@@ -88,7 +88,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    // A VLESS bridge can exit before its WebSocket reports a disconnect.
    // Check only transports exposing a closed flag; never switch to direct access.
    function watchTransport(){
-    s.watchdog=null;if(!current())return;
+    if(!current())return;s.watchdog=null;
     if(transport.closed&&!s.busy){stop(id);retry(id,s,s.epoch);onChange(id);return;}
     s.watchdog=schedule(watchTransport,5000);s.watchdog?.unref?.();
    }
@@ -175,12 +175,17 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  // A lost interface or changed address can leave a WebSocket falsely open.
  function checkNetwork(){
   if(closed)return;
+  const clock=now(),previous=lastNetworkCheck;lastNetworkCheck=clock;
   const key=networkKey();if(key===null)return;
+  // A long gap in the monitor is a conservative wake/resume signal. The
+  // address can be unchanged after sleep while the old WebSocket is stale.
+  const resumed=clock-previous>120000;let wakeIndex=0;
   for(const [id,s] of sessions){
    if(!['WORKING','RECONNECTING','STARTING'].includes(s.state))continue;
    if(key==='[]'){if(!s.networkLost){s.networkLost=true;onChange(id);}continue;}
    if(s.networkKey===null&&!s.networkLost){s.networkKey=key;continue;}
-   if(!s.networkLost&&s.networkKey===key)continue;
+   const wake=resumed&&s.state==='WORKING'&&s.openedAt<=previous;
+   if(!wake&&!s.networkLost&&s.networkKey===key)continue;
    // Let the current operation settle, but stop admitting new work on a
    // stale socket. Keep the old address until a safe reconnect is possible.
    if(s.busy){
@@ -188,7 +193,12 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     continue;
    }
    s.networkKey=key;s.networkLost=false;s.attempts=0;
-   if(s.state==='WORKING'||s.state==='STARTING'){stop(id);retry(id,s,s.epoch,515);onChange(id);}
+   if(s.state==='WORKING'||s.state==='STARTING'){
+    stop(id);
+    if(wake){s.state='RECONNECTING';s.attempts=1;reconnect(id,s,s.epoch,1000+Math.min(5000,250*wakeIndex++));}
+    else retry(id,s,s.epoch,515);
+    onChange(id);
+   }
    else if(s.timer&&s.nextRetryAt>now()+1000){reconnect(id,s,s.epoch,1000);onChange(id);}
   }
  }
