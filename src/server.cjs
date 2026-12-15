@@ -9,7 +9,7 @@ const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
 const {routeIntent}=require('./intent-menu.cjs');
 const {publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
-const {simulate,previewIntent}=require('./reception-tools.cjs');
+const {simulate,previewIntent,auditRules}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
 const {createLan,interfaces}=require('./lan.cjs');
@@ -431,6 +431,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/proxy-check'){const {id}=await body(req);return ok(await accounts.proxyCheck(id));}
       if(method==='POST'&&route==='/api/network-check')return account?json(res,200,await accounts.networkCheck(accountId)):json(res,400,{error:'请先保存账号'});
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
+      if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
       if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard}));}
       if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true})});}
       if(method==='GET'&&route==='/api/avatar'){
