@@ -27,9 +27,11 @@ function createCloudUsage(file,{now=Date.now}={}){
  }
  function record(kind,delta,at=now()){
   if(!['speech','translation','intent'].includes(kind))return;
-  const day=dayOf(at),row=(days[day]??={}),c=(row[kind]??={});
-  for(const k of FIELDS){const n=delta[k];if(Number.isSafeInteger(n)&&n>0)c[k]=Math.min(Number.MAX_SAFE_INTEGER,(c[k]||0)+n);}
-  persist();
+  const valid=FIELDS.filter(k=>Number.isSafeInteger(delta[k])&&delta[k]>0);
+  if(!valid.length)return;
+  const day=dayOf(at),row=(days[day]??={}),c=(row[kind]??={});let changed=false;
+  for(const k of valid){const before=c[k]||0,after=Math.min(Number.MAX_SAFE_INTEGER,before+delta[k]);if(after!==before){c[k]=after;changed=true;}}
+  if(changed||!healthy)persist();
  }
  function summary(kind){
   const day=dayOf(now()),month=day.slice(0,7),today={},monthly={};
