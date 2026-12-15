@@ -323,3 +323,12 @@ test('avatar retry backoff continues after transient failures without rapid retr
  const delay=new Function(extract('function avatarRetryDelay(attempts){','function avatarElement(customer,scope){')+';return avatarRetryDelay;')();
  assert.equal(delay(1),60000);assert.equal(delay(2),330000);assert.equal(delay(3),900000);assert.equal(delay(20),900000);
 });
+
+test('notification deep link removes the fragment before exchanging its capability',async()=>{
+ const code=extract('async function consumeNotificationLink(){','action(async()=>{try{');
+ const events=[],location={hash:'#chat='+'a'.repeat(64),pathname:'/',search:''},history={replaceState:()=>events.push('clear')};
+ const globalApi=async(name,body)=>{events.push(name);assert.equal(body.token,'a'.repeat(64));return {ok:true,account:'a',phone:'123456789'};};
+ const consume=new Function('location','history','globalApi',code+';return consumeNotificationLink;')(location,history,globalApi);
+ assert.deepEqual(await consume(),{ok:true,account:'a',phone:'123456789'});assert.deepEqual(events,['clear','notification-login']);
+ location.hash='#chat=bad';assert.equal(await consume(),null);
+});

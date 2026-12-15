@@ -27,10 +27,11 @@ test('settings panel uses the existing update watcher without a second poll',()=
 });
 
 test('application update watcher starts even if initialization fails',async()=>{
- const line=source.split('\n').find(s=>s.startsWith('action(async()=>{try{await init();}finally{startUpdateWatch();}})();'));
+ const start=source.lastIndexOf('action(async()=>{try{');
+ const line=source.slice(start).trim();
  assert.ok(line);
- let starts=0;const run=new Function('init','startUpdateWatch','action','return '+line);
- await assert.rejects(run(async()=>{throw Error('initial network failure');},()=>starts++,fn=>fn),/initial network failure/);
+ let starts=0;const run=new Function('init','startUpdateWatch','action','consumeNotificationLink','return '+line);
+ await assert.rejects(run(async()=>{throw Error('initial network failure');},()=>starts++,fn=>fn,async()=>null),/initial network failure/);
  assert.equal(starts,1);
 });
 

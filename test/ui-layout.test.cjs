@@ -255,7 +255,15 @@ test('speech provider choice replaces editable model and endpoint fields',()=>{
  for(const id of ['speech-url','speech-model','speech-language'])assert.match(html,new RegExp('<input id="'+id+'" type="hidden"'));
  for(const id of ['speech-cloudflare','speech-siliconflow'])assert.ok(html.includes('id="'+id+'" aria-pressed="false"'));
  assert.ok(html.includes('id="speech-provider-note"'));
- assert.match(html,/<details><summary>云端服务状态与用量<\/summary>/);
+ assert.match(html,/data-settings-page="recognition"><section class="settings-card settings-full cloud-health-card"><div class="cloud-health-bar"><h3>云端服务状态与用量<\/h3>/);
  assert.match(js,/chooseSpeechPreset\(siliconflowSpeechURL,siliconflowSpeechModel\)/);
  assert.match(css,/\.recognition-provider button\[aria-pressed=true\]/);
+});
+
+test('cloud service status remains expanded and search controls have consistent dimensions',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ assert.match(html,/class="cloud-health-bar"/);assert.doesNotMatch(html,/<summary>云端服务状态与用量/);
+ assert.match(css,/--filter-height:34px/);assert.match(css,/height:var\(--filter-height\);min-height:var\(--filter-height\)/);
+ assert.match(css,/\.media-filter\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.ok(html.includes('id="notify-login-link"'));
 });

@@ -217,3 +217,37 @@ test('unresolved LID is not interpreted as a phone or displayed as a customer na
  const p=payload(m,'json');assert.equal(p.customer_name,'未命名客户');assert.equal(p.customer_phone,'');assert.equal(p.customer_id,m.phone);
  assert.match(payload(m,'dingtalk').text.content,/号码：未知/);assert.doesNotMatch(payload(m,'dingtalk').text.content,/lid:/);
 });
+
+test('notification login link is opt-in and appended without exposing password',()=>{
+ const url='https://example.test/webhook',link='http://localhost:8765/#chat='+'a'.repeat(64);
+ const defaults=validateNotification({enabled:true,url,format:'json'});
+ assert.equal(defaults.loginLink,false);
+ const enabled=validateNotification({enabled:true,url,format:'json',loginLink:true},defaults);assert.equal(enabled.loginLink,true);
+ assert.equal(validateNotification({enabled:false,format:'json',clear:true},enabled).loginLink,false);
+ const message={id:'test-link',phone:'123456789',name:'Customer',body:'Hello',received:1800000000000,chatUrl:link};
+ assert.equal(payload(message,'json').chat_url,link);
+ assert.ok(payload(message,'dingtalk').text.content.endsWith(link));
+ assert.ok(payload(message,'feishu').content.text.endsWith(link));
+ assert.equal(payload({...message,chatUrl:''},'json').chat_url,undefined);
+ const large=payload({...message,body:'测'.repeat(18000)},'dingtalk').text.content;assert.ok(large.endsWith(link));assert.ok(Buffer.byteLength(large,'utf8')<=19000);
+});
+
+test('notification capabilities are local, account-specific, one-use and expire',()=>{
+ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+ const src=fs.readFileSync(path.join(__dirname,'../src/server.cjs'),'utf8');
+ const a=src.indexOf('  const linkHash='),b=src.indexOf('  const accounts=createAccounts',a);
+ assert.ok(a>=0&&b>a);
+ let clock=1000000;
+ const config={password:'hash',notification:{enabled:true,loginLink:true}},notificationLinks=new Map();
+ const accounts={find:id=>id==='active'?{archived:false}:id==='archived'?{archived:true}:null};
+ const server={listening:true,address:()=>({port:8765})};
+ const funcs=new Function('config','notificationLinks','accounts','server','lan','crypto','Date',src.slice(a,b)+';return {issueNotificationLink,consumeNotificationCapability};')(config,notificationLinks,accounts,server,null,crypto,{now:()=>clock});
+ const {issueNotificationLink:issue,consumeNotificationCapability:consume}=funcs;
+ assert.equal(issue('archived','123456789'),'');assert.equal(issue('unknown','123456789'),'');
+ const link=issue('active','123456789'),token=link.split('#chat=')[1],origin='http://localhost:8765';
+ assert.equal(token.length,64);assert.equal(notificationLinks.has(token),false);
+ assert.equal(consume(token,'http://localhost:9876',true),null);assert.equal(consume(token,origin,false),null);
+ const row=consume(token,origin,true);assert.equal(row.account,'active');assert.equal(row.phone,'123456789');assert.equal(consume(token,origin,true),null);
+ const expired=issue('active','123456789').split('#chat=')[1];clock+=600000;assert.equal(consume(expired,origin,true),null);
+ const revoked=issue('active','123456789').split('#chat=')[1];config.notification.loginLink=false;assert.equal(consume(revoked,origin,true),null);assert.equal(issue('active','123456789'),'');
+});

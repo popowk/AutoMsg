@@ -15,7 +15,7 @@ function migrate(config){
   const {whatsapp,...rest}=config;
   return {...rest,accounts:legacy?[{...whatsapp,label:'WhatsApp',rules:config.rules,legacy:true}]:[]};
 }
-function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,cloudGuard=sharedCloudGuard,onChange=()=>{},onInbound=()=>{},now=Date.now}){
+function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transportFactory,vault,cloudGuard=sharedCloudGuard,onChange=()=>{},onInbound=()=>{},issueNotificationLink=()=>'',now=Date.now}){
   const services=new Map(),lastUsed=new Map(),gatewayActions=new Set();let draining=false;
   const list=()=>getConfig().accounts;
   let indexed,byPhone;const find=phone=>{const rows=list();if(rows!==indexed){indexed=rows;byPhone=new Map(rows.map(a=>[a.phone,a]));}return byPhone.get(phone);};
@@ -82,7 +82,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!services.has(phone))services.set(phone,createReception({
       file:path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+phone+'.sqlite'),
       getSettings:()=>{const a=find(phone);return a?.kind==='native'?{...a,nativeReady:()=>native.status(phone).ok,nativeReceptionReady:()=>native.receptionReady(phone),nativeSend:(...args)=>native.send(phone,...args),nativeRead:(customer,ids)=>native.read(phone,customer,ids),nativeDownload:(asset,maxBytes)=>native.download(phone,asset,maxBytes),nativeAvatar:(customer,verifiedPhone)=>native.avatar(phone,customer,verifiedPhone)}:a;},getRules:()=>find(phone)?.rules||[],backupRoot:path.join(dataDir,'backups',phone),cacheRoot:path.join(dataDir,'chat-cache',phone),
-      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getTranslation:()=>find(phone)?.archived?null:getConfig().translation,getIntentRecognition:()=>find(phone)?.archived?null:getConfig().intentRecognition,cloudGuard,getVision:()=>find(phone)?.archived?null:getConfig().vision,getReplyDelay:()=>find(phone)?.replyDelay,account:phone,burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),translationFetchImpl:(url,opts)=>accountFetch(phone,url,opts),
+      getNotification:()=>find(phone)?.archived?null:getConfig().notification,getSpeech:()=>find(phone)?.archived?null:getConfig().speech,getTranslation:()=>find(phone)?.archived?null:getConfig().translation,getIntentRecognition:()=>find(phone)?.archived?null:getConfig().intentRecognition,cloudGuard,getVision:()=>find(phone)?.archived?null:getConfig().vision,getReplyDelay:()=>find(phone)?.replyDelay,account:phone,issueNotificationLink:customer=>issueNotificationLink(phone,customer),burstDelayMs:1200,getAccountName:()=>find(phone)?.label||phone,isDraining:()=>draining,onChange:()=>{lastUsed.set(phone,now());onChange(phone);},onInbound:n=>onInbound(phone,n),fetchImpl:(url,opts)=>accountFetch(phone,url,opts),translationFetchImpl:(url,opts)=>accountFetch(phone,url,opts),
     }));
     return services.get(phone);
   }

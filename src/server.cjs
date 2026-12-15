@@ -82,6 +82,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   let config=migrateSalesConfig(originalConfig);
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
+  const notificationLinks=new Map();
   const hasSession=()=>[...sessions.values()].some(expires=>expires>Date.now());
   const autoUpdate=()=>updateTarget==='lite'&&config.autoUpdate!==false;
   let settingUp = false;
@@ -97,7 +98,30 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  // Capability links are ephemeral, hashed in memory, bound to the actual local listener and one customer.
+  const linkHash=value=>crypto.createHash('sha256').update(value).digest('hex');
+  function notificationOrigin(){
+    if(!config.password||!config.notification?.loginLink||!config.notification?.enabled)return '';
+    return lan?.status().url||(server.listening?'http://localhost:'+server.address().port:'');
+  }
+  function issueNotificationLink(account,phone){
+    const origin=notificationOrigin(),a=accounts.find(account);
+    if(!origin||!a||a.archived||typeof phone!=='string'||!phone||phone.length>256)return '';
+    const now=Date.now();
+    for(const [key,row] of notificationLinks)if(row.expires<=now)notificationLinks.delete(key);
+    while(notificationLinks.size>=512)notificationLinks.delete(notificationLinks.keys().next().value);
+    const token=crypto.randomBytes(32).toString('hex');
+    notificationLinks.set(linkHash(token),{account,phone,origin,expires:now+600000});
+    return origin+'/#chat='+token;
+  }
+  function consumeNotificationCapability(token,origin,local){
+    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;
+    const key=linkHash(token),row=notificationLinks.get(key);
+    if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin||(origin.startsWith('http://localhost:')&&!local))return null;
+    notificationLinks.delete(key);
+    return row;
+  }
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
@@ -178,9 +202,24 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.setHeader('Set-Cookie','automsg='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
         return json(res,200,{ok:true});
       }
+      if(method==='POST'&&route==='/api/notification-login'){
+        const {token}=await body(req);
+        if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
+        const row=consumeNotificationCapability(token,'http://'+host,local);
+        if(!row)return json(res,401,{error:'通知链接无效或已过期'});
+        const target=accounts.find(row.account);
+        if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
+        if(!authed){
+          const session=crypto.randomBytes(32).toString('hex');
+          while(sessions.size>=256)sessions.delete(sessions.keys().next().value);
+          sessions.set(session,Date.now()+SESSION_MS);
+          res.setHeader('Set-Cookie','automsg='+session+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
+        }
+        return json(res,200,{ok:true,account:row.account,phone:row.phone});
+      }
       if(!authed) return json(res,401,{error:'请先登录'});
       if(method==='POST' && route==='/api/logout') {
-        sessions.delete(sid);events.revoke();
+        sessions.delete(sid);notificationLinks.clear();events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
       }
@@ -350,7 +389,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const notification=validateNotification({...await body(req),enabled:true},config.notification);try{await sendNotification(notification,{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:Date.now()});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
       }
       if(method==='POST'&&route==='/api/notification'){
-        const notification=validateNotification(await body(req),config.notification);save({...config,notification});return ok({ok:true});
+        const notification=validateNotification(await body(req),config.notification);save({...config,notification});notificationLinks.clear();return ok({ok:true});
       }
       if(method==='POST'&&route==='/api/password'){
         const {current,password}=await body(req);
@@ -359,7 +398,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(old.hash,'hex')))return json(res,401,{error:'当前密码错误'});
         const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
         if(config.password!==old)return json(res,409,{error:'密码已变更'});
-        save({...config,password:{salt,hash:nextHash}});sessions.clear();events.revoke();return ok({ok:true});
+        save({...config,password:{salt,hash:nextHash}});sessions.clear();notificationLinks.clear();events.revoke();return ok({ok:true});
       }
       if(method==='GET'&&route==='/api/gateway-monitor')return ok(['native','gateway'].includes(account?.kind)?accounts.gatewayMonitor(accountId):{state:'unknown'});
       if(method==='GET'&&route==='/api/gateway-compose'){

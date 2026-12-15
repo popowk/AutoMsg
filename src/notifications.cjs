@@ -19,9 +19,9 @@ function validateNotification(input,previous={}){
  if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
  const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
- return {enabled,url,format,secret,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
+ return {enabled,url,format,secret,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }
-function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',desktop:s?.desktop===true,silent:s?.silent!==false};}
+function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',loginLink:s?.loginLink===true,desktop:s?.desktop===true,silent:s?.silent!==false};}
 function sourceType(raw){
  try{return referral(typeof raw==='string'?JSON.parse(raw):raw)?.type||'unknown';}catch{return 'unknown';}
 }
@@ -57,21 +57,23 @@ function payload(message,format){
  if(ingested&&dispatch&&message.dispatchAt>=message.ingested_at)data.queue_delay_ms=message.dispatchAt-message.ingested_at;
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
+ if(message.chatUrl)data.chat_url=message.chatUrl;
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
  const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),...(data.ingested_at?['本地接收：'+data.ingested_at.slice(0,19).replace('T',' ')]:[]),...(data.dispatch_at?['开始推送：'+data.dispatch_at.slice(0,19).replace('T',' ')+(Number.isSafeInteger(data.queue_delay_ms)?' · 等待 '+(data.queue_delay_ms/1000).toFixed(1)+' 秒':'')]:[]),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
  if(format==='dingtalk'){
+  const link=data.chat_url?'\n打开客户聊天（10 分钟内有效）：'+data.chat_url:'';
   let content=text;
-  if(Buffer.byteLength(content,'utf8')>19000){
+  if(Buffer.byteLength(content,'utf8')>19000-Buffer.byteLength(link,'utf8')){
    const suffix=data.translation?'\n中文译文：'+data.translation:'';
    const prefix=suffix&&content.endsWith(suffix)?content.slice(0,-suffix.length):content;
    if(suffix){
-    const prefixBudget=Math.min(Buffer.byteLength(prefix,'utf8'),Math.max(4000,19000-Buffer.byteLength(suffix,'utf8')));
-    content=truncateUtf8(prefix,prefixBudget)+truncateUtf8(suffix,19000-prefixBudget);
-   }else content=truncateUtf8(content,19000);
+    const prefixBudget=Math.min(Buffer.byteLength(prefix,'utf8'),Math.max(4000,19000-Buffer.byteLength(link,'utf8')-Buffer.byteLength(suffix,'utf8')));
+    content=truncateUtf8(prefix,prefixBudget)+truncateUtf8(suffix,19000-Buffer.byteLength(link,'utf8')-prefixBudget);
+   }else content=truncateUtf8(content,19000-Buffer.byteLength(link,'utf8'));
   }
-  return {msgtype:'text',text:{content},at:{isAtAll:false}};
+  return {msgtype:'text',text:{content:content+link},at:{isAtAll:false}};
  }
- return format==='feishu'?{msg_type:'text',content:{text}}:data;
+ return format==='feishu'?{msg_type:'text',content:{text:text+(data.chat_url?'\n打开客户聊天（10 分钟内有效）：'+data.chat_url:'')}}:data;
 }
 function signedURL(settings,now=Date.now()){
  if(settings.format!=='dingtalk')return settings.url;
