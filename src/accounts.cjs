@@ -75,6 +75,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
   }
   const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,now,emit:onChange});
   const accountAlerts=createAccountAlerts({file:path.join(dataDir,'account-alerts.sqlite'),getSettings:()=>getConfig().notification,fetchImpl,now});
+  const secondaryAlerts=createAccountAlerts({file:path.join(dataDir,'account-alerts-secondary.sqlite'),getSettings:()=>getConfig().notification?.secondary,fetchImpl,now});
   let monitorFlight=null,cloudOffset=0;const cloudChecked=new Map();
   const readyAccounts=new Set();
   const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,vault,historyGraceMs:5000,network:phone=>{const value=find(phone)?.networkProxy;if(!value)return null;if(!transportFactory)throw Error('当前基础版本不支持网络代理');return transportFactory(value);},onChange:phone=>{onChange(phone);const a=find(phone);if(!a||a.archived||!native.receptionReady(phone)){readyAccounts.delete(phone);return;}if(!readyAccounts.has(phone)){readyAccounts.add(phone);service(phone).recover();}},onPhoneMapping:(phone,from,number)=>{const a=find(phone);if(a&&!a.archived)service(phone).learnNumber(from,number);},shouldRejectCall:(phone,customer)=>{const a=find(phone);if(!a?.enabled||a.archived)return false;const c=service(phone).contactRow(customer);return !c?.paused&&!c?.opted_out;},unknownPhones:phone=>{const a=find(phone);return a&&!a.archived?service(phone).unknownPhones():[];},onReceipt:(phone,customer,id,level)=>{const a=find(phone);if(a&&!a.archived)service(phone).recordReceipt(customer,id,level);},onRead:(phone,customer,ids)=>{const a=find(phone);if(a&&!a.archived)service(phone).markRead(customer,ids);},onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
@@ -284,7 +285,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     native.checkNetwork();await monitor.tick();
     const notification=getConfig().notification,active=list().filter(expected);
     const samples=[];
-    if(notification?.enabled&&notification.url&&notification.accountHealth!==false){
+    if([notification,notification?.secondary].some(n=>n?.enabled&&n.url&&n.accountHealth!==false)){
       const clock=now(),cloud=active.filter(a=>!['native','gateway'].includes(a.kind));
       // Use the normal connection check and configured proxy. Limit Cloud API
       // probes to four per tick and at most once per account per five minutes.
@@ -305,7 +306,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     }
     const current=list().filter(expected).map(a=>a.phone);
     for(const phone of cloudChecked.keys())if(!current.includes(phone))cloudChecked.delete(phone);
-    if(!draining){accountAlerts.observe(samples.filter(s=>current.includes(s.account)),{activeAccounts:current});void accountAlerts.flush().catch(()=>console.error('AutoMsg account alert queue failed'));}
+    if(!draining){for(const outbox of [accountAlerts,secondaryAlerts]){try{outbox.observe(samples.filter(s=>current.includes(s.account)),{activeAccounts:current});void outbox.flush().catch(()=>console.error('AutoMsg account alert queue failed'));}catch{console.error('AutoMsg account alert observation failed');}}}
   }
   function monitorTick(){
     if(draining)return Promise.resolve();
@@ -322,6 +323,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),replyDelay:publicDelay(a.replyDelay),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick,accountAlertRows:accountAlerts.rows,check,idle:()=>!monitorFlight&&accountAlerts.idle()&&native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{draining=true;accountAlerts.close();native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick,accountAlertRows:()=>[...accountAlerts.rows().map(r=>({...r,destination:'primary'})),...secondaryAlerts.rows().map(r=>({...r,destination:'secondary'}))].sort((a,b)=>b.created-a.created).slice(0,100),check,idle:()=>!monitorFlight&&accountAlerts.idle()&&secondaryAlerts.idle()&&native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{draining=true;accountAlerts.close();secondaryAlerts.close();native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};
