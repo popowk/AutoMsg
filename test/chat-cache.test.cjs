@@ -67,3 +67,22 @@ test('small cache writes avoid full directory scans and replacements update byte
   assert.ok(cache.has('media','0'));assert.ok(cache.has('media','19'));
  }finally{fs.readdirSync=original;fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('avatar requests deduplicate verified phone aliases, avoid offline negative cache and recover on reconnect',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-alias-'));let online=false,lookups=0,s;
+ const phone='8801712345678',alias='lid:123456789012345',settings={kind:'native',phone:'12345',enabled:false,nativeReady:()=>online,nativeAvatar:async(customer,verified)=>{assert.equal(customer,alias);assert.equal(verified,phone);lookups++;return 'https://pps.whatsapp.net/photo';}};
+ try{s=createReception({file:':memory:',cacheRoot:root,getSettings:()=>settings,getRules:()=>[],fetchImpl:async()=>Response.json({})});
+ s.enqueue([{id:'phone',from:phone,name:'Customer',text:'hi',timestamp:Date.now(),history:true},{id:'lid',from:alias,phoneNumber:phone,name:'Customer',text:'hi',timestamp:Date.now(),history:true}]);
+ await assert.rejects(s.customerAvatar(alias),/头像不可用/);assert.equal(lookups,0);
+ online=true;await assert.rejects(s.customerAvatar(alias),/头像不可用/);assert.equal(lookups,1);await assert.rejects(s.customerAvatar(phone),/头像不可用/);assert.equal(lookups,1);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('avatar queue handles more than twelve visible customers with bounded parallelism',async()=>{
+ const {createReception}=require('../src/whatsapp.cjs'),root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-queue-'));let active=0,peak=0,count=0,s;
+ try{s=createReception({file:':memory:',cacheRoot:root,getSettings:()=>({kind:'native',phone:'12345',enabled:false,nativeReady:()=>true,nativeAvatar:async()=>{active++;peak=Math.max(peak,active);await new Promise(r=>setImmediate(r));active--;count++;return 'https://pps.whatsapp.net/photo';}}),getRules:()=>[],fetchImpl:async()=>new Response(Buffer.from('photo'),{headers:{'Content-Type':'image/jpeg'}})});
+ const phones=Array.from({length:20},(_,i)=>'880170000'+String(i).padStart(4,'0'));s.enqueue(phones.map((from,i)=>({id:'m'+i,from,name:'Customer',text:'hi',timestamp:Date.now(),history:true})));
+ const photos=await Promise.all(phones.map(p=>s.customerAvatar(p)));assert.equal(photos.length,20);assert.equal(count,20);assert.ok(peak>1&&peak<=3);
+ }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
