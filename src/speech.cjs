@@ -39,15 +39,15 @@ function videoAsset(raw){
  return null;
 }
 function speechAsset(raw,settings){return audioAsset(raw)||(settings?.video===true?videoAsset(raw):null);}
-async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false,recordUsage=()=>{}}={}){
+async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false,recordUsage=()=>{},onMetadata=()=>{}}={}){
  const s=validateSpeech(settings);
  if(!s.enabled||!asset?.data?.length||asset.data.length>MAX_AUDIO)throw Error('语音识别不可用或附件超限');
  const mime=String(asset.mime||'').split(';')[0].toLowerCase();
  const extensions={'audio/ogg':'ogg','audio/mpeg':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/amr':'amr','audio/wav':'wav','audio/webm':'webm','audio/x-wav':'wav'};
  const ext=extensions[mime]||(s.video&&mime==='video/mp4'?'mp4':'');if(!ext)throw Error('不支持的语音格式');
  const cloudflare=cloudflareSpeechUrl(s.url),headers=s.key?{Authorization:'Bearer '+s.key}:{};let body;
- if(cloudflare){headers['Content-Type']='application/json';body=JSON.stringify({audio:Buffer.from(asset.data).toString('base64'),task:'transcribe',vad_filter:true,condition_on_previous_text:false});}
- else{body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');}
+ if(cloudflare){headers['Content-Type']='application/json';body=JSON.stringify({audio:Buffer.from(asset.data).toString('base64'),task:'transcribe',vad_filter:true,condition_on_previous_text:false,...(language?{language}:{}),initial_prompt:'JOVISION CCTV security cameras, NVR, DVR, XVR recorder, IP camera, solar camera, 4G camera, Wi-Fi camera, ONVIF, H.265, product model numbers.'});}
+ else{body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');if(language)body.append('language',language);}
  recordUsage({requests:1});
  let res;try{res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(45000)});}catch{const error=Error('语音识别服务暂不可用');error.transient=true;throw error;}
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
@@ -62,15 +62,17 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
   throw error;
  }
  const payload=JSON.parse((await readBounded(res.body,MAX_RESPONSE,'语音识别响应过大')).toString('utf8'));const result=cloudflare?(payload?.success===true?payload.result:null):payload;if(typeof result?.text!=='string')throw Error('语音识别响应格式无效');
- const duration=cloudflare?result.transcription_info?.duration:result.duration;
+ const info=cloudflare?result.transcription_info||{}:{};
+ try{onMetadata({language:typeof info.language==='string'?info.language:'',confidence:typeof info.language_probability==='number'&&Number.isFinite(info.language_probability)?Math.max(0,Math.min(1,info.language_probability)):null});}catch{}
+ const duration=cloudflare?info.duration:result.duration;
  recordUsage(typeof duration==='number'&&Number.isFinite(duration)&&duration>=0&&duration<=86400?{audioMs:Math.round(duration*1000)}:{unknownDuration:1});
  const text=result.text.trim().slice(0,8192);if(!text&&!allowEmpty)throw Error('未识别到有效语音');return text;
 }
 // Retry only a clear transient HTTP rejection, with the same downloaded
 // bytes and configured provider. Never retry an ambiguous transport error.
-async function transcribeWithRecovery(settings,asset,fetchImpl,{allowed=()=>true,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),recordUsage=()=>{}}={}){
+async function transcribeWithRecovery(settings,asset,fetchImpl,{allowed=()=>true,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),recordUsage=()=>{},onMetadata=()=>{}}={}){
  if(!allowed())throw Error('语音识别配置已变更');
- try{return await transcribe(settings,asset,fetchImpl,{recordUsage});}
+ try{return await transcribe(settings,asset,fetchImpl,{recordUsage,onMetadata});}
  catch(error){
   if(![429,502,503,504].includes(error.status)||!allowed())throw error;
   const delay=Math.max(250,error.retryAfterMs||0);
