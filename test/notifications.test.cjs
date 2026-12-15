@@ -231,3 +231,23 @@ test('notification login link is opt-in and appended without exposing password',
  assert.equal(payload({...message,chatUrl:''},'json').chat_url,undefined);
  const large=payload({...message,body:'测'.repeat(18000)},'dingtalk').text.content;assert.ok(large.endsWith(link));assert.ok(Buffer.byteLength(large,'utf8')<=19000);
 });
+
+test('notification capabilities are local, account-specific, one-use and expire',()=>{
+ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+ const src=fs.readFileSync(path.join(__dirname,'../src/server.cjs'),'utf8');
+ const a=src.indexOf('  const linkHash='),b=src.indexOf('  const accounts=createAccounts',a);
+ assert.ok(a>=0&&b>a);
+ let clock=1000000;
+ const config={password:'hash',notification:{enabled:true,loginLink:true}},notificationLinks=new Map();
+ const accounts={find:id=>id==='active'?{archived:false}:id==='archived'?{archived:true}:null};
+ const server={listening:true,address:()=>({port:8765})};
+ const funcs=new Function('config','notificationLinks','accounts','server','lan','crypto','Date',src.slice(a,b)+';return {issueNotificationLink,consumeNotificationCapability};')(config,notificationLinks,accounts,server,null,crypto,{now:()=>clock});
+ const {issueNotificationLink:issue,consumeNotificationCapability:consume}=funcs;
+ assert.equal(issue('archived','123456789'),'');assert.equal(issue('unknown','123456789'),'');
+ const link=issue('active','123456789'),token=link.split('#chat=')[1],origin='http://localhost:8765';
+ assert.equal(token.length,64);assert.equal(notificationLinks.has(token),false);
+ assert.equal(consume(token,'http://localhost:9876',true),null);assert.equal(consume(token,origin,false),null);
+ const row=consume(token,origin,true);assert.equal(row.account,'active');assert.equal(row.phone,'123456789');assert.equal(consume(token,origin,true),null);
+ const expired=issue('active','123456789').split('#chat=')[1];clock+=600000;assert.equal(consume(expired,origin,true),null);
+ const revoked=issue('active','123456789').split('#chat=')[1];config.notification.loginLink=false;assert.equal(consume(revoked,origin,true),null);assert.equal(issue('active','123456789'),'');
+});
