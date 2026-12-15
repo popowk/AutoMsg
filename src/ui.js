@@ -27,11 +27,11 @@ async function api(path,data,params={},scope=account){
 }
 // Global settings and application health must not depend on a selected WhatsApp account.
 const globalApi=(path,data)=>api(path,data,{},'');
-const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',translation:'translation-save-state',update:'update-save-state'};
+const configDrafts=new Set(),configStates={account:'account-save-state',lan:'lan-save-state',notify:'notify-save-state',speech:'speech-save-state',vision:'vision-save-state',translation:'translation-save-state',intent:'intent-save-state',update:'update-save-state'};
 function recognitionDirty(){const dirty=configDrafts.has('speech')||configDrafts.has('vision');$('recognition-save-state').textContent=dirty?'未保存':'';$('recognition-save-state').classList.toggle('is-dirty',dirty);}
 function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
-for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision'],['translation-form','translation']])$(id).addEventListener('input',()=>configChanged(key));
+for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision'],['translation-form','translation'],['intent-recognition-form','intent']])$(id).addEventListener('input',()=>configChanged(key));
 $('speech-language').addEventListener('change',()=>configChanged('speech'));
 updateSpeechLanguageHint();
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
@@ -237,7 +237,7 @@ async function init(){
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
     await loadAccount();if(revision!==authRevision)return;
     // Independent global settings must not wait on one another.
-    const tasks=[['消息通知',loadNotification],['消息识别',loadRecognition],['消息翻译',loadTranslation],['更新设置',loadUpdateSettings],['局域网',loadLan]];
+    const tasks=[['消息通知',loadNotification],['消息识别',loadRecognition],['消息翻译',loadTranslation],['智能意向识别',loadIntentRecognition],['更新设置',loadUpdateSettings],['局域网',loadLan]];
     const results=await Promise.allSettled(tasks.map(([,load])=>load()));
     if(revision!==authRevision)return;
     const failed=tasks.filter((_,i)=>results[i].status==='rejected').map(([name])=>name);
@@ -704,6 +704,30 @@ async function loadCloudHealth(){
  }
 }
 $('cloud-health-refresh').onclick=action(loadCloudHealth);
+function renderIntentRecognition(value){
+ $('intent-recognition-enabled').checked=value.enabled===true;
+ $('intent-recognition-key').value='';
+ $('intent-recognition-status').textContent=value.enabled?'已启用 · BGE-M3':value.hasKey?'已配置 · 未启用':'未配置';
+ configSaved('intent');
+}
+async function loadIntentRecognition(){
+ const auth=authRevision,value=await globalApi('intent-recognition');
+ if(auth===authRevision&&!configDrafts.has('intent'))renderIntentRecognition(value);
+}
+function intentRecognitionPayload(){return {enabled:$('intent-recognition-enabled').checked,key:$('intent-recognition-key').value};}
+$('intent-recognition-form').onsubmit=action(async()=>{
+ const form=$('intent-recognition-form');if(form.inert)return;const auth=authRevision;form.inert=true;
+ try{const value=await globalApi('intent-recognition',intentRecognitionPayload());if(auth===authRevision)renderIntentRecognition(value);}finally{form.inert=false;}
+});
+$('intent-recognition-test').onclick=action(async()=>{
+ const form=$('intent-recognition-form');if(form.inert)return;const auth=authRevision;form.inert=true;$('intent-recognition-status').textContent='正在测试…';
+ try{const result=await globalApi('intent-recognition-test',intentRecognitionPayload());if(auth===authRevision)$('intent-recognition-status').textContent='测试成功 · '+(result.elapsedMs/1000).toFixed(1)+' 秒';}
+ catch(e){if(auth===authRevision){$('intent-recognition-status').textContent='测试失败';throw e;}}finally{form.inert=false;}
+});
+$('intent-recognition-clear').onclick=action(async()=>{
+ const form=$('intent-recognition-form');if(form.inert||!confirm('清除意向识别配置并停用？'))return;const auth=authRevision;form.inert=true;
+ try{const value=await globalApi('intent-recognition',{clear:true});if(auth===authRevision)renderIntentRecognition(value);}finally{form.inert=false;}
+});
 function settingsTab(name){
  for(const p of document.querySelectorAll('[data-settings-page]'))p.hidden=p.dataset.settingsPage!==name;
  for(const b of document.querySelectorAll('[data-settings-tab]'))b.setAttribute('aria-pressed',String(b.dataset.settingsTab===name));
