@@ -45,10 +45,10 @@ function language(message,previous){
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function isGreeting(message){
- return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते)[!！.。?？\s]*$/u.test(norm(message));
+ return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
- return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ठीक छ|धन्यवाद)[!！.。?\s]*$/iu.test(norm(message));
+ return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
 }
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
@@ -273,4 +273,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,isGreeting,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={language,isGreeting,isAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
