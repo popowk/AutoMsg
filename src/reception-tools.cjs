@@ -46,6 +46,29 @@ async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,
  const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock});
  return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
 }
+// A bounded static audit reports possible conflicts, not a guarantee that
+// arbitrary future natural-language messages will match a given rule.
+function auditRules(input){
+ const rules=validateRules(input).filter(r=>r.enabled!==false),issues=[],terms=new Map();
+ const add=issue=>{if(issues.length<200)issues.push(issue);};
+ for(const r of rules){
+  if(['welcome','fallback'].includes(r.mode))continue;
+  for(const keyword of r.keywords.slice(0,100)){
+   const normalized=keyword.normalize('NFKC').trim().toLowerCase();
+   const prior=terms.get(normalized)||[];
+   for(const other of prior){
+    if(other.intent!==r.intent)add({kind:'keyword_overlap',keyword:normalized,rule:r.intent,other:other.intent,priorityTie:r.priority===other.priority});
+   }
+   if(!prior.some(x=>x.id===r.id)){prior.push(r);terms.set(normalized,prior);}
+  }
+  if(r.receptionMode==='quick'){
+   const missing=require('./localization.cjs').languages.filter(lang=>lang!=='en'&&(!r.locales?.[lang]?.reply||['Purchase','Distributor'].includes(r.intent)&&!r.locales?.[lang]?.completion));
+   if(missing.length)add({kind:'missing_locale',rule:r.intent,languages:missing});
+   if(['Purchase','Distributor'].includes(r.intent)&&!r.mediaId&&!r.completionMediaId)add({kind:'missing_pdf',rule:r.intent});
+  }
+ }
+ return {issues,truncated:issues.length>=200};
+}
 function createUtilities(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS quick_replies(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS diagnostic_log(id INTEGER PRIMARY KEY,source TEXT NOT NULL,event_id TEXT NOT NULL,time INTEGER NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL); CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(time); CREATE TABLE IF NOT EXISTS utility_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
  if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
@@ -76,4 +99,4 @@ function createUtilities(db,now=Date.now){
  clean();
  return {retention,setRetention,clean,quick,setQuick,task,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
-module.exports={simulate,previewIntent,createUtilities};
+module.exports={simulate,previewIntent,createUtilities,auditRules};
