@@ -85,8 +85,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(manual){
       statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
       if(previous.intent&&previous.intent!==intent.trim()){
-        const latest=statement(db,"SELECT id FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 1").get(phone);
+        const latest=statement(db,"SELECT id,decision_trace FROM messages WHERE phone=? AND intent=? AND decision_trace<>'' ORDER BY received DESC,rowid DESC LIMIT 1").get(phone,previous.intent);
         if(latest)utilities.task(latest.id,'intent',performance.now(),'corrected','manual_category');
+        if(!previous.intent_manual&&intent.trim()){
+          let trace;try{trace=JSON.parse(latest?.decision_trace||'null');}catch{}
+          utilities.recordCorrection(previous.intent,intent.trim(),trace?.intent===previous.intent?trace:null);
+        }
       }
     }
     else statement(db,'UPDATE contacts SET intent_manual=0 WHERE phone=?').run(phone);
