@@ -77,7 +77,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
     // Operational alerts use bounded at-least-once delivery after a network
     // outage; the stable event ID permits deduplication by JSON consumers.
     const attempt=row.attempts+1,retry=e?.status===429||!e?.rejected;
-    const wait=Math.max([30000,120000,300000][attempt-1]||0,Math.min(900000,Number(e?.retryAfterMs)||0));
+    const wait=Math.max([30000,120000,300000][attempt-1]||0,Math.min(86400000,Math.max(0,Number(e?.retryAfterMs)||0)));
     if(retry&&attempt<4)statement(d,"UPDATE alerts SET state='pending',attempts=?,due=?,error='通知待重试' WHERE seq=?").run(attempt,now()+wait,row.seq);
     else statement(d,"UPDATE alerts SET state='failed',attempts=?,error=? WHERE seq=?").run(attempt,Number.isInteger(e?.status)?'HTTP '+e.status:'通知发送失败',row.seq);
    }
@@ -88,7 +88,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
   if(!flight)flight=deliver().finally(()=>{flight=null;if(closed&&db){db.close();db=null;}});
   return flight;
  }
- function rows(){if(closed||!db&&!configOn(getSettings()))return [];return statement(open(),"SELECT id,account,state,attempts,created,error,json_extract(body,'$.event') AS event,json_extract(body,'$.state') AS account_state FROM alerts ORDER BY seq DESC LIMIT 100").all();}
+ function rows(){if(closed||!db&&!configOn(getSettings())&&(file===':memory:'||!fs.existsSync(file)))return [];return statement(open(),"SELECT id,account,state,attempts,created,error,json_extract(body,'$.event') AS event,json_extract(body,'$.state') AS account_state,json_extract(body,'$.accountName') AS account_name FROM alerts ORDER BY seq DESC LIMIT 100").all();}
  return {observe,flush,rows,idle:()=>!flight,close(){closed=true;if(!flight&&db){db.close();db=null;}}};
 }
 module.exports={createAccountAlerts};
