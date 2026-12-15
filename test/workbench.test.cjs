@@ -270,3 +270,22 @@ test('inbox pagination uses a lookahead row, preserves the legacy fifty-row sear
   assert.equal(s.recentPreviews(1)[0].id,'page-message-0');
  }finally{s.close();}
 });
+
+test('timeline cursor pages more than one thousand mixed records without gaps or duplicates, and searches the selected customer only',()=>{
+ const clock=1800000000000,phone='254712345678',other='254712345679';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[]});
+ try{
+  const rows=Array.from({length:1105},(_,i)=>({id:'cursor-'+i,from:phone,name:'Customer',text:i===3?'needle ABC':'Message '+i,timestamp:clock-100000+Math.floor(i/5),history:true}));
+  for(let i=0;i<rows.length;i+=200)s.enqueue(rows.slice(i,i+200));
+  s.enqueue([{id:'out-cursor',from:phone,name:'Customer',text:'needle device',timestamp:clock-100000+200,history:true,outgoing:true},{id:'outside',from:other,name:'Other',text:'needle ABC',timestamp:clock,history:true}]);
+  let cursor='',pages=0;const seen=new Set();
+  do{
+   const page=s.conversation(phone,true,[],200,{cursor,q:''});assert.ok(page.inbound.length+page.outgoing.length<=200);
+   for(const row of [...page.inbound,...page.outgoing]){assert.ok(!seen.has(row.id),row.id);seen.add(row.id);}
+   cursor=page.nextCursor;assert.equal(page.moreHistory,!!cursor);assert.ok(++pages<=6);
+  }while(cursor);
+  assert.equal(seen.size,1106);assert.ok(seen.has('cursor-0'));assert.ok(!seen.has('outside'));
+  const found=s.conversation(phone,true,[],200,{cursor:'',q:'NEEDLE'});assert.deepEqual(found.inbound.map(x=>x.id),['cursor-3']);assert.equal(found.outgoing.length,1);assert.equal(found.nextCursor,'');
+  assert.throws(()=>s.conversation(phone,true,[],200,{cursor:'invalid!',q:''}),/游标无效/);
+ }finally{s.close();}
+});
