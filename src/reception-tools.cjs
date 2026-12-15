@@ -49,12 +49,22 @@ function createUtilities(db,now=Date.now){
  if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
   db.exec("INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'automatic',id,received,state,error FROM messages WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'manual',id,created,state,error FROM outgoing WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'webhook',n.message_id,m.received,n.state,n.error FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted'); INSERT INTO utility_meta VALUES('logs_initialized','1')");
  }
+ db.exec("CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY,event_id TEXT NOT NULL,stage TEXT NOT NULL,time INTEGER NOT NULL,duration_ms INTEGER NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS task_log_time ON task_log(time);");
+ const putTask=statement(db,'INSERT INTO task_log(event_id,stage,time,duration_ms,state,detail) VALUES(?,?,?,?,?,?)');
+ let taskWrites=0;
+ function task(eventId,stage,start,state,detail=''){
+  try{
+   if(typeof eventId!=='string'||eventId.length>256||!['reception','intent','speech','vision','translation','delivery','webhook'].includes(stage)||!/^[a-z_]{1,40}$/.test(state)||!/^([a-z_]{1,60}|HTTP [0-9]{3})?$/.test(detail))return;
+   putTask.run(eventId,stage,now(),Math.max(0,Math.min(86400000,Math.round(performance.now()-start))),state,detail);
+   if(++taskWrites%100===0)db.exec('DELETE FROM task_log WHERE id IN (SELECT id FROM task_log ORDER BY id DESC LIMIT -1 OFFSET 10000)');
+  }catch{}
+ }
  const time="CAST(unixepoch('subsec')*1000 AS INTEGER)";
  for(const [table,source,id] of [['messages','automatic','id'],['outgoing','manual','id'],['notifications','webhook','message_id']]){
   db.exec("CREATE TRIGGER IF NOT EXISTS log_"+table+" AFTER UPDATE OF state ON "+table+" WHEN NEW.state IN ('failed','uncertain','interrupted') AND NEW.state<>OLD.state BEGIN INSERT INTO diagnostic_log(source,event_id,time,state,error) VALUES('"+source+"',NEW."+id+","+time+",NEW.state,NEW.error); END;");
  }
  function retention(){return Number(statement(db,"SELECT value FROM utility_meta WHERE key='retention'").get()?.value??7);}
- function clean(all=false){const days=retention();if(!all&&days===0)return 0;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(all?Number.MAX_SAFE_INTEGER:now()-days*86400000).changes);}
+ function clean(all=false){const days=retention();if(!all&&days===0)return 0;const cutoff=all?Number.MAX_SAFE_INTEGER:now()-days*86400000;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM task_log WHERE time<=?').run(cutoff).changes);}
  function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');statement(db,"INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
  function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
@@ -62,6 +72,6 @@ function createUtilities(db,now=Date.now){
   transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);});
  }
  clean();
- return {retention,setRetention,clean,quick,setQuick,logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
+ return {retention,setRetention,clean,quick,setQuick,task,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
 module.exports={simulate,previewIntent,createUtilities};
