@@ -33,7 +33,7 @@ test('empty last page automatically moves back without rendering the empty resul
  const h=setup(controls,requests,deferred),p=h.loadInbox();requests[0].resolve({contacts:[]});await p;assert.deepEqual(h.get(),{page:1,scheduled:1,refreshing:false});
 });
 test('older conversation request cannot render after a later request starts for the same customer',async()=>{
- const requests=[],code=extract('function renderCollectedFields(customer){','let searchTimer;');
+ const requests=[],code=extract('function conversationDecision(raw){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0;
   const manualPendingIds=new Set(['0123456789abcdef0123456789abcdef']);
@@ -88,9 +88,9 @@ test('pending manual IDs survive reload without storing customer addresses or me
 });
 
 test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
- const code=extract('const replyLanguages=','\nconst modeNames=')+'\n'+extract('function renderCollectedFields(customer){','let searchTimer;');
+ const code=extract('const replyLanguages=','\nconst modeNames=')+'\n'+extract('function conversationDecision(raw){','let searchTimer;');
  const setup=new Function(`
-  let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false,profileDirty=true,profilePhone='12345';
+  let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false;
   const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};
   let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
   const controls=new Map(),reads=[],recovered=[];
@@ -231,14 +231,6 @@ test('new account revision starts a fresh inbox read and old flight cannot clear
  requests[1].resolve({});await b;assert.deepEqual(h.flight(),{account:'B',revision:2});
  controls['customer-search'].value='changed';requests[2].resolve({});await c;
  assert.equal(h.flight(),undefined);assert.equal(h.scheduled(),1);
-});
-
-test('unchanged collected customer fields do not rebuild their DOM',()=>{
- const code=extract('function renderCollectedFields(customer){','function conversationDecision(');
- let redraws=0;const box={replaceChildren(){redraws++;},hidden:false};
- const render=new Function('$',code+';return renderCollectedFields;')(()=>box);
- render({fields:'[]'});render({fields:'[]'});assert.equal(redraws,1);
- render({fields:'[]',completed:1});assert.equal(redraws,2);
 });
 
 test('chat history patches only changed bubbles and drops rows from previous conversations',()=>{
