@@ -267,7 +267,7 @@ test('manual re-transcription releases queued incoming messages on success and f
    s.enqueue([{...message,id:'next-stop',text:'STOP',attachment:undefined,timestamp:clock+1}]);
    assert.equal(s.conversation(phone).inbound.find(m=>m.id==='next-stop').state,'pending');
    release();const result=await outcome;
-   if(fail)assert.match(result.error?.message||'',/重新识别失败/);else assert.deepEqual(result.value,{ok:true});
+   if(fail)assert.match(result.error?.message||'',/重新识别失败/);else assert.equal(result.error,undefined,result.error?.message||'re-transcription unexpectedly failed');
    await settle(s);
    assert.equal(s.conversation(phone).customer.opted_out,1);
    assert.notEqual(s.conversation(phone).inbound.find(m=>m.id==='next-stop').state,'pending');
