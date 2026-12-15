@@ -147,3 +147,24 @@ test('webhook preserves original visual captions even for old unnormalized messa
  assert.match(payload(m,'feishu').content.text,/Need a price/);
  assert.equal(payload({...m,body:'Existing text'},'json').message,'Existing text');
 });
+
+test('notification exposes event, local arrival and dispatch timing without claiming delivery',()=>{
+ const m={name:'Customer',phone:'123456789',id:'timing',body:'Hello',received:1800000000000,ingested_at:1800000005000,dispatchAt:1800000007500};
+ const data=payload(m,'json');
+ assert.equal(data.queue_delay_ms,2500);assert.equal(data.received_at,'2027-01-15T16:00:00.000+08:00');
+ assert.equal(data.ingested_at,'2027-01-15T16:00:05.000+08:00');assert.equal(data.dispatch_at,'2027-01-15T16:00:07.500+08:00');
+ assert.equal(data.delivered_at,undefined);
+ assert.match(payload(m,'dingtalk').text.content,/等待 2\.5 秒/);
+ assert.match(payload(m,'feishu').content.text,/开始推送/);
+ const missing=payload({...m,ingested_at:0},'json');assert.equal(missing.ingested_at,undefined);assert.equal(missing.queue_delay_ms,undefined);
+ const skew=payload({...m,dispatchAt:m.ingested_at-1},'json');assert.equal(skew.queue_delay_ms,undefined);
+});
+test('notification worker distinguishes platform timestamp from local ingestion',async()=>{
+ const clock=1800000000000,calls=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>({enabled:true,url:'https://example.test/webhook',format:'json'}),fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true};}});
+ try{
+  s.enqueue([{id:'timing',from:'123456789',name:'Customer',text:'Hi',timestamp:clock-5000}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(calls.length,1);assert.equal(calls[0].ingested_at,calls[0].dispatch_at);assert.notEqual(calls[0].received_at,calls[0].ingested_at);assert.equal(calls[0].queue_delay_ms,0);
+ }finally{s.close();}
+});
