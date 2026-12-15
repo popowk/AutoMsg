@@ -286,3 +286,10 @@ test('avatar uses verified phone fallback for a LID and requests preview first',
  const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
  try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.avatar('12345','lid:123456789','8801712345678'),'https://pps.whatsapp.net/photo');assert.deepEqual(calls,[['123456789@lid','preview'],['123456789@lid','image'],['8801712345678@s.whatsapp.net','preview']]);}finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('avatar lookup can fall back from phone number to verified LID',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-reverse-')),ev=new EventEmitter(),calls=[];
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},signalRepository:{lidMapping:{getLIDForPN:async pn=>pn==='8801712345678@s.whatsapp.net'?'123456789@lid':null}},profilePictureUrl:async(address,kind)=>{calls.push([address,kind]);return address==='123456789@lid'&&kind==='preview'?'https://pps.whatsapp.net/photo':undefined;}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.avatar('12345','8801712345678'),'https://pps.whatsapp.net/photo');assert.deepEqual(calls,[['8801712345678@s.whatsapp.net','preview'],['8801712345678@s.whatsapp.net','image'],['123456789@lid','preview']]);}finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
