@@ -106,7 +106,7 @@ function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCount
  const reply=clock>=state.expires?'':special&&['email','website','headquarters','support_contact','contact_details','special_followup','technical_parameters'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
  return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode=''}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
@@ -211,6 +211,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:prefillInput||message);
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
+ if(semanticIntent&&!valid&&!advertisement&&input){
+  const rule=matcher.semanticFor?.(semanticIntent,message,clock);
+  if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
+ }
  if(input&&(first||waiting)){
   const menu=guide(matcher,clock,account,waiting,null,lang);
   if(menu){

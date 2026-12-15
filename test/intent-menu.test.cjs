@@ -323,3 +323,16 @@ test('polite acknowledgements in an active flow preserve fields and do not send 
  }
  assert.equal(routeIntent(m,'NVR',{...opts,state:active}).plan.fields[0].value,'NVR');
 });
+
+
+test('semantic intent routes the original multilingual message without overriding local decisions or exclusions',()=>{
+ const opts={first:true,clock,account,semanticIntent:'purchase'};
+ const matcher=compileRules(rules);
+ const result=routeIntent(matcher,'আমার কিছু দরকার',{...opts});
+ assert.equal(result.reason.kind,'cloud_intent');assert.equal(result.rule.id,'purchase');assert.equal(result.plan.state.lang,'bn');
+ const explicit=routeIntent(matcher,'camera broken',opts);assert.equal(explicit.rule.id,'support');assert.notEqual(explicit.reason.kind,'cloud_intent');
+ const excluded=compileRules(validateRules([{...purchase,exclusions:['blocked']},support,welcome]));
+ assert.notEqual(routeIntent(excluded,'blocked request',opts)?.reason?.kind,'cloud_intent');
+ const tied=compileRules(validateRules([purchase,{...purchase,id:'other-purchase',intent:'Sales'},support,welcome]));
+ assert.notEqual(routeIntent(tied,'unknown request',opts)?.reason?.kind,'cloud_intent');
+});

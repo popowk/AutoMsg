@@ -15,6 +15,8 @@ const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
 const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
+const {classify:classifyIntent}=require('./cloud-intent.cjs');
+const {pendingReply}=require('./special-requests.cjs');
 const {number,lid}=require('./message-address.cjs');
 const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
 const {createUtilities}=require('./reception-tools.cjs');
@@ -44,7 +46,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getIntentRecognition=()=>null,intentFetchImpl=globalThis.fetch,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
   const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map();let prefetchRunning=false,avatarTail=Promise.resolve();
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
@@ -575,7 +577,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       }catch{set('uncertain',text,'','请求中断，避免重复发送');}
     })();
   }
-  function processMessage(m,s){
+  function processMessage(m,s,cloud=null){
         const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(m.phone);
         if(!c){update.run('failed','','','','客户不存在',m.id);onChange();return;}
         const set=(state,intent='',reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
@@ -602,7 +604,28 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         try{advertisement=referral(JSON.parse(m.referral||'null'))?.type==='ad'||first&&referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
         const phoneInfo=country(c.phone_number||c.phone);
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
-        const route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
+        let route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
+        // Never override a matched rule, active collection, ad choice,
+        // post-attachment follow-up, or a manually paused contact.
+        const intentConfig=getIntentRecognition(),ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind))&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!/^\s*(?:thanks|thank you|okay|ok|merci|gracias|obrigad[oa]|谢谢|好的)[!?.。！\s]*$/iu.test(m.body)&&!rules.decide(m.body,now()).match&&!rules.decide(m.body,now()).candidates.length;
+        if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
+          if(!cloud)return (async()=>{
+            const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
+            const result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed});
+            if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
+            return processMessage(m,getSettings(),{config:intentConfig,rules,result});
+          })();
+          if(cloud.config===intentConfig&&cloud.rules===rules&&cloud.result){
+            const {intent}=cloud.result;
+            if(intent==='human'||intent==='technical'){
+              const name=intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(lang),rule={intent:name};
+              route={rule,match:{intent:name,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
+            }else{
+              const candidate=routeIntent(rules,m.body,{...options,semanticIntent:intent});
+              if(candidate?.reason?.kind==='cloud_intent')route=candidate;
+            }
+          }
+        }
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
         // successful-delivery claim. Never include raw attachment locators.
