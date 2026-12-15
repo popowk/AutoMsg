@@ -244,3 +244,6 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .cloud-health-bar>button{flex:none;min-height:28px;padding:3px 8px;font-size:11px}
 .cloud-health-card{padding:10px 12px!important}
 @media(max-width:760px){.cloud-health-bar{gap:6px}.cloud-health-bar>h3{font-size:11px}.cloud-health-bar>#cloud-health{gap:8px}.cloud-health-item+.cloud-health-item{padding-left:8px}}
+
+/* One bounded history page at a time; toolbar stays usable on narrow screens. */
+.history-toolbar{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;padding:3px 0}.history-toolbar form{display:flex;align-items:center;gap:4px;flex:1;min-width:130px;margin:0}.history-toolbar input{width:100%;min-width:70px;height:30px}.history-toolbar button{min-height:30px;font-size:12px;white-space:nowrap;padding:3px 7px}.history-toolbar #history-position{font-size:11px;color:var(--muted);white-space:nowrap}
