@@ -367,10 +367,30 @@ let conversationRequest=0,inboxRecentFingerprint='';
 function resetConversation(){$('conversation').inert=false;conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';chatFingerprint='';$('chat-history').chatRows=null;$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden&&!$('conversation').inert)return;if(!canLeaveConversation())return;resetPreview();conversationRequest++;chatFingerprint='';$('manual-text').value='';$('manual-media').value='';selectedCustomer=phone;$('conversation').inert=true;const current=snapshot(),pending=loadConversation(),request=conversationRequest;try{await pending;if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){$('conversation').inert=false;inboxFingerprint='';scheduleRefresh();}}catch(err){if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();throw err;}}}
 $('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();if($('inbox-workspace').classList.contains('show-recent'))$('show-recent').focus();else $('customer-search').focus();});
+let avatarRetryTimer=null;
+function scheduleAvatarRetry(){
+ if(avatarRetryTimer!==null)return;
+ avatarRetryTimer=setTimeout(()=>{
+  avatarRetryTimer=null;let pending=false;
+  for(const box of document.querySelectorAll('.customer-avatar')){
+   if(!box.avatarRetryAt||!box.retryAvatar)continue;
+   if(document.visibilityState==='visible'&&box.getClientRects().length&&box.avatarRetryAt<=Date.now())box.retryAvatar();
+   if(box.avatarRetryAt)pending=true;
+  }
+  if(pending)scheduleAvatarRetry();
+ },30000);
+}
 function avatarElement(customer,scope){
  const box=element('span',Array.from(String(customer.name||customer.number||'?').trim())[0]||'?','customer-avatar');
- const image=document.createElement('img');image.alt='';image.loading='lazy';image.decoding='async';image.onload=()=>{box.classList.add('avatar-loaded');};image.onerror=()=>{image.remove();};
- image.src='/api/avatar?'+new URLSearchParams({account:scope,phone:customer.phone});box.append(image);return box;
+ const url='/api/avatar?'+new URLSearchParams({account:scope,phone:customer.phone});let attempts=0;
+ function load(){
+  box.avatarRetryAt=0;attempts++;
+  const image=document.createElement('img');image.alt='';image.loading='lazy';image.decoding='async';
+  image.onload=()=>{box.classList.add('avatar-loaded');box.avatarRetryAt=0;};
+  image.onerror=()=>{image.remove();box.classList.remove('avatar-loaded');if(attempts<3){box.avatarRetryAt=Date.now()+(attempts===1?60000:300000);scheduleAvatarRetry();}};
+  image.src=url;box.append(image);
+ }
+ box.retryAvatar=load;load();return box;
 }
 function inboxQuery(){return {q:$('customer-search').value,category:$('category-filter').value,level:$('level-filter').value,unread:$('unread-only').checked?'1':'0',page,recentPage:inboxQuery.recentPage||1,selected:selectedCustomer};}
 let inboxFlight=null;
@@ -406,7 +426,7 @@ async function readInbox(flight){
   }
   const retained=new Set(nextRows);for(const row of list.children.length?[...list.children]:[])if(!retained.has(row))row.remove();let cursor=list.firstElementChild;for(const row of nextRows){if(row!==cursor)list.insertBefore(row,cursor);cursor=row.nextElementSibling;}
   if(focused){const target=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===focused);if(target&&document.activeElement!==target)target.focus({preventScroll:true});}list.scrollTop=scroll;const selected=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===selectedCustomer);if(selected&&(list.selectedPhone!==selectedCustomer)){selected.scrollIntoView?.({block:'nearest',inline:'nearest'});list.selectedPhone=selectedCustomer;}}
-  const recentFingerprint=JSON.stringify([current,query.selected,rp,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;const root=$('messages'),scroll=root.recentPage===rp?root.scrollTop:0;root.recentPage=rp;const previous=new Map([...root.children].map(row=>[row.dataset.messageId,row])),rows=[];if(!selectedCustomer)for(const m of data.messages){const key=JSON.stringify(m),old=previous.get(m.id);if(old?.recentKey===key){rows.push(old);continue;}const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});row.dataset.messageId=m.id;row.recentKey=key;const head=element('div','','recent-message-head');head.append(element('strong',m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));if(m.unread)head.append(element('span','','recent-unread'));const body=m.translation||m.body||({voice_call:'语音来电',video_call:'视频来电',audio:'语音消息',video:'视频消息',image:'图片消息'}[m.message_kind])||(m.attachment?'收到附件':'非文本消息');row.append(head,element('span',body,'recent-body'),element('small',[m.country,m.source==='ad'?'广告客户':m.source==='post'?'帖子来源':'',m.translation?'中文译文':'',messageState(m.state)].filter(Boolean).join(' · '),'recent-meta'));row.title=[m.number,adLabel(m),m.body].filter(Boolean).join(' · ');rows.push(row);}const keep=new Set(rows);for(const node of [...root.children])if(!keep.has(node))node.remove();let cursor=root.firstElementChild;for(const row of rows){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}root.scrollTop=scroll;}
+  const recentFingerprint=JSON.stringify([current,query.selected,rp,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;const root=$('messages'),scroll=root.recentPage===rp?root.scrollTop:0;root.recentPage=rp;const previous=new Map([...root.children].map(row=>[row.dataset.messageId,row])),rows=[];if(!selectedCustomer)for(const m of data.messages){const key=JSON.stringify(m),old=previous.get(m.id);if(old?.recentKey===key){rows.push(old);continue;}const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});row.dataset.messageId=m.id;row.recentKey=key;const head=element('div','','recent-message-head');const avatar=old?.querySelector('.customer-avatar')||avatarElement(m,current);head.append(avatar,element('strong',m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));if(m.unread)head.append(element('span','','recent-unread'));const body=m.translation||m.body||({voice_call:'语音来电',video_call:'视频来电',audio:'语音消息',video:'视频消息',image:'图片消息'}[m.message_kind])||(m.attachment?'收到附件':'非文本消息');row.append(head,element('span',body,'recent-body'),element('small',[m.country,m.source==='ad'?'广告客户':m.source==='post'?'帖子来源':'',m.translation?'中文译文':'',messageState(m.state)].filter(Boolean).join(' · '),'recent-meta'));row.title=[m.number,adLabel(m),m.body].filter(Boolean).join(' · ');rows.push(row);}const keep=new Set(rows);for(const node of [...root.children])if(!keep.has(node))node.remove();let cursor=root.firstElementChild;for(const row of rows){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}root.scrollTop=scroll;}
   if(selectedCustomer&&!$('conversation').inert)await loadConversation();
 
 }
