@@ -114,6 +114,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     notificationLinks.set(linkHash(token),{account,phone,origin,expires:now+600000});
     return origin+'/#chat='+token;
   }
+  function consumeNotificationCapability(token,origin,local){
+    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;
+    const key=linkHash(token),row=notificationLinks.get(key);
+    if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin||(origin.startsWith('http://localhost:')&&!local))return null;
+    notificationLinks.delete(key);
+    return row;
+  }
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
@@ -198,9 +205,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/notification-login'){
         const {token}=await body(req);
         if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
-        const key=linkHash(token),row=notificationLinks.get(key),origin='http://'+host;
-        if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin||(host.startsWith('localhost:')&&!local))return json(res,401,{error:'通知链接无效或已过期'});
-        notificationLinks.delete(key);
+        const row=consumeNotificationCapability(token,'http://'+host,local);
+        if(!row)return json(res,401,{error:'通知链接无效或已过期'});
         const target=accounts.find(row.account);
         if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
         if(!authed){
