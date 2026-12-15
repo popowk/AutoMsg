@@ -491,7 +491,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithLanguageRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{region,languageOverride,allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
+      return transcribeWithLanguageRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{region,languageOverride,allowed,recordUsage:delta=>cloudGuard.reserveRequests('speech',speech,delta),onMetadata:value=>{metadata=value;}});
     },{probe}));
     return {text,metadata};
   }
