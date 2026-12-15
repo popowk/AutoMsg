@@ -123,7 +123,7 @@ function render(){
   header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{await api('rule-delete',{id:r.id},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);render();$('error').textContent='规则已删除';}finally{ruleWritePending=false;$('save').disabled=false;}}),{cls:'rule-delete'}));panel.append(header);
   const editor=element('div','','rule-editor-body');
   const languageBar=ruleGroup(editor,'话术语言'),configured=Object.keys(r.locales||{});
-  const picker=options(element('select'),[['','默认话术（编辑流程）'],...replyLanguages.map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
+  const picker=options(element('select'),[['',r.receptionMode==='quick'?'默认英语话术':'默认话术（编辑流程）'],...replyLanguages.filter(([code])=>r.receptionMode!=='quick'||code!=='en').map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
   labeled(languageBar,'编辑内容',picker);
   picker.onchange=()=>{localeEdit=picker.value;render();};
   languageBar.append(element('p',localeEdit?'仅编辑当前语言文字；流程、附件和采集字段共用默认配置。':'客户语言自动识别；选择语言可编辑对应话术。','muted wide'));
@@ -177,6 +177,10 @@ function render(){
       const exclude=field(advanced,'排除词（选填）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));exclude.parentElement.classList.add('wide');
       field(advanced,'优先级',r.priority,v=>r.priority=Number(v),'number');
       selectField(advanced,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
+      const defaultSchedule={zone:'Asia/Shanghai',days:[1,2,3,4,5],start:'09:00',end:'18:00'};
+      const timing=ruleGroup(editor,'触发时段');r.schedule??={...defaultSchedule,mode:'any'};
+      selectField(timing,'触发时间',[['any','全天'],['inside','工作时间'],['outside','非工作时间']],r.schedule.mode,v=>{r.schedule={...defaultSchedule,...r.schedule,mode:v};render();});
+      if(r.schedule.mode!=='any'){field(timing,'时区（IANA）',r.schedule.zone,v=>r.schedule.zone=v);field(timing,'工作日（0=周日，6=周六）',r.schedule.days.join(','),v=>r.schedule.days=v.split(/[,，]/).map(x=>Number(x.trim())));field(timing,'工作开始',r.schedule.start,v=>r.schedule.start=v,'time');field(timing,'工作结束',r.schedule.end,v=>r.schedule.end=v,'time');}
       panel.append(editor);$('rules').append(panel);return;
     }
     const response=ruleGroup(editor,'首轮回复');
