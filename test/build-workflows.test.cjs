@@ -29,6 +29,8 @@ test('release reconciliation dispatches only missing main builds, not a loop on 
 test('only the strict verified merge workflow handles successful PR builds',()=>{
  assert.equal(fs.existsSync(path.join(__dirname,'../.github/workflows/merge.yml')),false);
  const y=read('merge-verified.yml');
+ assert.equal(fs.existsSync(path.join(__dirname,'../.github/workflows/verified-merge.yml')),false);
+ assert.match(y,/workflow_dispatch:/);assert.ok(y.includes('inputs.run_id'));assert.ok(y.includes('.run_attempt == $attempt'));assert.ok(y.includes('.name == "dependencies" and .conclusion == "success"'));
  assert.match(y,/secrets\.AUTOMSG_RELEASE_TOKEN \|\| github\.token/);
  assert.match(y,/if \[\[ "\$USE_PAT" != true \]\]; then/);
  assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);

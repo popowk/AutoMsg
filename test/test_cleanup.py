@@ -60,6 +60,18 @@ class CleanupTests(unittest.TestCase):
             self.assertFalse(cleanup.removable_branch(branch(sha="reviewed"), [old, new], [pr(merged=False)]))
             self.assertFalse(cleanup.removable_branch(branch(sha="reviewed", protected=True), [old, new], []))
 
+    def test_reviewed_staging_alias_requires_exact_merged_head(self):
+        name = "automsg/history-cursor-integration"
+        head = "cf3d13551a29df6aa96901aaf1457b12f300a9a8"
+        replacement = {**pr("automsg/history-cursor-rebased", sha=head), "number": 209,
+                       "state": "closed", "base": {"ref": "main", "repo": {"full_name": "owner/repo"}}}
+        self.assertTrue(cleanup.removable_branch(branch(name, sha=head), [replacement], []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha="new"), [replacement], []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), [{**replacement, "merged_at": None}], []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), [{**replacement, "head": {**replacement["head"], "sha": "other"}}], []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), [replacement], [pr(name, merged=False)]))
+        self.assertFalse(cleanup.removable_branch(branch("automsg/unknown", sha=head), [replacement], []))
+
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,
