@@ -36,14 +36,30 @@ function messageType(message){
  return message.body?'text':'unknown';
 }
 const typeLabel={voice_call:'语音来电',video_call:'视频来电',image:'图片',audio:'语音',video:'视频',document:'文件',sticker:'表情',attachment:'附件',text:'文字',unknown:'非文本消息'};
+function truncateUtf8(value,maxBytes){
+ let output='',bytes=0;
+ for(const character of value){const size=Buffer.byteLength(character,'utf8');if(bytes+size>maxBytes)break;output+=character;bytes+=size;}
+ return output;
+}
 function payload(message,format){
  const routing=String(message.phone||''),phone=digits(message.phone_number)||digits(routing)||(/^\d{5,30}$/.test(routing)?routing:''),info=country(phone),kind=messageType(message);
  let transcript=false;try{transcript=(typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment)?.speech==='recognized';}catch{}
  const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:message.name,customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:message.received?new Date(new Date(message.received).getTime()+8*3600000).toISOString().replace('Z','+08:00'):null};
+ if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
+ if(message.translation_state)data.translation_status=message.translation_state;
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
- const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':''))].join('\n');
+ const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:[])].join('\n');
  if(format==='dingtalk'){
-  let content=text;while(Buffer.byteLength(content,'utf8')>19000)content=content.slice(0,Math.floor(content.length*0.9));return {msgtype:'text',text:{content},at:{isAtAll:false}};
+  let content=text;
+  if(Buffer.byteLength(content,'utf8')>19000){
+   const suffix=data.translation?'\n中文译文：'+data.translation:'';
+   const prefix=suffix&&content.endsWith(suffix)?content.slice(0,-suffix.length):content;
+   if(suffix){
+    const prefixBudget=Math.min(Buffer.byteLength(prefix,'utf8'),Math.max(4000,19000-Buffer.byteLength(suffix,'utf8')));
+    content=truncateUtf8(prefix,prefixBudget)+truncateUtf8(suffix,19000-prefixBudget);
+   }else content=truncateUtf8(content,19000);
+  }
+  return {msgtype:'text',text:{content},at:{isAtAll:false}};
  }
  return format==='feishu'?{msg_type:'text',content:{text}}:data;
 }

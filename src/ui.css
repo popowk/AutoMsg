@@ -145,3 +145,5 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 /* Chat image lightbox and stable customer list. */
 .chat-media .inline-image{cursor:zoom-in;outline-offset:3px}.chat-media .inline-image:focus-visible{outline:2px solid var(--accent)}
 #preview-dialog{width:min(96vw,1050px);max-width:96vw;max-height:94dvh}#preview-content{display:grid;place-items:center;overflow:auto;max-height:76dvh}#preview-content img{max-height:76dvh;object-fit:contain}#contacts{overflow-anchor:none}#chat-history{scrollbar-gutter:stable}
+
+.message-translation{margin-top:7px;padding-top:6px;border-top:1px solid currentColor;font-size:.92em;white-space:pre-wrap;overflow-wrap:anywhere;opacity:.88}
