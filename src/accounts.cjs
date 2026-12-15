@@ -322,6 +322,25 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    });
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
+  // Explicit refresh only; bound results and use existing databases.
+  // Do not create a fresh database for an account with no history.
+  function followupOverview(){
+   const candidates=[],unavailable=[];let truncated=false,accountsChecked=0;
+   const active=list().filter(a=>!a.archived);
+   for(const a of active){
+    const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');
+    try{
+     if(!services.has(a.phone)&&!fs.existsSync(file))continue;
+     const s=services.get(a.phone)||service(a.phone);
+     const rows=s.search('','','',1,false,'',true,true,'waiting');
+     accountsChecked++;
+     if(rows.length>50)truncated=true;
+     for(const r of rows.slice(0,50))if(r.pending_manual&&Number.isFinite(r.pending_since))candidates.push({account:a.phone,accountLabel:a.label,phone:r.phone,name:r.display_name||r.name||'',number:r.number||'',intent:r.intent||'',level:r.level||'normal',pendingSince:r.pending_since});
+    }catch{unavailable.push({account:a.phone,label:a.label});}
+   }
+   candidates.sort((a,b)=>a.pendingSince-b.pendingSince||a.account.localeCompare(b.account)||a.phone.localeCompare(b.phone));
+   return {items:candidates.slice(0,50),truncated:truncated||candidates.length>50,accountsChecked,activeAccounts:active.length,unavailable,checkedAt:now()};
+  }
   function runtimeHealth(){
    const size=file=>{try{const s=fs.statSync(file);return s.isFile()?s.size:0;}catch(e){return e.code==='ENOENT'?0:null;}};
    const rows=list().map((a,i)=>{
@@ -335,6 +354,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,loadedServices:services.size,transports:transports.size,monitorBusy:!!monitorFlight,accountAlerts:{primary:accountAlerts.queueHealth(),secondary:secondaryAlerts.queueHealth()},queueCountCap:1001};
   }
   function publicAccount(a){return {...publicSettings(a),replyDelay:publicDelay(a.replyDelay),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,runtimeHealth,setDraining,monitorTick,accountAlertRows:()=>[...accountAlerts.rows().map(r=>({...r,destination:'primary'})),...secondaryAlerts.rows().map(r=>({...r,destination:'secondary'}))].sort((a,b)=>b.created-a.created).slice(0,100),check,idle:()=>!monitorFlight&&accountAlerts.idle()&&secondaryAlerts.idle()&&native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{draining=true;accountAlerts.close();secondaryAlerts.close();native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,followupOverview,runtimeHealth,setDraining,monitorTick,accountAlertRows:()=>[...accountAlerts.rows().map(r=>({...r,destination:'primary'})),...secondaryAlerts.rows().map(r=>({...r,destination:'secondary'}))].sort((a,b)=>b.created-a.created).slice(0,100),check,idle:()=>!monitorFlight&&accountAlerts.idle()&&secondaryAlerts.idle()&&native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{draining=true;accountAlerts.close();secondaryAlerts.close();native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};

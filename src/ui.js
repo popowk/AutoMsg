@@ -394,6 +394,25 @@ async function readStats(currentAccount){
   detail.append(db);box.append(detail,element('p','按周期内首次有效来信至首次确认人工回复统计；排除历史同步、通话和退订事件。广告回复覆盖率包含自动与人工回复，不代表成交率。','muted'));
  }box.renderKey=periodKey;
 }
+let followupRequest=0;
+async function loadFollowupOverview(){
+ const auth=authRevision,request=++followupRequest,control=$('followup-refresh');control.disabled=true;
+ try{
+  const data=await globalApi('followup-overview');if(auth!==authRevision||request!==followupRequest)return;
+  const root=$('followup-list'),summary=$('followup-summary');
+  const rows=Array.isArray(data.items)?data.items:[];
+  summary.textContent='已检查 '+data.accountsChecked+' / '+data.activeAccounts+' 个未归档账号 · '+rows.length+' 位待人工'+(data.truncated?'（仅显示最早50位）':'')+(data.unavailable?.length?' · '+data.unavailable.length+' 个账号读取失败':'')+' · '+beijingTime(data.checkedAt);
+  root.replaceChildren();
+  for(const c of rows){
+   const row=button('',action(async()=>{if(await choose(c.account)){tab('inbox');await openConversation(c.phone);}}),{cls:'account-row overview-account'});
+   const label=c.name||c.number||'未命名客户',age=Math.max(0,Math.floor((data.checkedAt-c.pendingSince)/60000));
+   row.append(element('strong',label),element('span',[c.accountLabel,c.intent,c.level==='high'?'高意向':c.level==='medium'?'中意向':''].filter(Boolean).join(' · '),'muted'),element('small','等待 '+(age>=60?Math.floor(age/60)+' 小时 '+age%60+' 分钟':age+' 分钟')));
+   root.append(row);
+  }
+  if(!rows.length)root.textContent=data.unavailable?.length?'已读取账号暂无待人工客户，部分账号状态未知。':'暂无待人工客户';
+ }finally{if(request===followupRequest)control.disabled=false;}
+}
+$('followup-refresh').onclick=action(loadFollowupOverview);
 const messageState=s=>({sent:'已发送',pending:'待处理',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}

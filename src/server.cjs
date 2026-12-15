@@ -280,6 +280,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,electron:process.versions.electron||'',port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy,checkedAt:Date.now(),runtime:{uptimeSeconds:Math.floor(process.uptime()),rssBytes:memory.rss,heapUsedBytes:memory.heapUsed,heapTotalBytes:memory.heapTotal,externalBytes:memory.external,cpuSeconds:Math.round((cpu.user+cpu.system)/1e4)/100,freeDiskBytes,draining},reception:accounts.runtimeHealth(),cloud:{speech:cloudGuard.summary('speech',config.speech),translation:cloudGuard.summary('translation',config.translation),intent:cloudGuard.summary('intent',config.intentRecognition)}});
       }
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
+      if(method==='GET'&&route==='/api/followup-overview')return ok(accounts.followupOverview());
       if(method==='GET'&&route==='/api/accounts')return ok({accounts:accounts.list()});
       if(method==='GET'&&route==='/api/whatsapp')return ok(accountSettings());
       if(method==='POST'&&route==='/api/whatsapp'){
