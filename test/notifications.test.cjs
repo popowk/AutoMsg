@@ -263,3 +263,36 @@ test('explicit provider rejection can be manually retried once to the same targe
   cfg=original;reject=false;s.retryNotification('retry-me');await settle();assert.equal(calls,2);assert.equal(s.summary().messages[0].notification_state,'sent');assert.throws(()=>s.retryNotification('retry-me'),/核对/);
  }finally{s.close();}
 });
+
+test('two Webhook queues send independently and retry only the failed destination',async()=>{
+ const clock=1800000000000;let primaryCalls=0,secondaryCalls=0,release,entered;
+ const waiting=new Promise(r=>{entered=r;});
+ let cfg={enabled:true,format:'json',url:'https://example.test/main',secondary:{enabled:true,format:'json',url:'https://example.test/second'}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async url=>{
+  if(url===cfg.url){primaryCalls++;entered();return new Promise(r=>{release=r;});}
+  secondaryCalls++;return secondaryCalls===1?{ok:false,status:403}:{ok:true};
+ }});
+ try{
+  s.enqueue([{id:'two-targets',from:'123456789',name:'Customer',text:'Hello',timestamp:clock}]);
+  await waiting;
+  for(let i=0;i<100&&!s.notificationFailures().some(r=>r.destination==='secondary');i++)await new Promise(r=>setImmediate(r));
+  assert.equal(primaryCalls,1);assert.equal(secondaryCalls,1);
+  const row=s.notificationFailures().find(r=>r.destination==='secondary');assert.equal(row.canRetry,true);
+  assert.throws(()=>s.retryNotification('two-targets','primary'),/核对/);
+  s.retryNotification('two-targets','secondary');
+  for(let i=0;i<100&&secondaryCalls<2;i++)await new Promise(r=>setImmediate(r));
+  assert.equal(secondaryCalls,2);assert.equal(primaryCalls,1);
+  release({ok:true});release=null;
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(s.notificationFailures().length,0);
+  s.enqueue([{id:'two-targets',from:'123456789',name:'Customer',text:'Hello',timestamp:clock}]);
+  assert.equal(primaryCalls,1);assert.equal(secondaryCalls,2);
+ }finally{release?.({ok:true});s.close();}
+});
+test('secondary notification is independently enabled and settings conceal both webhook secrets',()=>{
+ const {validateNotificationSet,publicNotificationSet}=require('../src/notifications.cjs');
+ const s=validateNotificationSet({enabled:false,format:'json',url:'https://example.test/a',secondary:{enabled:true,format:'json',url:'https://example.test/b'}});
+ const pub=publicNotificationSet(s);assert.equal(pub.enabled,false);assert.equal(pub.secondary.enabled,true);assert.equal(pub.secondary.url,undefined);
+ assert.equal(validateNotificationSet({enabled:false,format:'json'},s).secondary.url,s.secondary.url);
+ assert.throws(()=>validateNotificationSet({enabled:true,format:'json',url:s.secondary.url},s),/不能相同/);
+});
