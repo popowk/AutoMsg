@@ -231,3 +231,12 @@ test('compact inbox exposes reset, page counts and jump-to-latest while keeping 
  assert.ok(js.includes('function updateChatJump(history)'));assert.ok(js.includes("history.scrollTop=history.scrollHeight;updateChatJump(history)"));assert.ok(js.includes("clearTimeout(searchTimer);$('customer-search').value=''"));
  assert.match(css,/\.recent-content\{display:grid;min-width:0/);assert.match(css,/\.chat-scroll-wrap\{flex:1;min-height:90px/);assert.match(css,/#reply-composer\{flex:none/);
 });
+
+test('customer list keeps metadata left aligned and separates advertising and unread indicators',()=>{
+ const js=read('ui.js'),css=read('ui.css');
+ assert.match(js,/element\('span','AD','contact-ad'\)/);
+ assert.match(js,/c\.display_name\|\|c\.name/);
+ assert.doesNotMatch(js,/暂未获取号码 · ID /);
+ assert.match(css,/\.contact-button>\.contact-ad\{position:absolute;right:8px;bottom:7px;color:var\(--danger,#dc2626\)/);
+ assert.match(css,/\.contact-button>\.contact-meta\{grid-row:3;justify-content:flex-start/);
+});
