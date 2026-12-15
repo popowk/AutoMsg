@@ -52,10 +52,12 @@ function payload(message,format){
  if(format==='dingtalk'){
   let content=text;
   if(Buffer.byteLength(content,'utf8')>19000){
-   const suffix=data.translation?'\\n中文译文：'+data.translation:'';
+   const suffix=data.translation?'\n中文译文：'+data.translation:'';
    const prefix=suffix&&content.endsWith(suffix)?content.slice(0,-suffix.length):content;
-   content=truncateUtf8(prefix,Math.max(0,19000-Buffer.byteLength(suffix,'utf8')))+suffix;
-   if(Buffer.byteLength(content,'utf8')>19000)content=truncateUtf8(content,19000);
+   if(suffix){
+    const prefixBudget=Math.min(Buffer.byteLength(prefix,'utf8'),Math.max(4000,19000-Buffer.byteLength(suffix,'utf8')));
+    content=truncateUtf8(prefix,prefixBudget)+truncateUtf8(suffix,19000-prefixBudget);
+   }else content=truncateUtf8(content,19000);
   }
   return {msgtype:'text',text:{content},at:{isAtAll:false}};
  }
