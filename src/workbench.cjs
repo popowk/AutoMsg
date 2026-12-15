@@ -95,9 +95,9 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // Cache just the most recent query for this connection. Never reuse results
  // after a write, a different search, or an uncommitted transaction.
  let searchKey='',searchRows=null;
- function search(q,stage='',level='',page=1,unread=false,category=''){
+ function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false){
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
-  const key=JSON.stringify([t,stage,level,offset,!!unread,category]);
+  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead]);
   if(key!==searchKey||!searchRows){
    const clauses=[],args=[];
    if(t){
@@ -113,8 +113,8 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
    if(stage){clauses.push("COALESCE(p.stage,'new')=?");args.push(stage);}
    if(level){clauses.push("COALESCE(l.level,'normal')=?");args.push(level);}
    if(unread)clauses.push('EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)');
-   const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY unread DESC,c.updated DESC,c.phone LIMIT 50 OFFSET ?';
-   args.push(offset);searchKey=key;
+   const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY unread DESC,c.updated DESC,c.phone LIMIT ? OFFSET ?';
+   args.push(lookahead?51:50,offset);searchKey=key;
    searchRows=cachedQuery(db,()=>statement(db,sql).all(...args).map(attribution));
   }
   // Callers must not mutate the cached data (including nested referral metadata).
