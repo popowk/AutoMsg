@@ -86,7 +86,9 @@ test('account switches protect local form edits and disable stale workspaces aft
  for(const id of ['account-load-error','retry-account-load','stats-account-label','media-kind-filter'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(js,/!accountLoadFailed&&hasAccountUnsavedWork\(\)&&!confirm/);
  assert.match(js,/\$\('dashboard'\)\.inert=accountLoadFailed/);
- assert.match(js,/if\(!isCurrent\(current\)\|\|phone!==selectedCustomer\)return;profileDirty=false/);
+ assert.match(js,/function hasAccountUnsavedWork\(\)\{return dirty\|\|hasReplyDraft\(\)\|\|logDirty\|\|configDrafts\.has\('account'\);\}/);
+ assert.match(js,/function canLeaveConversation\(\)\{return !hasReplyDraft\(\)\|\|confirm\('放弃未保存的回复草稿？'\);\}/);
+ assert.ok(!js.includes('profileDirty'));
  assert.match(js,/if\(await choose\(a.phone\)\)\{tab\('inbox'\)/);
  assert.match(css,/\.account-load-error:not\(\[hidden\]\)\+#dashboard\{display:none\}/);
 });
