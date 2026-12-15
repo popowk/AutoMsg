@@ -45,7 +45,7 @@ function beijingTimestamp(value){
  if(!Number.isSafeInteger(value)||value<=0||value>8640000000000000-8*3600000)return null;
  return new Date(value+8*3600000).toISOString().replace('Z','+08:00');
 }
-const accountStates={LOGGED_OUT:'登录已失效',AUTH_REQUIRED:'需要重新登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'连接被其他会话替换',ACCESS_DENIED:'访问被拒绝',SCAN_QR_CODE:'等待重新扫码',FAILED:'连接失败',RECONNECTING:'持续断线 / 重连中',STARTING:'持续启动未连接',unavailable:'网关不可用',cloud_auth:'API 凭据或权限异常',cloud_unavailable:'API 连接异常',WORKING:'已恢复连接'};
+const accountStates={LOGGED_OUT:'登录已失效',AUTH_REQUIRED:'需要重新登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'连接被其他会话替换',ACCESS_DENIED:'访问被拒绝',SCAN_QR_CODE:'等待重新扫码',FAILED:'连接失败',RECONNECTING:'持续断线 / 重连中',STARTING:'持续启动未连接',STOPPED:'账号意外停止',unavailable:'网关不可用',cloud_auth:'API 凭据或权限异常',cloud_unavailable:'API 连接异常',WORKING:'已恢复连接'};
 function accountPayload(message,format){
  const recovered=message.event==='whatsapp.account.recovered',state=accountStates[message.state]||'账号异常';
  const data={event:message.event,event_id:message.id,account_id:message.account,account_name:message.accountName,account_type:message.accountKind,account_number:message.accountNumber||'',state:message.state,description:state,proxy_configured:message.proxyConfigured===true,occurred_at:beijingTimestamp(message.received),since:beijingTimestamp(message.since),duration_ms:Math.max(0,message.received-message.since)};
