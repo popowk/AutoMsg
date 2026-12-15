@@ -14,12 +14,12 @@ function createCloudGuard({now=Date.now}={}){
   if(!c||c.day!==day){c={day,started:0,succeeded:0,failed:0,blocked:0};usage.set(kind,c);}
   return c;
  }
- function summary(kind,s){return {...status(kind,s),...counters(kind)};}
+ function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,state:!s?.enabled?'disabled':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),lastSuccess:e?.lastSuccess||0};}
  async function run(kind,s,task,{probe=false}={}){
   const key=fingerprint(kind,s);
   let e=entries.get(key);
   if(!e){
-   e={until:0,reason:'',failures:0,probing:false};
+   e={until:0,reason:'',failures:0,probing:false,lastSuccess:0};
    if(entries.size>=128)entries.delete(entries.keys().next().value);
    entries.set(key,e);
   }
@@ -33,7 +33,7 @@ function createCloudGuard({now=Date.now}={}){
   if(recovery)e.probing=true;
   c.started++;
   try{
-   const result=await task();c.succeeded++;
+   const result=await task();c.succeeded++;e.lastSuccess=now();
    // A concurrent earlier success must not clear a newly opened cooldown.
    if(entries.get(key)===e&&(recovery||!e.until)){e.until=0;e.reason='';e.failures=0;}
    return result;
