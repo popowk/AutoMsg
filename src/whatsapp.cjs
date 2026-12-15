@@ -290,7 +290,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const m=statement(db,"SELECT m.*,c.phone_number,c.referral AS customer_referral,n.attempts AS notification_attempts,n.target AS notification_target FROM "+table+" n JOIN messages m ON m.id=n.message_id LEFT JOIN contacts c ON c.phone=m.phone WHERE (n.state='pending' OR (n.state='retry_wait' AND n.next_at<=?)) AND NOT (m.state='pending' AND m.body='' AND CASE WHEN json_valid(m.attachment) THEN ((? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='audio' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'audio/%')) OR (? AND (COALESCE(json_extract(m.attachment,'$.kind'),'')='video' OR lower(COALESCE(json_extract(m.attachment,'$.mime'),'')) LIKE 'video/mp4%'))) ELSE 0 END) ORDER BY m.received,m.rowid LIMIT 1").get(now(),getSpeech()?.enabled?1:0,getSpeech()?.enabled&&getSpeech()?.video?1:0);
         if(!m)break;
         const settings=notificationSettings(slot);
-        const mark=(state,error='')=>{statement(db,'UPDATE "+table+" SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
+        const mark=(state,error='')=>{statement(db,'UPDATE '+table+' SET state=?,error=? WHERE message_id=?').run(state,error,m.id);onChange();};
         if(!settings?.enabled||!settings.url){mark('disabled');continue;}
         const target=notificationTarget(settings);
         if(m.notification_target&&m.notification_target!==target){mark('failed','Webhook 配置已变更，未重试');continue;}
@@ -300,7 +300,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const latest=notificationSettings(slot);if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
-        statement(db,'UPDATE "+table+" SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now();
+        statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now();
         try{await sendNotification(settings,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),chatUrl:settings.loginLink?issueNotificationLink(m.phone):''},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
