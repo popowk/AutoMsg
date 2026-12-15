@@ -33,3 +33,15 @@ test('three transient errors open a cooldown while invalid media does not; old s
  assert.equal(g.status('speech',cfg).reason,'unavailable');
  finish('old success');await prior;assert.equal(g.status('speech',cfg).state,'cooldown');
 });
+
+test('daily task summary resets on Beijing midnight and does not claim provider quota or leak keys',async()=>{
+ let clock=Date.UTC(2026,11,15,15,59,59);const g=createCloudGuard({now:()=>clock}),cfg={enabled:true,key:'secret'};
+ assert.equal(g.summary('translation',cfg).state,'unverified');
+ await g.run('translation',cfg,async()=>true);assert.equal(g.summary('translation',cfg).state,'available');
+ await assert.rejects(g.run('translation',cfg,async()=>{throw err(429);}));
+ await assert.rejects(g.run('translation',cfg,async()=>true));
+ const value=g.summary('translation',cfg);assert.equal(value.day,'2026-12-15');assert.equal(value.started,2);assert.equal(value.succeeded,1);assert.equal(value.failed,1);assert.equal(value.blocked,1);assert.equal(value.state,'cooldown');
+ assert.ok(!JSON.stringify(value).includes('secret'));
+ clock+=1000;assert.equal(g.summary('translation',cfg).day,'2026-12-16');assert.equal(g.summary('translation',cfg).started,0);
+ assert.equal(g.summary('speech',{}).state,'disabled');
+});
