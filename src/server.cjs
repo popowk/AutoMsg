@@ -23,7 +23,8 @@ const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
-const {sharedCloudGuard}=require('./cloud-guard.cjs');
+const {createCloudGuard}=require('./cloud-guard.cjs');
+const {createCloudUsage}=require('./cloud-usage.cjs');
 const {validateTranslation,activateTranslation,migrateTranslationConfig,publicTranslation,testTranslation}=require('./translation.cjs');
 const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
@@ -73,6 +74,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
+  const cloudGuard=createCloudGuard({ledger:createCloudUsage(path.join(dataDir,'cloud-usage.json'))});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
   const originalConfig=migrate(readConfig(stored,vault));
@@ -94,7 +96,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
@@ -289,7 +291,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/vision'){
         const next=validateVision(await body(req),config.vision||{});save({...config,vision:next});return ok(publicVision(next));
       }
-      if(method==='GET'&&route==='/api/cloud-health')return ok({speech:sharedCloudGuard.summary('speech',config.speech),translation:sharedCloudGuard.summary('translation',config.translation)});
+      if(method==='GET'&&route==='/api/cloud-health')return ok({speech:cloudGuard.summary('speech',config.speech),translation:cloudGuard.summary('translation',config.translation)});
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
       if(method==='POST'&&route==='/api/translation'){
         try{
@@ -298,12 +300,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
-        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await sharedCloudGuard.run('translation',next,()=>testTranslation(next),{probe:true}));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
+        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await cloudGuard.run('translation',next,()=>testTranslation(next,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('translation',delta)}),{probe:true}));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
         const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
-        try{return ok(await sharedCloudGuard.run('speech',settings,()=>testSpeech(settings),{probe:true}));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
+        try{return ok(await cloudGuard.run('speech',settings,()=>testSpeech(settings,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('speech',delta)}),{probe:true}));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
       }
       if(method==='POST'&&route==='/api/translation-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
