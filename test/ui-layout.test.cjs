@@ -97,7 +97,7 @@ test('conversation omits customer profile panel and explains suppressed replies 
  assert.ok(!js.includes('profileDirty'));assert.ok(js.includes('hasReplyDraft()'));
  assert.ok(js.includes('conversationDecision(m.decision_trace)'));
  assert.ok(js.includes("m.state==='paused'"));assert.ok(js.includes("m.reply&&m.state!=='paused'"));
- assert.match(css,/\\.decision-trace\\{/);
+ assert.match(css,/\.decision-trace\{/);
 });
 
 test('compact shared page spacing retains safety notices and usable controls',()=>{
