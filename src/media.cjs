@@ -39,16 +39,22 @@ async function messagePayload({settings,phone,text,asset,fetchImpl}){
  const item={id:data.id};if(text.trim())item.caption=text;if(asset.kind==='document')item.filename=asset.name;
  return {...base,type:asset.kind,[asset.kind]:item};
 }
+// Server errors after the send request may have committed the message.
+// An upload-only failure cannot have delivered a chat message.
+function classifyDeliveryResult(result,asset){
+ if(asset&&result?.ok===false&&!result.cancelled&&(result.status===408||Number.isInteger(result.status)&&result.status>=500&&result.status<=599))return {...result,uncertain:true,error:'附件发送结果未知（HTTP '+result.status+'），请核对手机端，避免重复发送'};
+ return result;
+}
 async function deliver({settings,phone,text,asset,fetchImpl,canSend=()=>true}){
- if(settings.kind==='native'){if(!canSend())return {cancelled:true};return settings.nativeSend(phone,text,asset);}
+ if(settings.kind==='native'){if(!canSend())return {cancelled:true};return classifyDeliveryResult(await settings.nativeSend(phone,text,asset),asset);}
  if(settings.kind==='gateway'){
   if(!canSend())return {cancelled:true};
-  return require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset);
+  return classifyDeliveryResult(await require('./gateway.cjs').send(settings.gateway,phone,text,fetchImpl,asset),asset);
  }
  let payload;try{payload=await messagePayload({settings,phone,text,asset,fetchImpl});}catch(e){if(asset)return {ok:false,error:'附件上传失败，尚未发送给客户'};throw e;}
  if(!canSend())return {cancelled:true};
  const response=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+settings.phone+'/messages',{method:'POST',headers:{Authorization:'Bearer '+settings.token,'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(15000)});
- if(!response.ok){await discardBody(response);return {ok:false,status:response.status};}
+ if(!response.ok){await discardBody(response);return classifyDeliveryResult({ok:false,status:response.status},asset);}
  const value=await response.json();return {ok:true,id:value?.messages?.[0]?.id||''};
 }
 module.exports={MAX,createMedia,messagePayload,deliver};
