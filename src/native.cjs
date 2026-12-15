@@ -160,9 +160,12 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    if(key==='[]'){if(!s.networkLost){s.networkLost=true;onChange(id);}continue;}
    if(s.networkKey===null&&!s.networkLost){s.networkKey=key;continue;}
    if(!s.networkLost&&s.networkKey===key)continue;
-   // Do not interrupt a send, credential write or download. Leave the old
-   // snapshot in place so the next monitor tick can retry when idle.
-   if(s.busy)continue;
+   // Let the current operation settle, but stop admitting new work on a
+   // stale socket. Keep the old address until a safe reconnect is possible.
+   if(s.busy){
+    if(!s.networkLost){s.networkLost=true;onChange(id);}
+    continue;
+   }
    s.networkKey=key;s.networkLost=false;s.attempts=0;
    if(s.state==='WORKING'){stop(id);retry(id,s,s.epoch,515);onChange(id);}
    else if(s.timer&&s.nextRetryAt>now()+1000){reconnect(id,s,s.epoch,1000);onChange(id);}
