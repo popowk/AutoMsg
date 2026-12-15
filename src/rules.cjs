@@ -30,7 +30,7 @@ const groups=[
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{M}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{M}\p{N}'’]+(?:\s+[\p{L}\p{M}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:buying|purchasing|ordering|a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
 const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑|不|并不|从不|无意)\s*$/;
 function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
 function phrasePresent(input,{words,needle},negation=true){
@@ -59,6 +59,7 @@ function explicitRequestRole(message){
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
  if(oem.test(t)&&!negatedOEM.test(t))return 'oem';
+ if(/(?:\b(?:become|be|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t)&&!/\b(?:don't want to|do not want to|not interested in)\s+(?:become|be)\b/iu.test(t))return 'distributor';
  if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support';
  return '';
 }
@@ -81,8 +82,8 @@ function compileRules(rules=[]){
    let literal=0,expanded=0;const evidence=[];
    for(const spec of terms){
     if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;
-    if(spec.term==='support'&&!explicitRequestRole(input.raw)&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
-    if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&!explicitRequestRole(input.raw)&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
+    if(spec.term==='support'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
+    if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
     if(phrasePresent(input,spec)){literal++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:spec.term,kind:'literal'});}
     else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias){expanded++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:alias.term,kind:'alias'});}}
    }
