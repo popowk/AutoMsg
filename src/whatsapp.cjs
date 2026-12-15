@@ -391,7 +391,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       return {added,enriched,liveAdded,takeovers};
     });
     for(const phone of result.takeovers){burstWaits.delete(phone);replyWaitIds.delete(phone);}
-    if(result.added||result.enriched)onChange();
+    if(result.added||result.enriched){if(identityWait&&digits(statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(identityWait.phone)?.phone_number))wakeIdentity(identityWait.phone);onChange();}
     if(result.liveAdded)try{onInbound(result.liveAdded);}catch{}
     if(getTranslation()?.enabled)for(const m of items)if(!m.outgoing)void ensureTranslation(m.id).catch(()=>{});
     if(cacheRoot&&(result.added||result.enriched)){
