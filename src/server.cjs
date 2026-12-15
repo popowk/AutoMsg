@@ -23,6 +23,7 @@ const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
+const {sharedCloudGuard}=require('./cloud-guard.cjs');
 const {validateTranslation,activateTranslation,migrateTranslationConfig,publicTranslation,testTranslation}=require('./translation.cjs');
 const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
@@ -296,12 +297,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
-        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await testTranslation(next));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
+        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await sharedCloudGuard.run('translation',next,()=>testTranslation(next),{probe:true}));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
         const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
-        try{return ok(await testSpeech(settings));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
+        try{return ok(await sharedCloudGuard.run('speech',settings,()=>testSpeech(settings),{probe:true}));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
       }
       if(method==='POST'&&route==='/api/translation-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
