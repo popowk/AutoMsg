@@ -25,7 +25,7 @@ function createCloudGuard({now=Date.now}={}){
   try{
    const result=await task();
    // A concurrent earlier success must not clear a newly opened cooldown.
-   if(entries.get(key)===e&&(recovery||!e.until))clear(kind,s);
+   if(entries.get(key)===e&&(recovery||!e.until)){e.until=0;e.reason='';e.failures=0;}
    return result;
   }catch(error){
    if(entries.get(key)===e){
