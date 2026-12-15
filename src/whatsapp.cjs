@@ -14,7 +14,7 @@ const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
-const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot,voiceLanguage,createSpeechLimiter}=require('./speech.cjs');
+const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
 const {classify:classifyIntent}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {number,lid}=require('./message-address.cjs');
@@ -451,13 +451,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   async function recognizeVoice(asset,s,speech,phone,id,{probe=false,languageOverride=''}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
     const contact=statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone),region=country(contact?.phone_number||phone).region;
-    const hint=voiceLanguage(speech,region,languageOverride),recognitionSettings={...speech,language:hint};
     let metadata={language:'',confidence:null};
     const text=await withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(recognitionSettings,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
+      return transcribeWithLanguageRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{region,languageOverride,allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
     },{probe}));
     return {text,metadata};
   }
