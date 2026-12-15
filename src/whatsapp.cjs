@@ -605,7 +605,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         }
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
-          set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'');return;
+          set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
         if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
@@ -646,7 +646,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         set('sending',match.intent,reply);
         try{
           const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
-          if(result.cancelled){set('paused',match.intent,reply);return;}
+          if(result.cancelled){const latest=statement(db,'SELECT takeover_reason FROM contacts WHERE phone=?').get(m.phone);set('paused',match.intent,'','',latest?.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已取消':'自动回复已取消，未发送');return;}
           if(!result.ok){if(plan.handoff)commitPlan(false);set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
