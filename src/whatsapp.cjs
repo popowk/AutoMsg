@@ -65,7 +65,21 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const saveFlow=statement(db,'INSERT INTO flows(phone,state) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET state=excluded.state');
   const saveLead=statement(db,'INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const media=createMedia(db,now);
+  if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='intent_manual'))db.exec("ALTER TABLE contacts ADD COLUMN intent_manual INTEGER NOT NULL DEFAULT 0");
   const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
+  const putReceipt=statement(db,"INSERT INTO outbound_receipts(phone,remote_id,level) VALUES(?,?,?) ON CONFLICT(phone,remote_id) DO UPDATE SET level=excluded.level WHERE excluded.level>outbound_receipts.level");
+  function recordReceipt(phone,id,level){
+    if(closed||typeof id!=='string'||!id||id.length>256||![1,2].includes(level)||!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))return false;
+    const changed=putReceipt.run(phone,id,level).changes;if(changed)onChange();return !!changed;
+  }
+  function classifyCustomer(phone,intent,manual=true){
+    if(closed||getSettings()?.archived)throw Error('账号不可修改');
+    if(typeof phone!=='string'||typeof manual!=='boolean'||typeof intent!=='string'||intent.length>200)throw Error('分类无效');
+    if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
+    if(manual)statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
+    else statement(db,'UPDATE contacts SET intent_manual=0 WHERE phone=?').run(phone);
+    onChange();return {ok:true};
+  }
   const setTakeover=statement(db,'UPDATE contacts SET paused=1,takeover_reason=?,takeover_at=? WHERE phone=? AND paused=0');
   const pauseContact={run:(_paused,phone,reason='uncertain',at=now())=>setTakeover.run(reason,at,phone)};
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
@@ -639,25 +653,25 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           saveDecision.run(JSON.stringify(trace),m.id);
         }
         if(!s?.enabled||s.archived||c.paused){
-          if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(match.intent,m.phone);
+          if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
-        if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+        if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
         const commitPlan=(delivered=true)=>{
           // An administrator may pause the customer while an outbound request is in flight.
           if(statement(db,'SELECT paused FROM contacts WHERE phone=?').get(m.phone).paused||getSettings()?.phone!==s.phone)return;
           if(plan.sideReply){
             if(plan.dealerLocation&&plan.state)saveFlow.run(m.phone,JSON.stringify(plan.state));
             if(plan.handoff){
-              statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent=''").run(rule.intent,m.phone);
+              statement(db,"UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0 AND intent=''").run(rule.intent,m.phone);
               if(plan.dealerLocation&&plan.fields?.length){const lead=statement(db,'SELECT level,fields,completed FROM leads WHERE phone=?').get(m.phone);let fields=[];try{fields=JSON.parse(lead?.fields||'[]');}catch{}if(!Array.isArray(fields))fields=[];const keys=new Set(plan.fields.map(f=>f.field));saveLead.run(m.phone,lead?.level||'medium',JSON.stringify([...fields.filter(f=>!keys.has(f.field)),...plan.fields]),lead?.completed||0);}
               pauseContact.run(1,m.phone,!delivered?'delivery_failed':plan.postAttachment?'followup_complete':'special_request');clearFlow.run(m.phone);if(plan.postAttachment)armHandoff();
             }return;}
           const post=delivered?postAttachmentState(rule,plan,s.phone,lang,now()):null;
           if(post||plan.state)saveFlow.run(m.phone,JSON.stringify(post||plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
-          if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=?').run(rule.intent,m.phone);
+          if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
           if(rule.steps?.length||switching)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.done&&rule.steps?.some(step=>step.reuseKnown===true)){
@@ -829,6 +843,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     finally{downloads--;finish();}
   }
   resumeTranslations();
-  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
+  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,recordReceipt,classifyCustomer,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
