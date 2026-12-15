@@ -336,3 +336,16 @@ test('semantic intent routes the original multilingual message without overridin
  const tied=compileRules(validateRules([purchase,{...purchase,id:'other-purchase',intent:'Sales'},support,welcome]));
  assert.notEqual(routeIntent(tied,'unknown request',opts)?.reason?.kind,'cloud_intent');
 });
+
+
+test('greeting then explicit product and separate quantity produce one purchase reply without directory',async()=>{
+ const calls=[],phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:50,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ try{
+  const msg=(id,text)=>({id,from:phone,name:'Customer',text,timestamp:clock});
+  s.enqueue([msg('hello','Hello')]);s.enqueue([msg('product','Solar CCTV'),msg('quantity','12 pcs')]);
+  for(let i=0;i<100&&(!calls.length||!s.idle()||s.summary().messages.some(m=>m.state==='pending'));i++)await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(calls,['Thank you.\n\nOur team will follow up.']);
+  const c=s.conversation(phone,true);assert.deepEqual(JSON.parse(c.customer.fields),[{field:'Product',value:'Solar CCTV'},{field:'Quantity',value:'12'}]);assert.equal(c.inbound.find(m=>m.id==='hello').state,'grouped');assert.equal(c.inbound.find(m=>m.id==='quantity').state,'grouped');
+ }finally{s.close();}
+});
