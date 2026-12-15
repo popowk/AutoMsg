@@ -114,8 +114,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  // Pending manual work is independent of unread messages. Only a confirmed
  // human/device reply clears the latest inbound request. Do not count calls.
- const pendingManual=contactColumns.has("paused")&&contactColumns.has("opted_out")?"(c.paused=1 AND c.opted_out=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND m.state NOT IN ('opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)))":"0";
- const base="SELECT c.*,"+pendingManual+" AS pending_manual,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ const pendingWhere="m.phone=c.phone AND m.state NOT IN ('history','opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)";
+ const supportsPending=contactColumns.has('paused')&&contactColumns.has('opted_out');
+ const pendingSince=supportsPending?"CASE WHEN c.paused=1 AND c.opted_out=0 THEN (SELECT MIN(m.received) FROM messages m WHERE "+pendingWhere+") ELSE NULL END":"NULL";
+ const pendingManual="("+pendingSince+" IS NOT NULL)";
+ const base="SELECT c.*,"+pendingManual+" AS pending_manual,"+pendingSince+" AS pending_since,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  const markOne=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
  let jsonEach=false;try{jsonEach=statement(db,"SELECT COUNT(*) AS n FROM json_each('[]')").get().n===0;}catch{}
  const markMany=jsonEach?statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN (SELECT value FROM json_each(?))'):null;
@@ -130,7 +133,10 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // after a write, a different search, or an uncommitted transaction.
  let searchKey='',searchRows=null;
  function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope=''){
-  const order=sort==='latest'?'c.updated DESC,c.phone':sort==='pending'?'pending_manual DESC,unread DESC,c.updated DESC,c.phone':'unread DESC,c.updated DESC,c.phone';
+  // Keep existing defaults. Intent ranking uses the configured lead level,
+  // not an invented score or an automatic change to the customer's category.
+  const levelOrder="CASE WHEN "+(contactColumns.has('opted_out')?"c.opted_out=0 AND ":"")+"COALESCE(p.stage,'new') NOT IN ('won','closed') THEN CASE l.level WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END ELSE -1 END DESC";
+  const order=sort==='latest'?'c.updated DESC,c.phone':sort==='pending'?'pending_manual DESC,unread DESC,c.updated DESC,c.phone':sort==='priority'?'pending_manual DESC,'+levelOrder+',unread DESC,c.updated DESC,c.phone':sort==='waiting'?'pending_manual DESC,pending_since ASC,c.updated DESC,c.phone':'unread DESC,c.updated DESC,c.phone';
   const searchMessages=scope==='messages'&&columns(db,'messages').some(c=>c.name==='body');
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
   const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending,order,searchMessages]);
