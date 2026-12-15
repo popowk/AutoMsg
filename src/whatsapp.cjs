@@ -687,7 +687,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
         if(plan.mediaId)saveReplyMedia.run(plan.mediaId,m.id);
-        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
+        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
         const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);return;}
@@ -701,13 +701,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         try{
           const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
           if(result.cancelled){const latest=statement(db,'SELECT takeover_reason FROM contacts WHERE phone=?').get(m.phone);set('paused',match.intent,'','',latest?.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已取消':'自动回复已取消，未发送');return;}
-          if(!result.ok){if(plan.handoff)commitPlan(false);set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
+          if(!result.ok){if(plan.handoff)commitPlan(false);if(asset){pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);}set(result.uncertain?'uncertain':'failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
           else if(plan.handoff)commitPlan(false);
-          else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
-        }catch{if(plan.handoff)commitPlan(false);else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
+        }catch{if(plan.handoff)commitPlan(false);else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
