@@ -53,3 +53,10 @@ test('request budget accounts for persisted usage, reserves atomically, and rese
  assert.throws(()=>g.reserveRequests('intent',cfg,{requests:1}),/预算/);assert.equal(requests,3);
  clock+=1000;requests=0;g.reserveRequests('intent',cfg,{requests:1});assert.equal(g.summary('intent',cfg).budget.used,1);
 });
+
+test('speech budget reserves before dispatch and does not treat quota rejection as provider failure',async()=>{
+ const g=createCloudGuard(),s={enabled:true,dailyRequests:2};
+ g.reserveRequests('speech',s,{requests:1});g.reserveRequests('speech',s,{requests:1});g.reserveRequests('speech',s,{audioMs:1234});
+ await assert.rejects(g.run('speech',s,async()=>g.reserveRequests('speech',s,{requests:1})),/预算/);
+ const health=g.summary('speech',s);assert.equal(health.budget.used,2);assert.equal(health.state,'budget_exhausted');assert.equal(health.failed,0);
+});
