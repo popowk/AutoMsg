@@ -38,7 +38,8 @@ test('BGE-M3 batches reference samples, caches only public vectors and falls bac
 test('intent provider rate limit opens cooldown, skips new requests and recovers via explicit test',async()=>{
  const {createCloudGuard}=require('../src/cloud-guard.cjs');let clock=1000,calls=0,fail=true;
  const events=[],guard=createCloudGuard({now:()=>clock,ledger:{record:(kind,delta)=>events.push({kind,...delta}),summary:()=>({})}}),config={enabled:true,key:'intent-key'};
- const fetchImpl=async(url,opts)=>{calls++;if(fail)return new Response('{}',{status:429,headers:{'retry-after':'90'}});const {input}=JSON.parse(opts.body);return Response.json({data:input.map((_,index)=>({index,embedding:unit(0)}))});};
+ const lookup=new Map(Object.entries(SAMPLES).flatMap(([,samples],i)=>samples.map(t=>[t,i])));
+ const fetchImpl=async(url,opts)=>{calls++;if(fail)return new Response('{}',{status:429,headers:{'retry-after':'90'}});const {input}=JSON.parse(opts.body);return Response.json({data:input.map((t,index)=>({index,embedding:unit(lookup.get(t)??0)}))});};
  assert.equal(await classify(config,'A new inquiry',fetchImpl,{cloudGuard:guard}),null);assert.equal(guard.status('intent',config).retryAt,91000);assert.equal(calls,1);
  assert.equal(await classify(config,'Another inquiry',fetchImpl,{cloudGuard:guard}),null);assert.equal(calls,1);assert.equal(guard.summary('intent',config).blocked,1);
  fail=false;assert.equal((await testIntent(config,fetchImpl,{cloudGuard:guard})).ok,true);assert.equal(guard.status('intent',config).state,'ready');
