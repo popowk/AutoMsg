@@ -37,3 +37,13 @@ test('usage storage failure does not stop cloud operations',async()=>{
   assert.equal(ledger.summary('speech').today.succeeded,1);assert.equal(ledger.summary('speech').storageHealthy,false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('empty or invalid usage deltas do not create or rewrite the persisted ledger',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-usage-noop-')),file=path.join(dir,'usage.json');
+ try{
+  const ledger=createCloudUsage(file);ledger.record('intent',{requests:0,characters:-1});assert.equal(fs.existsSync(file),false);
+  ledger.record('intent',{requests:1});const before=fs.readFileSync(file,'utf8');
+  ledger.record('intent',{requests:0});assert.equal(fs.readFileSync(file,'utf8'),before);
+  assert.equal(createCloudUsage(file).summary('intent').today.requests,1);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
