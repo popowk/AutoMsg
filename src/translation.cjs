@@ -41,13 +41,13 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
    response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
   }catch(error){
    if(attempt<1){await sleep(350);continue;}
-   throw Error('翻译服务暂不可用');
+   const error=Error('翻译服务暂不可用');error.transient=true;throw error;
   }
   if(!response.ok||!response.body){
    const status=response.status;const delay=retryDelay(response,attempt);
    await discardBody(response);
    if(attempt<1&&delay!==null&&[429,500,502,503,504].includes(status)){await sleep(delay);continue;}
-   const error=Error('翻译接口请求失败');error.status=status;throw error;
+   const error=Error('翻译接口请求失败');error.status=status;const raw=String(response.headers?.get('retry-after')||'').trim();const retry=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;error.retryAfterMs=Number.isFinite(retry)?Math.max(0,retry):0;throw error;
   }
   const data=JSON.parse((await readBounded(response.body,128*1024,'翻译响应过大')).toString('utf8'));
   const item=data?.[0],output=item?.translations?.find(x=>x.to==='zh-Hans')?.text;
