@@ -52,20 +52,23 @@ function quickSalesReply(lang,advertisement=false){
 function updateQuickSales(rules){
  if(!Array.isArray(rules))return rules;
  let changed=false;
+ const unique=name=>rules.filter(r=>r.intent===name).length===1;
+ const linked=[...new Set(rules.filter(r=>['Purchase','Distributor','OEM/ODM'].includes(r.intent)&&r.enabled!==false).map(r=>r.completionMediaId||r.mediaId).filter(Boolean))];
+ const shared=linked.length===1?linked[0]:'';
  const next=rules.map(r=>{
-  if(r.intent==='Support'&&r.mode==='contains'&&!r.receptionMode&&!r.steps?.length&&!r.mediaId&&!r.completionMediaId){
+  if(r.intent==='Support'&&unique(r.intent)&&r.mode==='contains'&&!r.receptionMode&&!r.steps?.length&&!r.mediaId&&!r.completionMediaId){
    const locales={...r.locales};for(const [lang,reply] of Object.entries(supportReplies))if(lang!=='en'&&!locales[lang]?.reply)locales[lang]={...locales[lang],reply};
    changed=true;return {...r,receptionMode:'quick',reply:r.reply||supportReplies.en,locales,handoff:true};
   }
-  if(!quickSalesNames.includes(r.intent)||r.mode!=='contains'||r.receptionMode||r.steps?.some(s=>s.mediaId||s.type==='choice'||s.branches?.length))return r;
+  if(!quickSalesNames.includes(r.intent)||!unique(r.intent)||r.mode!=='contains'||r.receptionMode||r.steps?.some(s=>s.mediaId||s.type==='choice'||s.branches?.length||!['Product','Quantity','Country','Company','Sales channel','Distribution request','Customization request'].includes(s.field)))return r;
   const locales={...r.locales};
   for(const lang of Object.keys(quickSalesCopy)){
    if(lang==='en')continue;
    locales[lang]={...locales[lang],reply:quickSalesReply(lang),completion:quickSalesReply(lang,true)};
   }
-  if(locales.en)locales.en={...locales.en,reply:quickSalesReply('en'),completion:quickSalesReply('en',true)};
+  if(locales.en){locales.en={...locales.en};delete locales.en.reply;delete locales.en.completion;}
   changed=true;
-  return {...r,receptionMode:'quick',reply:quickSalesReply('en'),completion:quickSalesReply('en',true),locales,handoff:true};
+  return {...r,receptionMode:'quick',reply:quickSalesReply('en'),completion:quickSalesReply('en',true),locales,handoff:true,...(!r.mediaId&&!r.completionMediaId&&shared&&['Purchase','Distributor'].includes(r.intent)?{completionMediaId:shared}:{})};
  });
  return changed?next:rules;
 }
