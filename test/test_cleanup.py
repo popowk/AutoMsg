@@ -72,6 +72,21 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(cleanup.removable_branch(branch(name, sha=head), [replacement], [pr(name, merged=False)]))
         self.assertFalse(cleanup.removable_branch(branch("automsg/unknown", sha=head), [replacement], []))
 
+    def test_reviewed_translation_alias_requires_all_verified_replacements_and_unchanged_tip(self):
+        name = "automsg/translation-stability"
+        head, numbers = cleanup.REVIEWED_SUPERSEDED_ALIASES[name]
+        replacements = [{**pr("automsg/replacement", sha=str(n)), "number": n,
+                         "state": "closed", "base": {"ref": "main", "repo": {"full_name": "owner/repo"}}}
+                        for n in numbers]
+        self.assertTrue(cleanup.removable_branch(branch(name, sha=head), replacements, []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha="advanced"), replacements, []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), replacements[:-1], []))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), replacements, [pr(name, merged=False)]))
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head, protected=True), replacements, []))
+        self.assertFalse(cleanup.removable_branch(branch("automsg/unknown", sha=head), replacements, []))
+        invalid = [{**replacements[0], "merged_at": None}, *replacements[1:]]
+        self.assertFalse(cleanup.removable_branch(branch(name, sha=head), invalid, []))
+
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,

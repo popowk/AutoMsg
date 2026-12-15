@@ -106,6 +106,16 @@ MERGED_ALIASES = {
     "automsg/history-cursor-integration": ("cf3d13551a29df6aa96901aaf1457b12f300a9a8", 209),
 }
 
+# Reviewed detached staging branches whose final feature diff has been
+# superseded by explicitly identified merged PRs. Unlike a same-tip alias,
+# the old staging history is different. Never match by branch name alone.
+# Translation audit: Azure adapter, enable watermark/ingest time, queue
+# cancellation/recovery, retry, bilingual UI/webhooks and compact payload
+# are present in main; later PRs extend rather than replace those features.
+REVIEWED_SUPERSEDED_ALIASES = {
+    "automsg/translation-stability": ("f7199dedba0fa1b19cb71336d938d0be45903556", (172, 173, 174, 177, 180, 195)),
+}
+
 def main():
     releases = pages("releases?per_page=100")
     stable = any(owned(r) and not r["prerelease"] for r in releases)
@@ -169,6 +179,11 @@ def removable_branch(branch, merged, opened):
         reviewed_sha, number = alias
         p = by_number.get(number, {})
         if sha == reviewed_sha and verified(number) and (p.get("head") or {}).get("sha") == sha:
+            return True
+    superseded_alias = REVIEWED_SUPERSEDED_ALIASES.get(name)
+    if superseded_alias:
+        reviewed_sha, replacements = superseded_alias
+        if sha == reviewed_sha and replacements and all(verified(n) for n in replacements):
             return True
     for number, (original, tip, replacements) in REVIEWED_ADVANCED.items():
         old = by_number.get(number, {})
