@@ -818,7 +818,7 @@ async function loadCloudHealth(){
    meter.dataset.high=String(ratio>=0.8);
    const limit=reference.field==='audioMs'?(reference.limit/60000).toFixed(0)+' 分钟':reference.limit.toLocaleString('zh-CN')+(reference.field==='requests'?' 次':' 字');
    const amount=reference.field==='audioMs'?(used/60000).toFixed(1):used.toLocaleString('zh-CN');
-   meter.append(progress,element('span',percent),element('span','/'+limit));meter.title=reference.label+'；本地'+(reference.period==='month'?'本月':'今日')+' '+amount+'，非账户实际剩余额度';row.append(meter);
+   meter.append(progress,element('span',percent),element('span',(kind==='intent'?' / 本地提醒 ':' / 免费参考 ')+limit));meter.title=reference.label+'；本地'+(reference.period==='month'?'本月':'今日')+' '+amount+'，非账户实际剩余额度';row.append(meter);
    detail.push(meter.title);
   }else detail.push('服务商额度未获取');
   row.title=detail.join('；');box.append(row);
