@@ -282,3 +282,15 @@ test('recognition settings use two equal-width card rows, with no floating save 
  assert.match(js,/progress\.max=reference\.limit/);
  assert.ok(js.includes('本地提醒'));assert.ok(js.includes('免费参考'));
 });
+
+test('quick language restore retains translated sales, ad and support wording for every supported language',()=>{
+ const js=read('ui.js'),templates=require('../src/sales-templates.js'),{languages}=require('../src/localization.cjs');
+ const line=js.split('\n').find(s=>s.startsWith('function quickDefaultLocale('));
+ assert.ok(line);const restore=new Function('templateLocales','supportReplies','quickSalesReply',line+';return quickDefaultLocale;')(templates.templateLocales,templates.supportReplies,templates.quickSalesReply);
+ for(const lang of languages){
+  const sales=restore({intent:'Purchase',reply:'fallback'},lang);
+  assert.equal(sales.reply,templates.quickSalesReply(lang));assert.equal(sales.completion,templates.quickSalesReply(lang,true));assert.ok(sales.reply&&sales.completion);
+  const support=restore({intent:'Support',reply:'fallback'},lang);
+  assert.equal(support.reply,templates.supportReplies[lang]||'fallback');
+ }
+});
