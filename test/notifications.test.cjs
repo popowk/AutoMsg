@@ -217,3 +217,17 @@ test('unresolved LID is not interpreted as a phone or displayed as a customer na
  const p=payload(m,'json');assert.equal(p.customer_name,'未命名客户');assert.equal(p.customer_phone,'');assert.equal(p.customer_id,m.phone);
  assert.match(payload(m,'dingtalk').text.content,/号码：未知/);assert.doesNotMatch(payload(m,'dingtalk').text.content,/lid:/);
 });
+
+test('notification login link is opt-in and appended without exposing password',()=>{
+ const url='https://example.test/webhook',link='http://localhost:8765/#chat='+'a'.repeat(64);
+ const defaults=validateNotification({enabled:true,url,format:'json'});
+ assert.equal(defaults.loginLink,false);
+ const enabled=validateNotification({enabled:true,url,format:'json',loginLink:true},defaults);assert.equal(enabled.loginLink,true);
+ assert.equal(validateNotification({enabled:false,format:'json',clear:true},enabled).loginLink,false);
+ const message={id:'test-link',phone:'123456789',name:'Customer',body:'Hello',received:1800000000000,chatUrl:link};
+ assert.equal(payload(message,'json').chat_url,link);
+ assert.ok(payload(message,'dingtalk').text.content.endsWith(link));
+ assert.ok(payload(message,'feishu').content.text.endsWith(link));
+ assert.equal(payload({...message,chatUrl:''},'json').chat_url,undefined);
+ const large=payload({...message,body:'测'.repeat(18000)},'dingtalk').text.content;assert.ok(large.endsWith(link));assert.ok(Buffer.byteLength(large,'utf8')<=19000);
+});
