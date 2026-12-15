@@ -299,3 +299,16 @@ test('jump-to-latest control only appears when viewing older conversation histor
  update({scrollHeight:1000,scrollTop:100,clientHeight:300});assert.equal(control.hidden,false);
  update({scrollHeight:1000,scrollTop:650,clientHeight:300});assert.equal(control.hidden,true);
 });
+
+test('speech provider detection recognizes presets and leaves legacy services intact',()=>{
+ const code=extract("const cloudflareSpeechModel=","function updateSpeechProviderState(){");
+ const {speechProvider,cloudflareSpeechEndpoint,cloudflareSpeechModel,siliconflowSpeechURL,siliconflowSpeechModel}=new Function(code+';return {speechProvider,cloudflareSpeechEndpoint,cloudflareSpeechModel,siliconflowSpeechURL,siliconflowSpeechModel};')();
+ const endpoint=cloudflareSpeechEndpoint('a'.repeat(32));
+ assert.equal(speechProvider(endpoint,cloudflareSpeechModel),'cloudflare');
+ assert.equal(speechProvider('',cloudflareSpeechModel),'cloudflare');
+ assert.equal(speechProvider(siliconflowSpeechURL,siliconflowSpeechModel),'siliconflow');
+ assert.equal(speechProvider(siliconflowSpeechURL,'custom-model'),'legacy');
+ assert.equal(speechProvider('https://other.example/v1/audio/transcriptions','whisper-custom'),'legacy');
+ assert.equal(speechProvider('',''),'');
+ assert.equal(cloudflareSpeechEndpoint('bad'),'');
+});
