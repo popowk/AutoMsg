@@ -34,13 +34,13 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
   }catch{return null;}
  }
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,detachEvents:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  function dir(id){if(!/^\d{5,30}$/.test(id))throw Error('无效账号');return path.join(root,id);}
  function reconnect(id,s,epoch,delay){
   cancel(s.timer);s.nextRetryAt=now()+delay;const timer=schedule(()=>{if(closed||s.epoch!==epoch||s.timer!==timer)return;s.timer=null;s.nextRetryAt=0;if(s.busy){reconnect(id,s,epoch,250);return;}const key=networkKey();if(key==='[]'){const changed=!s.networkLost;s.networkLost=true;reconnect(id,s,epoch,5000);if(changed)onChange(id);return;}if(key!==null&&s.networkLost){s.networkLost=false;s.networkKey=key;s.attempts=0;}s.state='STOPPED';void start(id,false,true).catch(()=>{});},delay);s.timer=timer;s.timer?.unref?.();
  }
  function clearHandshake(s){cancel(s.handshake);s.handshake=null;}
- function release(s){cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
+ function release(s){const detach=s.detachEvents;s.detachEvents=null;try{detach?.();}catch{}cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;clearHandshake(s);cancel(s.watchdog);s.watchdog=null;const t=s.transport;s.transport=null;try{t?.close();}catch{}}
  function stop(id){const s=get(id);s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const socket=s.socket;s.socket=null;s.qr='';s.state='STOPPED';try{socket?.end(undefined);}catch{}release(s);onChange(id);}
  // Deleted accounts must not leave session entries or active callbacks behind.
  function forget(id){
@@ -74,7 +74,10 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    // Keep the Dispatcher separately for fetch-based download operations.
    const socket=make({auth:state,markOnlineOnConnect:false,syncFullHistory:true,generateHighQualityLinkPreview:false,logger:lib.logger,...(transport?{agent:transport.agent,fetchAgent:transport.agent,options:{dispatcher:transport.dispatcher}}:{})});
    s.socket=socket;
-   socket.ev.on('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
+   // Detach only listeners owned by this session, never library listeners.
+   const handlers=[],listen=(event,fn)=>{socket.ev.on(event,fn);handlers.push([event,fn]);};
+   s.detachEvents=()=>{const off=socket.ev.off||socket.ev.removeListener;if(typeof off==='function')for(const [event,fn] of handlers)try{off.call(socket.ev,event,fn);}catch{}handlers.length=0;};
+   listen('creds.update',()=>{if(!closed&&s.epoch===epoch){s.busy++;void Promise.resolve().then(saveCreds).catch(()=>{if(s.epoch===epoch){stop(id);s.state='AUTH_SAVE_FAILED';onChange(id);}}).finally(()=>s.busy--);}});
    const current=()=>!closed&&s.epoch===epoch&&s.socket===socket;
    // A socket may be created successfully but never emit a QR or open/close event.
    // Do not interrupt interactive pairing or any in-flight operation.
@@ -106,11 +109,11 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
      const address=jid(from);try{const pn=await store.getPNForLID(address);if(pn)applyMapping(address,pn);}catch{}
     }
    }
-   socket.ev.on('lid-mapping.update',value=>{
+   listen('lid-mapping.update',value=>{
     for(const item of Array.isArray(value)?value:[value])if(item)applyMapping(item.lid,item.pn);
    });
    function finishHistoryWait(){if(!current()||!s.historyWaiting)return;cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=false;onChange(id);}
-   socket.ev.on('connection.update',u=>{
+   listen('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){clearHandshake(s);s.qr=u.qr;s.state='SCAN_QR_CODE';}
     if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;const liveKey=networkKey();if(liveKey!==null&&(liveKey==='[]'||s.networkLost||s.networkKey!==null&&liveKey!==s.networkKey)){s.networkLost=true;checkNetwork();if(!current())return;}else if(liveKey!==null){s.networkKey=liveKey;s.networkLost=false;}cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=historyGraceMs>0&&!s.historySync.latest;if(s.historyWaiting){s.historyTimer=schedule(finishHistoryWait,Math.min(10000,historyGraceMs));s.historyTimer?.unref?.();}try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
@@ -125,7 +128,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     }
     onChange(id);
    });
-   socket.ev.on('call',events=>{
+   listen('call',events=>{
     if(!current()||s.state!=='WORKING'||!Array.isArray(events))return;
     const own=String(socket.user?.id||'').split('@')[0].split(':')[0];
     const offers=events.filter(e=>e?.status==='offer'&&(!own||String(e.from||'').split('@')[0].split(':')[0]!==own));
@@ -152,15 +155,15 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     }catch{}
     flush();for(const msg of messages)reportReceipt(msg?.key,receiptLevel(msg?.status));if(unknown.size)void resolveNumbers([...unknown]).catch(()=>{});
    }
-   socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
-   socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true){s.historySync.latest=true;if(s.historyWaiting){finishHistoryWait();return;}}onChange(id);});
+   listen('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
+   listen('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true){s.historySync.latest=true;if(s.historyWaiting){finishHistoryWait();return;}}onChange(id);});
    function reportReceipt(key,level){
     const phone=fromJid(key?.remoteJid||'','s.whatsapp.net');
     if(!current()||key?.fromMe!==true||!phone||typeof key.id!=='string'||!key.id||key.id.length>256||!level)return;
     try{onReceipt(id,phone,key.id,level);}catch{}
    }
    const receiptLevel=status=>status===(lib.proto?.WebMessageInfo?.Status?.READ??4)||status===(lib.proto?.WebMessageInfo?.Status?.PLAYED??5)?2:status===(lib.proto?.WebMessageInfo?.Status?.DELIVERY_ACK??3)?1:0;
-   socket.ev.on('message-receipt.update',updates=>{
+   listen('message-receipt.update',updates=>{
     if(!current()||!Array.isArray(updates))return;
     for(const {key,receipt} of updates.filter(Boolean)){
      const phone=fromJid(key?.remoteJid||'','s.whatsapp.net'),reader=fromJid(receipt?.userJid||'','s.whatsapp.net');
@@ -168,7 +171,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
      reportReceipt(key,Number(receipt.readTimestamp)>0||Number(receipt.playedTimestamp)>0?2:Number(receipt.receiptTimestamp)>0?1:0);
     }
    });
-   socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}if(key?.fromMe===true)reportReceipt(key,receiptLevel(update?.status));}});
+   listen('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}if(key?.fromMe===true)reportReceipt(key,receiptLevel(update?.status));}});
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  // Called by the existing account monitor; no extra per-account timers.
