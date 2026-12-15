@@ -183,6 +183,27 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
  function stats(){return structuredClone(statsSnapshot(now()).value);}
+ // A period cohort measures from the first eligible inbound in that
+ // period, not from takeover time. Only confirmed live manual sends count.
+ // Ad coverage is customer-level and is not a purchase/conversion metric.
+ function readReceptionStats(clock){
+  const ranges=periods(clock),entries=Object.entries(ranges);
+  const values=entries.map(()=>'(?,?,?)').join(',');
+  const eligible="state NOT IN ('history','call_received','opted_out','opted_in','opted_out_hold') AND "+notCall;
+  const ad="CASE WHEN json_valid(referral) THEN json_extract(referral,'$.type')='ad' ELSE 0 END";
+  const sql="WITH ranges(period,lo,hi) AS (VALUES "+values+"), cohort AS MATERIALIZED ("+
+   "SELECT r.period,r.hi,m.phone,MIN(m.received) AS first_in,MIN(CASE WHEN "+ad+" THEN m.received END) AS first_ad FROM ranges r JOIN messages m ON m.received>=r.lo AND m.received<r.hi WHERE "+eligible+" GROUP BY r.period,m.phone), "+
+   "observations AS MATERIALIZED (SELECT c.*, (SELECT MIN(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.created>=c.first_in AND o.created<c.hi AND o.state IN ('sent','device_sent')) AS first_manual, "+
+   "CASE WHEN c.first_ad IS NOT NULL AND (EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND m.received>=c.first_ad AND m.received<c.hi AND m.state='sent' AND "+notCall+") OR EXISTS(SELECT 1 FROM outgoing o WHERE o.phone=c.phone AND o.created>=c.first_ad AND o.created<c.hi AND o.state IN ('sent','device_sent'))) THEN 1 ELSE 0 END AS ad_replied FROM cohort c) "+
+   "SELECT period,COUNT(*) AS eligibleCustomers,COUNT(first_manual) AS manualCustomers,ROUND(AVG(first_manual-first_in)) AS avgManualMs,COUNT(first_ad) AS adCustomers,SUM(ad_replied) AS adRepliedCustomers FROM observations GROUP BY period";
+  const rows=statement(db,sql).all(...entries.flatMap(([key,range])=>[key,...range]));
+  const value=Object.fromEntries(entries.map(([key])=>[key,{eligibleCustomers:0,manualCustomers:0,avgManualMs:null,adCustomers:0,adRepliedCustomers:0}]));
+  for(const {period,...row} of rows)value[period]=row;
+  const next=statement(db,"SELECT MIN(t) AS next FROM (SELECT MIN(received) AS t FROM messages WHERE received>? UNION ALL SELECT MIN(created) AS t FROM outgoing WHERE state IN ('sent','device_sent') AND created>?)").get(clock,clock).next;
+  return {value,clock,until:Math.min(ranges.today[0]+86400000,next??Infinity)};
+ }
+ const receptionSnapshot=cachedQuery(db,readReceptionStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ function receptionStats(){return structuredClone(receptionSnapshot(now()).value);}
  async function reply(phone,text,id,mediaId='',takeover=false){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
@@ -220,6 +241,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,categories,contactRow,stats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,search,categories,contactRow,stats,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};

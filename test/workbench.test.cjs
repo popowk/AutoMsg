@@ -348,3 +348,28 @@ test('client sorting and optional cross-customer message search do not alter leg
   assert.deepEqual(s.search('unique product','','',1,false,'',false,false,'','messages').map(x=>x.phone),['123456789']);
  }finally{s.close();}
 });
+
+
+test('reception statistics count confirmed same-period manual replies and distinct ad coverage, not sales conversions',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs'),clock=1800000000000;
+ const db=new DatabaseSync(':memory:');db.exec("CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,attachment TEXT NOT NULL DEFAULT ''); CREATE INDEX messages_phone ON messages(phone,received); CREATE INDEX messages_received ON messages(received)");
+ const wb=createWorkbench(db,{getSettings:()=>null,fetchImpl:globalThis.fetch,now:()=>clock,media:{get:()=>null}});
+ try{
+  const t=clock-100000,ad=JSON.stringify({type:'ad'}),put=db.prepare('INSERT INTO messages(id,phone,received,state,referral,attachment) VALUES(?,?,?,?,?,?)');
+  put.run('a','111',t,'paused',ad,'');put.run('b','111',t+1000,'paused',ad,'');
+  put.run('c','222',t,'sent',ad,'');put.run('d','333',t,'paused',ad,'');
+  put.run('e','444',t,'paused','','');put.run('f','555',t,'history',ad,'');
+  put.run('g','666',t,'call_received',ad,JSON.stringify({kind:'voice_call'}));
+  put.run('h','777',t,'opted_out',ad,'');
+  const out=db.prepare('INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?,?)');
+  out.run('o1','111','reply',t+20000,'sent');out.run('o2','111','reply',t+30000,'sent');
+  out.run('o3','333','reply',t+10000,'failed');out.run('o4','333','reply',t+10000,'device_history');
+  out.run('o5','444','reply',t+40000,'device_sent');
+  out.run('o6','333','reply',clock+1000,'sent');
+  assert.deepEqual(wb.receptionStats().all,{eligibleCustomers:4,manualCustomers:2,avgManualMs:30000,adCustomers:3,adRepliedCustomers:2});
+  assert.deepEqual(wb.receptionStats().today,wb.receptionStats().all);
+  const cached=wb.receptionStats();cached.all.adCustomers=999;assert.equal(wb.receptionStats().all.adCustomers,3);
+  out.run('o7','333','reply',t+10000,'device_sent');assert.equal(wb.receptionStats().all.adRepliedCustomers,3);
+  assert.equal(wb.receptionStats().all.manualCustomers,3);
+ }finally{db.close();}
+});
