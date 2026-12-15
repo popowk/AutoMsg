@@ -230,7 +230,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const decision=matcher.decide(message,clock);
  if(preferSemantic&&semanticIntent&&!valid&&!advertisement&&input){
   const candidate=matcher.quickFor?.(semanticIntent,message,clock);
-  if(candidate&&(!decision.match||decision.match.receptionMode==='quick'&&decision.match.mode==='contains')&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'))return choose(candidate,{kind:'cloud_intent'},prefillInput||message);
+  if(candidate&&(!decision.match||matcher.find(decision.match.id)?.receptionMode==='quick'&&matcher.find(decision.match.id)?.mode==='contains')&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'))return choose(candidate,{kind:'cloud_intent'},prefillInput||message);
  }
  if(decision.match){
   const confirmation=waiting&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input.replace(/[?!。！？]+$/u,'').trim());
