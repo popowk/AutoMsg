@@ -80,6 +80,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
   const originalConfig=migrate(readConfig(stored,vault));
   let config=migrateSalesConfig(originalConfig);
+  if(config.intentRecognition?.enabled&&!config.intentRecognition.priority)config={...config,intentRecognition:{...config.intentRecognition,priority:'ai'}};
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
   const notificationLinks=new Map();
