@@ -37,7 +37,7 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
 }
 async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now()}={}){
  const turns=simulate(rules,[message],{clock}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
- const preferSemantic=settings?.priority==='ai',safeQuick=preferSemantic&&(local.reason?.kind==='match'&&decision.match?.receptionMode==='quick'&&decision.match?.mode==='contains'||local.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
+ const preferSemantic=settings?.priority==='ai',safeQuick=preferSemantic&&(local.reason?.kind==='match'&&matcher.find(decision.match?.id)?.receptionMode==='quick'&&matcher.find(decision.match?.id)?.mode==='contains'||local.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
  const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind)||safeQuick)&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&(safeQuick||!decision.match&&!decision.candidates.length);
  if(!eligible)return {turn:local,semanticState:'local'};
  if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
