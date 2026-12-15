@@ -295,9 +295,11 @@ test('receipt-only updates retain the outgoing bubble and embedded media node',(
 
 
 test('jump-to-latest control only appears when viewing older conversation history',()=>{
- const code=extract('function updateChatJump(history){','let searchTimer;');const control={hidden:true};const update=new Function('$',code+';return updateChatJump;')(()=>control);
+ const code=extract('function updateChatJump(history){','let searchTimer;');const control={hidden:true};const loadConversation={historyState:{index:0,q:''}};const update=new Function('$','loadConversation',code+';return updateChatJump;')(()=>control,loadConversation);
  update({scrollHeight:1000,scrollTop:100,clientHeight:300});assert.equal(control.hidden,false);
  update({scrollHeight:1000,scrollTop:650,clientHeight:300});assert.equal(control.hidden,true);
+ loadConversation.historyState.index=1;update({scrollHeight:1000,scrollTop:650,clientHeight:300});assert.equal(control.hidden,false);
+ loadConversation.historyState={index:0,q:'test'};update({scrollHeight:1000,scrollTop:650,clientHeight:300});assert.equal(control.hidden,false);
 });
 
 test('speech provider detection recognizes presets and leaves legacy services intact',()=>{

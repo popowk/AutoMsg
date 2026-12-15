@@ -200,12 +200,13 @@ test('catalogue configuration reuses account-local PDF attachments and chat imag
  assert.match(css,/cursor:zoom-in/);
 });
 
-test('chat exposes bounded history expansion, device source labels and visible synchronization state',()=>{
+test('chat exposes bounded cursor history, device source labels and visible synchronization state',()=>{
  const html=read('index.html'),js=read('ui.js');
  assert.match(html,/id="load-older-chat"/);
- assert.match(js,/historyLimit=Math.min\(1000,loadConversation.historyLimit\+200\)/);
+ assert.match(js,/timeline:'1'/);assert.match(js,/nextCursor/);assert.doesNotMatch(js,/已达到当前显示上限/);
+ for(const id of ['history-search','history-position','load-newer-chat','return-latest-chat'])assert.ok(html.includes('id="'+id+'"'));
  assert.match(js,/手机 \/ 其他设备/);assert.match(js,/AutoMsg 自动回复/);assert.match(js,/同步历史中/);
- assert.match(js,/oldTop\+history.scrollHeight-oldHeight/);
+ assert.match(js,/if\(pageChanged\|\|atBottom\)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop/);
 });
 
 
