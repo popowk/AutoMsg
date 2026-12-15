@@ -60,3 +60,12 @@ test('account alert retry delays only its own recovery while other accounts cont
   assert.equal(f.calls.length,4);assert.equal(f.calls[2].event_id,id);assert.equal(f.calls[3].event,'whatsapp.account.recovered');
  }finally{f.close();}
 });
+
+
+test('health queue snapshot is read-only and does not create a dormant alert database',async()=>{
+ const f=fixture();try{
+  assert.equal(f.alerts.queueHealth(),null);f.alerts.observe([f.sample('LOGGED_OUT')]);
+  assert.deepEqual(f.alerts.queueHealth(),{pending:1,delivering:false});assert.equal(f.calls.length,0);
+  await f.alerts.flush();assert.deepEqual(f.alerts.queueHealth(),{pending:0,delivering:false});
+ }finally{f.close();}
+});

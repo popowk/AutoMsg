@@ -90,6 +90,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
   return flight;
  }
  function rows(){if(closed||!db&&!configOn(getSettings())&&(file===':memory:'||!fs.existsSync(file)))return [];return statement(open(),"SELECT id,account,state,attempts,created,error,json_extract(body,'$.event') AS event,json_extract(body,'$.state') AS account_state,json_extract(body,'$.accountName') AS account_name FROM alerts ORDER BY seq DESC LIMIT 100").all();}
- return {observe,flush,rows,idle:()=>!flight,close(){closed=true;if(!flight&&db){db.close();db=null;}}};
+ function queueHealth(){if(closed||!db)return null;const pending=statement(db,"SELECT COUNT(*) AS n FROM (SELECT 1 FROM alerts WHERE state='pending' LIMIT 1001)").get().n;return {pending,delivering:!!flight};}
+ return {observe,flush,rows,queueHealth,idle:()=>!flight,close(){closed=true;if(!flight&&db){db.close();db=null;}}};
 }
 module.exports={createAccountAlerts};

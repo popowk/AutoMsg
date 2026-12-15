@@ -284,3 +284,19 @@ test('account monitoring reports a running gateway outage and recovery separatel
   assert.equal(events.length,2);assert.equal(accounts.accountAlertRows().length,2);
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('runtime health snapshots do not open cold databases or expose account credentials or messages',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-runtime-health-'));
+ let config={rules:[],accounts:[]},network=0;
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,fetchImpl:async()=>{network++;throw Error('unexpected network');}});
+ try{
+  accounts.put({phone:'12345',version:'v25.0',token:'private-token',secret:'private-secret',verifyToken:'private-verify',enabled:false,label:'Sales'});
+  const first=accounts.runtimeHealth();assert.equal(first.loadedServices,0);assert.equal(first.accounts[0].queue,null);assert.equal(first.accounts[0].databaseBytes,0);
+  assert.equal(fs.existsSync(path.join(dir,'messages-12345.sqlite')),false);
+  const s=accounts.service('12345');s.enqueue([{id:'x',from:'123456789',name:'Private Customer',text:'private message',timestamp:Date.now()}]);
+  const snapshot=accounts.runtimeHealth();assert.equal(snapshot.loadedServices,1);assert.equal(snapshot.accounts[0].loaded,true);assert.equal(snapshot.accounts[0].databaseBytes>0,true);
+  assert.ok(snapshot.accounts[0].queue);assert.equal(typeof snapshot.accounts[0].queue.pending,'number');
+  assert.doesNotMatch(JSON.stringify(snapshot),/private-token|private-secret|private-verify|Private Customer|private message|123456789/);assert.equal(network,0);
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
