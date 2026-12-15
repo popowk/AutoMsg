@@ -696,11 +696,11 @@ $('notify-account-test').onclick=action(async()=>{const control=$('notify-accoun
 $('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await globalApi('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
 $('notification-form').onsubmit=action(async()=>{const form=$('notification-form');if(form.inert)return;const payload=getFields(noticeFields);form.inert=true;try{await globalApi('notification',payload);await loadNotification(true);$('error').textContent='已保存';}finally{form.inert=false;}});
 $('notify-clear').onclick=action(async()=>{if(!confirm('清除通知配置？'))return;await globalApi('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification(true);});
-const recognitionFields=Object.fromEntries(['speech','vision'].map(kind=>[kind,{enabled:[kind+'-enabled','checked'],video:[kind+'-video','checked'],url:kind+'-url',model:kind+'-model',key:kind+'-key',clearKey:[kind+'-clear-key','checked'],...(kind==='speech'?{language:'speech-language'}:{})}]));
+const recognitionFields=Object.fromEntries(['speech','vision'].map(kind=>[kind,{enabled:[kind+'-enabled','checked'],video:[kind+'-video','checked'],url:kind+'-url',model:kind+'-model',key:kind+'-key',clearKey:[kind+'-clear-key','checked'],...(kind==='speech'?{language:'speech-language',dailyRequests:['speech-budget','number']}:{})}]));
 const recognitionKinds=['speech','vision'];
 const recognitionNames={speech:'语音',vision:'视觉'};
 function renderRecognition(kind,value){
- putFields(recognitionFields[kind],{...value,key:'',clearKey:false});
+ putFields(recognitionFields[kind],{dailyRequests:100,...value,key:'',clearKey:false});
  if(kind==='speech'){ $('speech-cloudflare-account').value='';showCloudflareSpeechAccount(value.url,value.model===cloudflareSpeechModel);updateSpeechProviderState(); }
  $(kind+'-status').textContent=value.enabled?'已启用'+(kind==='vision'?' · '+value.model:'')+(value.hasKey?' · 密钥已保存':''):value.url?'已配置 · 未启用':'未配置';
  configSaved(kind);
@@ -782,7 +782,7 @@ $('speech-clear').onclick=action(()=>clearRecognition('speech'));
 $('vision-clear').onclick=action(()=>clearRecognition('vision'));
 function renderTranslation(value){
  $('translation-enabled').checked=value.enabled===true;
- $('translation-key').value='';$('translation-region').value=value.region||'';
+ $('translation-key').value='';$('translation-region').value=value.region||'';$('translation-budget').value=value.monthlyCharacters??1800000;
  $('translation-status').textContent=value.enabled?'已启用 · 简体中文':value.hasKey?'已配置 · 未启用':'未配置';
  configSaved('translation');
 }
@@ -790,7 +790,7 @@ async function loadTranslation(){
  const auth=authRevision,value=await globalApi('translation');
  if(auth===authRevision&&!configDrafts.has('translation'))renderTranslation(value);
 }
-function translationPayload(){return {enabled:$('translation-enabled').checked,key:$('translation-key').value,region:$('translation-region').value};}
+function translationPayload(){return {enabled:$('translation-enabled').checked,key:$('translation-key').value,region:$('translation-region').value,monthlyCharacters:Number($('translation-budget').value)};}
 $('translation-form').onsubmit=action(async()=>{
  const form=$('translation-form');if(form.inert)return;const auth=authRevision;form.inert=true;
  try{const value=await globalApi('translation',translationPayload());if(auth===authRevision)renderTranslation(value);}finally{form.inert=false;}
@@ -810,7 +810,7 @@ async function loadCloudHealth(){
  const value=await globalApi('cloud-health');
  if(auth!==authRevision||request!==cloudHealthRequest)return;
  const box=$('cloud-health');box.replaceChildren();
- const labels={disabled:'未启用',budget_exhausted:'预算已用完',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
+ const labels={disabled:'未启用',budget_exhausted:'预算已用完',budget_unavailable:'用量存储异常',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
  const reasons={credentials:'密钥或权限错误',quota:'付费或额度问题',rate_limit:'接口限流',unavailable:'连续服务故障'};
  for(const [kind,label] of [['speech','语音'],['translation','翻译'],['intent','意向']]){
   const v=value[kind]||{},today=v.usage?.today||v,month=v.usage?.monthly||{},row=element('div','','cloud-health-item');
