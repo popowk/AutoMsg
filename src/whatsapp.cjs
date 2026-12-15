@@ -514,9 +514,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(customer?.opted_out||pendingStop(db,m.phone))return processMessage(m,s);
     if(!m.received||m.received>now()+60000||now()-m.received>=86400000){update.run('expired','','','','',m.id);onChange();return;}
     return (async()=>{
-      let text;
+      let text,speechRecognition;
       try{
-        const recognized=await recognizeVoice(asset,s,speech,m.phone,m.id);text=recognized.text;var speechRecognition=recognized.metadata;
+        const recognized=await recognizeVoice(asset,s,speech,m.phone,m.id);text=recognized.text;speechRecognition=recognized.metadata;
       }catch(error){
         if(closed||isDraining())return;
         if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
