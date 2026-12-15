@@ -28,3 +28,9 @@ test('semantic first-message preview uses local rules first and never sends What
  assert.equal((await previewIntent(rules,'Some other request',null,{fetchImpl})).semanticState,'disabled');assert.equal(calls,0);
  const value=await previewIntent(rules,'Some other request',settings,{fetchImpl});assert.equal(value.semanticState,'matched');assert.equal(value.turn.intent,'Purchase');assert.equal(value.turn.reply,'Which product?');assert.ok(calls>0);
 });
+
+
+test('common multilingual thanks do not call cloud intent recognition',async()=>{
+ const {previewIntent}=require('../src/reception-tools.cjs');const rules=[{id:'x',intent:'Purchase',mode:'contains',priority:1,keywords:['buy'],reply:'Buy?'}];
+ for(const message of ['thank you very much','terima kasih','ধন্যবাদ','धन्यवाद','शुक्रिया','شکریہ','ठीक है','ٹھیک ہے','merci beaucoup']){const result=await previewIntent(rules,message,{enabled:true,key:'test'},{fetchImpl:async()=>{throw Error('should not call provider');}});assert.equal(result.semanticState,'local',message);}
+});
