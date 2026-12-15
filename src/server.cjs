@@ -213,6 +213,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(method==='POST'){
           const writes={
             read:({phone,ids})=>({changed:service().markRead(phone,ids,true)}),
+            'customer-category':({phone,intent,manual})=>service().classifyCustomer(phone,intent,manual),
             profile:({phone,...profile})=>{service().profile(phone,profile);events.emit(accountId);},
             quick:({items})=>{service().utilities.setQuick(items);},
             'log-settings':({days})=>{service().utilities.setRetention(days);},
@@ -406,6 +407,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const pending=url.searchParams.get('pending')||'';
         const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
         const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids,url.searchParams.get('limit')||200):null;
+        if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories().map(r=>r.intent)].filter(Boolean))].slice(0,500);
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media-file'){

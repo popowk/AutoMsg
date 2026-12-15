@@ -4,6 +4,7 @@ const {validateRules,mediaIds}=require('./rules.cjs');
 const {columns,transaction}=require('./sql.cjs');
 const scrypt=promisify(crypto.scrypt),MAGIC=Buffer.from('AMSGBAK1'),MAX=64*1024*1024;
 const TABLES=Object.freeze(['contacts','messages','outgoing','profiles','leads','notifications','quick_replies','media']);
+const OPTIONAL_TABLES=Object.freeze(['outbound_receipts']);
 const interruptedTables=Object.freeze(['messages','outgoing','notifications']);
 const typedColumns=(db,table)=>columns(db,table).map(c=>({name:c.name,type:c.type.toUpperCase()}));
 function compatibleRules(db,rules){const available=new Set(db.prepare('SELECT id FROM media').all().map(r=>r.id));return rules.filter(r=>mediaIds(r).every(id=>available.has(id)));}
@@ -20,7 +21,7 @@ async function open(bytes,password){
 }
 function exportData(db,rules){
  const tables={};let bytes=0,total=0;
- for(const table of TABLES){
+ for(const table of [...TABLES,...OPTIONAL_TABLES]){
   const cols=typedColumns(db,table),rows=[];
   for(const row of db.prepare('SELECT * FROM '+table).iterate()){
    if(++total>100000)throw Error('记录数量超过跨设备备份上限');
@@ -33,9 +34,10 @@ function exportData(db,rules){
 function importData(db,value){
  if(!value||value.format!==1||!value.tables||typeof value.tables!=='object')throw Error('备份格式不兼容');
  const rules=validateRules(value.rules);let total=0,mediaBytes=0;
- for(const table of TABLES)if(db.prepare('SELECT COUNT(*) n FROM '+table).get().n)throw Error('请导入至空白归档账号');
+ for(const table of [...TABLES,...OPTIONAL_TABLES])if(db.prepare('SELECT COUNT(*) n FROM '+table).get().n)throw Error('请导入至空白归档账号');
  return transaction(db,()=>{let inserted=0;
-  for(const table of TABLES){
+  for(const table of [...TABLES,...OPTIONAL_TABLES]){
+   if(OPTIONAL_TABLES.includes(table)&&!Object.hasOwn(value.tables,table))continue;
    const rows=value.tables[table],cols=typedColumns(db,table);if(!Array.isArray(rows))throw Error('备份表结构无效');
    if(table==='media'&&rows.length>500)throw Error('素材数量超过上限');
    // A normal exported table uses one statement for all rows. Older formats may omit fields.
@@ -64,4 +66,4 @@ function importData(db,value){
   return {inserted,rules:compatible,skipped:rules.length-compatible.length};
  });
 }
-module.exports={MAX,TABLES,interruptedTables,compatibleRules,seal,open,exportData,importData};
+module.exports={MAX,TABLES,OPTIONAL_TABLES,interruptedTables,compatibleRules,seal,open,exportData,importData};

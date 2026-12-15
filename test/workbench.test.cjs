@@ -221,3 +221,34 @@ test('bounded history expansion includes older inbound and device records withou
   assert.equal(s.conversation(phone,true,[],999999).historyLimit,1000);assert.equal(s.conversation(phone,true,[],'bad').historyLimit,200);assert.equal(s.conversation(phone,true).inbound.length,200);
  }finally{s.close();}
 });
+
+
+test('customer manual category stays locked without changing reception and receipt state is monotonic and scoped',async()=>{
+ const clock=1800000000000,phone='123456789',other='987654321',settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async()=>({ok:true,id:'out'})};
+ const rules=[{id:'p',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Which product?'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>rules});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ const push=(id,from,text)=>s.enqueue([{id,from,name:'Customer',text,timestamp:clock}]);
+ try{push('one',phone,'hello');await settle();s.classifyCustomer(phone,'Support',true);push('two',phone,'buy cameras');await settle();
+ assert.equal(s.contactRow(phone).intent,'Support');assert.equal(s.contactRow(phone).intent_manual,1);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.search('','','',1,false,'Support').length,1);
+ assert.equal(s.recordReceipt(phone,'out',2),true);assert.equal(s.recordReceipt(phone,'out',1),false);assert.equal(s.recordReceipt(other,'out',2),false);
+ assert.equal(s.conversation(phone,true).inbound.find(m=>m.id==='two').receipt_level,2);
+ push('device',phone,'phone reply');await settle();s.enqueue([{id:'mobile-out',from:phone,name:'Customer',text:'Sent on phone',timestamp:clock,outgoing:true}]);s.recordReceipt(phone,'mobile-out',2);assert.equal(s.conversation(phone,true).outgoing.find(m=>m.remote_id==='mobile-out').receipt_level,2);
+ s.classifyCustomer(phone,'',false);assert.equal(s.contactRow(phone).intent_manual,0);assert.equal(s.contactRow(phone).intent,'Support');
+ }finally{s.close();}
+});
+
+
+test('receipt address aliases use verified phone mappings and never cross unrelated contacts',async()=>{
+ const clock=1800000000000,phone='123456789',alias='lid:555555555',other='987654321';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  s.enqueue([{id:'phone-in',from:phone,name:'A',text:'Hi',timestamp:clock,history:true},{id:'alias-in',from:alias,phoneNumber:phone,name:'A',text:'Hi',timestamp:clock,history:true},{id:'other-in',from:other,name:'B',text:'Hi',timestamp:clock,history:true},{id:'out-alias',from:alias,name:'A',text:'reply',timestamp:clock,outgoing:true,history:true}]);
+  assert.equal(s.recordReceipt(phone,'out-alias',2),true);
+  assert.equal(s.conversation(alias,true).outgoing.find(m=>m.remote_id==='out-alias').receipt_level,2);
+  assert.equal(s.recordReceipt(other,'out-alias',2),true);
+  assert.equal(s.conversation(other,true).outgoing.length,0);
+  assert.equal(s.conversation(alias,true).outgoing.find(m=>m.remote_id==='out-alias').receipt_level,2);
+  assert.equal(s.recordReceipt(alias,'out-alias',1),false);
+ }finally{s.close();}
+});
