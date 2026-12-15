@@ -52,3 +52,13 @@ test('AI-first preview may correct a standard quick keyword match, but respects 
  const fallback=await previewIntent(rules,message,{enabled:true,key:'test',priority:'ai'},{fetchImpl:async()=>{throw Error('offline');},clock});
  assert.equal(fallback.turn.intent,'Purchase');
 });
+
+test('rule audit flags shared keywords and missing quick translations or catalog attachments',()=>{
+ const {auditRules}=require('../src/reception-tools.cjs');
+ const rules=[{id:'a',intent:'Purchase',mode:'contains',keywords:['Price'],priority:1,receptionMode:'quick',reply:'Sales',handoff:true},{id:'b',intent:'Support',mode:'contains',keywords:['price'],priority:1,receptionMode:'quick',reply:'Support'},{id:'c',intent:'Disabled',mode:'contains',keywords:['price'],priority:1,reply:'Disabled',enabled:false}];
+ const result=auditRules(rules);
+ assert.ok(result.issues.some(x=>x.kind==='keyword_overlap'&&x.priorityTie&&x.keyword==='price'));
+ assert.ok(result.issues.some(x=>x.kind==='missing_locale'&&x.rule==='Purchase'&&x.languages.includes('bn')));
+ assert.ok(result.issues.some(x=>x.kind==='missing_pdf'&&x.rule==='Purchase'));
+ assert.ok(!JSON.stringify(result).includes('Disabled'));
+});
