@@ -247,6 +247,8 @@ test('receipt address aliases use verified phone mappings and never cross unrela
   assert.equal(s.recordReceipt(phone,'out-alias',2),true);
   assert.equal(s.conversation(alias,true).outgoing.find(m=>m.remote_id==='out-alias').receipt_level,2);
   assert.equal(s.recordReceipt(other,'out-alias',2),true);
+  assert.equal(s.conversation(other,true).outgoing.length,0);
+  assert.equal(s.conversation(alias,true).outgoing.find(m=>m.remote_id==='out-alias').receipt_level,2);
   assert.equal(s.recordReceipt(alias,'out-alias',1),false);
  }finally{s.close();}
 });
