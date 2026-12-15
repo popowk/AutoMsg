@@ -97,6 +97,7 @@ REVIEWED_ADVANCED = {
     16: ("2eecbb90cfa421ae4a16df61714083305ded222f", "654699f5c811249de7b5b1781759c37aa3e368de", (19,)),
     17: ("532649d2e25651dddb5c68bc68ef9ad6403b6799", "4c5a8117849a980126989a2b246fe52b25e7cba9", (19,)),
     18: ("b22e5135a81fc37d8fb184cc044255a8ac4c153f", "77f09a763564d50318e5fff30fac94ce391e26fd", (19,)),
+    152: ("bc5fcc28104c8cc05b22b5ec7f6590ecaa092acb", "7117716be6dc24c06c49ce766185e4d6981c70c8", (153, 154)),
 }
 
 # A reviewed staging alias has exactly the same tip as its merged PR.
