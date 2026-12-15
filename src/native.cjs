@@ -24,7 +24,7 @@ function parse(msg,lib,outgoing=false){
  }
  return {id:key.id.slice(0,256),from,name:String(msg.pushName||from).slice(0,200),text,timestamp:ts,phoneNumber:phoneFromJid(remote)||phoneFromJid(key.remoteJidAlt)||phoneFromJid(key.senderPn),referral:nativeReferral(content),...(attachment?{attachment}:{})};
 }
-function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,historyGraceMs=0,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
+function createNative({root,load,vault,network=()=>null,networkInterfaces=os.networkInterfaces,onMessage,onRead=()=>{},onReceipt=()=>{},onChange=()=>{},onPhoneMapping=()=>{},unknownPhones=()=>[],shouldRejectCall=()=>true,historyGraceMs=0,schedule=setTimeout,cancel=clearTimeout,now=Date.now}){
  const sessions=new Map();let closed=false;
  function networkKey(){
   try{
@@ -147,7 +147,21 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    }
    socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
    socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true){s.historySync.latest=true;if(s.historyWaiting){finishHistoryWait();return;}}onChange(id);});
-   socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}}});
+   function reportReceipt(key,level){
+    const phone=fromJid(key?.remoteJid||'','s.whatsapp.net');
+    if(!current()||key?.fromMe!==true||!phone||typeof key.id!=='string'||!key.id||key.id.length>256||!level)return;
+    try{onReceipt(id,phone,key.id,level);}catch{}
+   }
+   const receiptLevel=status=>status===(lib.proto?.WebMessageInfo?.Status?.READ??4)||status===(lib.proto?.WebMessageInfo?.Status?.PLAYED??5)?2:status===(lib.proto?.WebMessageInfo?.Status?.DELIVERY_ACK??3)?1:0;
+   socket.ev.on('message-receipt.update',updates=>{
+    if(!current()||!Array.isArray(updates))return;
+    for(const {key,receipt} of updates.filter(Boolean)){
+     const phone=fromJid(key?.remoteJid||'','s.whatsapp.net'),reader=fromJid(receipt?.userJid||'','s.whatsapp.net');
+     if(!phone||!reader||phone!==reader)continue;
+     reportReceipt(key,Number(receipt.readTimestamp)>0||Number(receipt.playedTimestamp)>0?2:Number(receipt.receiptTimestamp)>0?1:0);
+    }
+   });
+   socket.ev.on('messages.update',updates=>{if(!current()||!Array.isArray(updates))return;for(const item of updates){const {key,update}=item||{},phone=fromJid(key?.remoteJid||'','s.whatsapp.net');if(key?.fromMe===false&&phone&&typeof key.id==='string'&&update?.status===(lib.proto?.WebMessageInfo?.Status?.READ??4))try{onRead(id,phone,[key.id]);}catch{}if(key?.fromMe===true)reportReceipt(key,receiptLevel(update?.status));}});
   }catch(e){if(s.epoch===epoch){const failedEpoch=++s.epoch,socket=s.socket;s.socket=null;s.qr='';try{socket?.end(undefined);}catch{}release(s);if(retrying&&!closed)retry(id,s,failedEpoch);else s.state='FAILED';onChange(id);}throw e;}finally{s.busy--;}
  }
  // Called by the existing account monitor; no extra per-account timers.
