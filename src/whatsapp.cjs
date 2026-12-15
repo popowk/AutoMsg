@@ -173,14 +173,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(translationFlight.size>=120){statement(db,"UPDATE messages SET translation_state='pending' WHERE id=? AND translation_state=''").run(id);return Promise.resolve();}
     statement(db,'UPDATE messages SET translation_state=? WHERE id=?').run(pendingState,id);
     const task=(async()=>{
-      let value=null;
+      let value=null;const started=performance.now();
       const allowed=()=>!closed&&!isDraining()&&getTranslation()===cfg&&cfg.enabled===true&&!getSettings()?.archived;
       try{value=await translate(cfg,row.body,translationFetchImpl,{allowed,cloudGuard,probe});}catch{}
       if(closed||isDraining())return;
       const current=getTranslation(),stillCurrent=current===cfg&&current?.enabled===true&&!getSettings()?.archived;
       if(!stillCurrent)value=null;
       const changed=statement(db,"UPDATE messages SET translation=?,translation_language=?,translation_state=? WHERE id=? AND body=? AND translation_state=?").run(value?.text||'',value?.language||'',stillCurrent?(value?(value.text?'translated':'same_language'):'failed'):'disabled',id,row.body,pendingState);
-      if(changed.changes)onChange();
+      if(changed.changes){utilities.task(id,'translation',started,stillCurrent?(value?(value.text?'translated':'same_language'):'failed'):'disabled');onChange();}
     })().finally(()=>{translationFlight.delete(id);if(!closed&&!isDraining())queueMicrotask(resumeTranslations);finish();});
     translationFlight.set(id,task);return task;
   }
@@ -266,11 +266,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(m.notification_target&&m.notification_target!==target){mark('failed','Webhook 配置已变更，未重试');continue;}
         if(getTranslation()?.enabled&&m.body){await waitForNotificationTranslation(m.id,deadline);if(closed||isDraining())break;const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
-        mark('sending');
-        try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName()},fetchImpl);mark('sent');}
+        mark('sending');const started=performance.now();
+        try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName()},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
+          utilities.task(m.id,'webhook',started,'failed',Number.isInteger(e.status)&&e.status>=100&&e.status<=599?'HTTP '+e.status:'');
           const attempt=m.notification_attempts;
           const delay=Math.max([5000,15000,45000][attempt]||0,e.retryAfterMs||0);
           if(e.status===429&&attempt<3&&delay<=900000){
@@ -497,7 +498,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const allowed=()=>!closed&&!isDraining()&&getVision()===vision&&getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
     if(!allowed())return processMessage(m,s);
     return (async()=>{
-      let analysis={category:'unknown',model:'',description:'',status:'failed'};
+      const started=performance.now();let analysis={category:'unknown',model:'',description:'',status:'failed'};
       try{
         analysis=await withVisionSlot(async()=>{
           if(!allowed())throw Error('识别已取消');
@@ -508,6 +509,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       }catch{}
       if(closed)return;
       if(!allowed())analysis={category:'unknown',model:'',description:'',status:'skipped'};
+      utilities.task(m.id,'vision',started,analysis.status);
       const attachment=JSON.stringify({...source,vision:analysis});
       const saved=statement(db,"UPDATE messages SET attachment=? WHERE id=? AND state='pending'").run(attachment,m.id);
       if(!saved.changes)return;
@@ -546,10 +548,11 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(customer?.opted_out||pendingStop(db,m.phone))return processMessage(m,s);
     if(!m.received||m.received>now()+60000||now()-m.received>=86400000){update.run('expired','','','','',m.id);onChange();return;}
     return (async()=>{
-      let text,speechRecognition;
+      let text,speechRecognition;const started=performance.now();
       try{
-        const recognized=await recognizeVoice(asset,s,speech,m.phone,m.id);text=recognized.text;speechRecognition=recognized.metadata;
+        const recognized=await recognizeVoice(asset,s,speech,m.phone,m.id);text=recognized.text;speechRecognition=recognized.metadata;utilities.task(m.id,'speech',started,'recognized');
       }catch(error){
+        if(!closed)utilities.task(m.id,'speech',started,'failed',Number.isInteger(error?.status)&&error.status>=100&&error.status<=599?'HTTP '+error.status:'');
         if(closed||isDraining())return;
         if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
         if(pendingStop(db,m.phone)||statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(m.phone)?.opted_out)return processMessage(m,getSettings());
@@ -629,7 +632,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
-            const result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard});
+            const started=performance.now(),result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard});
+            if(!closed)utilities.task(m.id,'intent',started,result?'matched':'unresolved',result?.intent||'');
             if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
             return processMessage(m,getSettings(),{config:intentConfig,rules,result});
           })();
@@ -687,7 +691,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         };
         const asset=plan.mediaId?media.get(plan.mediaId):null;
         if(plan.mediaId)saveReplyMedia.run(plan.mediaId,m.id);
-        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
+        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
         const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);return;}
@@ -697,17 +701,18 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const advancing=route?.reason?.kind==='flow'&&!plan.invalid&&!plan.menu;
         if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
         return (async()=>{
-        set('sending',match.intent,reply);
+        set('sending',match.intent,reply);const started=performance.now();
         try{
           const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
+          utilities.task(m.id,'delivery',started,result.cancelled?'cancelled':result.uncertain?'uncertain':!result.ok?'failed':result.id?'sent':'uncertain',asset?'attachment':'text');
           if(result.cancelled){const latest=statement(db,'SELECT takeover_reason FROM contacts WHERE phone=?').get(m.phone);set('paused',match.intent,'','',latest?.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已取消':'自动回复已取消，未发送');return;}
-          if(!result.ok){if(plan.handoff)commitPlan(false);set('failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
+          if(!result.ok){if(plan.handoff)commitPlan(false);if(asset){pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);}set(result.uncertain?'uncertain':'failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
           else if(plan.handoff)commitPlan(false);
-          else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
+          else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
-        }catch{if(plan.handoff)commitPlan(false);else if(plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
+        }catch{utilities.task(m.id,'delivery',started,'uncertain',asset?'attachment':'text');if(plan.handoff)commitPlan(false);else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
   // Only first-contact greetings or bare images may wait briefly. Explicit
@@ -819,7 +824,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const stops=pendingPhones(db,waiting,true),held=waiting.filter(phone=>!stops.has(phone));
         const m=statement(db,"SELECT rowid AS seq,* FROM messages WHERE state='pending' AND phone NOT IN (?,?,?) AND phone NOT IN (SELECT value FROM json_each(?)) ORDER BY received,rowid LIMIT 1").get(...excluded,JSON.stringify(held));
         if(!m)break;
-        let task;
+        let task;const started=performance.now();
+        const logReception=()=>{try{if(closed)return;const state=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;if(state&&state!=='pending')utilities.task(m.id,'reception',started,state);}catch{}};
         try{if(groupPreamble(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
@@ -831,8 +837,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           void task.catch(()=>{
             const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
             if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);update.run('uncertain','','','','发送状态处理异常',m.id);onChange();}else if(prior==='pending'){update.run('failed','','','','接待处理异常',m.id);onChange();}
-          }).finally(()=>{active.delete(m.phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}).catch(()=>console.error('AutoMsg reception completion failed'));
-        }
+          }).finally(()=>{logReception();active.delete(m.phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}).catch(()=>console.error('AutoMsg reception completion failed'));
+        }else logReception();
       }
     }finally{running=false;armBurst();finish();}
   }

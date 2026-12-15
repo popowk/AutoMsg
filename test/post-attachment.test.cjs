@@ -32,3 +32,16 @@ test('failed or missing catalogue preserves sales fields and hands off without r
   s.media.remove(doc.id);await push(third,'Buy NVR 5 pcs');assert.equal(calls.length,2);assert.equal(s.contactRow(third).paused,1);assert.match(s.contactRow(third).fields,/5/);assert.equal(s.conversation(third).inbound[0].state,'failed');
  }finally{s.close();}
 });
+
+
+test('standalone attachment errors pause reception and ambiguous HTTP responses cannot trigger another automatic send',async()=>{
+ let clock=1800000000000;const phone='254712345678',rules=[],calls=[];let status=503;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async url=>{calls.push(url);return url.endsWith('/media')?Response.json({id:'file'}):new Response('{}',{status});}});
+ const push=async(id,text)=>{s.enqueue([{id,from:phone,name:'A',text,timestamp:clock}]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{const doc=s.media.add('Catalog.pdf','application/pdf',Buffer.from('%PDF-1.4'));rules.push({id:'cat',intent:'Catalog',mode:'contains',priority:1,keywords:['catalog'],reply:'Catalog',mediaId:doc.id});
+ await push('first','catalog');assert.equal(s.conversation(phone).inbound[0].state,'uncertain');assert.equal(s.contactRow(phone).paused,1);assert.equal(calls.length,2);
+ await push('again','catalog');assert.equal(calls.length,2);
+ const manual=await s.manualReply(phone,'Catalog','abcdef0123456789',doc.id);assert.equal(manual.state,'uncertain');assert.equal(calls.length,4);assert.equal((await s.manualReply(phone,'Catalog','abcdef0123456789',doc.id)).state,'uncertain');assert.equal(calls.length,4);
+ s.pause(phone,false);status=403;await push('cooldown','catalog');assert.equal(s.conversation(phone).inbound.find(m=>m.id==='cooldown').state,'cooldown');assert.equal(calls.length,4);clock+=61000;await push('reject','catalog');assert.equal(s.conversation(phone).inbound.find(m=>m.id==='reject').state,'failed');assert.equal(s.contactRow(phone).paused,1);
+ }finally{s.close();}
+});

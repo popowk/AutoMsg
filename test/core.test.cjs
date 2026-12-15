@@ -35,7 +35,7 @@ test('shared account routes preserve unauthenticated, unselected and selected be
  const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  assert.equal((await request('quick')).status,401);
  await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
- for(const [route,value] of Object.entries({backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}}))assert.deepEqual(await (await request(route)).json(),value,route);
+ for(const [route,value] of Object.entries({backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}}))assert.deepEqual(await (await request(route)).json(),value,route);
  for(const route of ['read','profile','quick','log-settings','log-clear','backup-delete','backup-restore','backup'])assert.equal((await request(route,{})).status,400,route);
  const created=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});
  assert.equal(created.status,200);const q='?account=12345';
