@@ -266,3 +266,6 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .cloud-health-meter progress{width:48px;height:6px;accent-color:var(--accent);vertical-align:middle}
 .cloud-health-meter[data-high=true] progress{accent-color:var(--danger)}
 @media(max-width:760px){[data-settings-page=recognition],#recognition-form>.recognition-grid{grid-template-columns:minmax(0,1fr)}}
+
+#contacts .entry .contact-meta>.pending-manual{color:var(--danger)}
+#dashboard .customer-filters>label.toggle{min-width:0;white-space:nowrap;font-size:12px}
