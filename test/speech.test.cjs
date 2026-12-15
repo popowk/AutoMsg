@@ -208,3 +208,40 @@ test('Cloudflare native Whisper uses JSON base64, strict endpoint matching and n
  await assert.rejects(transcribe(settings,audio,async()=>Response.json({success:false,result:{text:'bad'}})),/响应格式/);
  assert.equal((await testSpeech(settings,async()=>Response.json({success:true,result:{text:''}}))).ok,true);
 });
+
+test('Cloudflare Whisper accepts explicit Bengali, Nepali and Gujarati hints and returns detected language confidence',async()=>{
+ const {transcribe}=require('../src/speech.cjs');
+ for(const language of ['bn','ne','gu']){
+  let metadata;
+  const value=await transcribe({...cfg,url:'https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/run/@cf/openai/whisper-large-v3-turbo',model:'@cf/openai/whisper-large-v3-turbo',language},audio,async(url,opts)=>{
+   const payload=JSON.parse(opts.body);assert.equal(payload.language,language);assert.equal(payload.task,'transcribe');assert.match(payload.initial_prompt,/JOVISION/);
+   return Response.json({success:true,result:{text:'নমস্কার',transcription_info:{language,language_probability:0.91,duration:4.2}}});
+  },{onMetadata:value=>{metadata=value;}});
+  assert.equal(value,'নমস্কার');assert.deepEqual(metadata,{language,confidence:0.91});
+ }
+});
+test('language settings default to auto, validate supported hints and pass language to compatible endpoints',async()=>{
+ assert.equal(validateSpeech(cfg).language,'auto');
+ for(const language of ['bn','ne','gu','en','hi','ur','ar','fr','es','pt'])assert.equal(validateSpeech({...cfg,language}).language,language);
+ assert.throws(()=>validateSpeech({...cfg,language:'not-a-language'}),/语言设置无效/);
+ assert.equal(publicSpeech({...cfg,language:'bn'}).language,'bn');
+ await transcribe({...cfg,language:'ne'},audio,async(url,opts)=>{
+  assert.equal(opts.body.get('language'),'ne');return Response.json({text:'नमस्ते'});
+ });
+});
+test('manual re-transcription updates only the selected voice transcript and never replays replies or webhooks',async()=>{
+ let requests=0;const speech={...cfg,language:'gu'};
+ const {s,calls}=setup({speech:()=>speech,notify:true,recognitionResponse:()=>{
+  requests++;return Response.json({text:requests===1?'Price list':'Corrected Gujarati transcript'});
+ }});
+ try{
+  s.enqueue([message]);await settle(s);
+  const before=s.conversation(phone).inbound[0];assert.equal(before.body,'Price list');assert.equal(before.state,'sent');
+  const replyCount=calls.replies.length,noticeCount=calls.notifications.length;
+  assert.equal(replyCount,1);assert.equal(noticeCount,1);
+  assert.deepEqual(await s.retranscribeVoice(phone,message.id),{ok:true});
+  const after=s.conversation(phone).inbound[0];assert.equal(after.body,'Corrected Gujarati transcript');assert.equal(after.state,'sent');
+  assert.equal(after.translation,'');assert.equal(after.translation_state,'');
+  assert.equal(calls.replies.length,replyCount);assert.equal(calls.notifications.length,noticeCount);assert.equal(calls.recognition,2);
+ }finally{s.close();}
+});
