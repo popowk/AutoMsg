@@ -267,7 +267,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(getTranslation()?.enabled&&m.body){await waitForNotificationTranslation(m.id,deadline);if(closed||isDraining())break;const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         mark('sending');const started=performance.now();
-        try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName()},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
+        try{await sendNotification(settings,{...m,...translated,account,accountName:getAccountName(),dispatchAt:now()},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
