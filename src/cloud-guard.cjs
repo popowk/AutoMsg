@@ -27,7 +27,7 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
   if(n>0)requestCounts.set(kind,{day:new Date(now()+8*3600000).toISOString().slice(0,10),count:used+n});
   recordUsage(kind,delta);
  }
- function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,...(kind==='intent'?{budget:{used:requestsToday(kind),limit:s?.dailyRequests??1000}}:{}),state:!s?.enabled?'disabled':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
+ function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,...(kind==='intent'?{budget:{used:requestsToday(kind),limit:s?.dailyRequests??1000}}:{}),state:!s?.enabled?'disabled':kind==='intent'&&requestsToday(kind)>=(s?.dailyRequests??1000)?'budget_exhausted':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
  function recordUsage(kind,delta,at=now()){try{ledger?.record(kind,delta,at);}catch{}}
  async function run(kind,s,task,{probe=false}={}){
   const key=fingerprint(kind,s);
@@ -52,6 +52,7 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
    if(entries.get(key)===e&&(recovery||!e.until)){e.until=0;e.reason='';e.failures=0;}
    return result;
   }catch(error){
+   if(error?.budget)throw error;
    c.failed++;recordUsage(kind,{failed:1},startedAt);
    if(entries.get(key)===e){
     const code=error?.status,transient=error?.transient===true||[500,502,503,504].includes(code);
