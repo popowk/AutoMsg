@@ -392,9 +392,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/speech'){
         const next=validateSpeech(await body(req),config.speech||{});save({...config,speech:next});return ok(publicSpeech(next));
       }
+      if(method==='GET'&&route==='/api/account-alerts')return ok({items:accounts.accountAlertRows()});
       if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification-test'){
-        const notification=validateNotification({...await body(req),enabled:true},config.notification);try{await sendNotification(notification,{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:Date.now()});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
+        const input=await body(req),notification=validateNotification({...input,enabled:true},config.notification),clock=Date.now();try{await sendNotification(notification,input.accountTest===true?{test:true,event:'whatsapp.account.abnormal',id:crypto.randomUUID(),account:'test',accountName:'测试账号',accountKind:'native',state:'RECONNECTING',received:clock,since:clock-90000}:{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:clock});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
       }
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});notificationLinks.clear();return ok({ok:true});
