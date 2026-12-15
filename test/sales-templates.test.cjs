@@ -65,3 +65,11 @@ test('quick sales handles explicit OEM, design licensing and password requests w
  assert.equal(updateQuickSales(custom),custom);
  assert.equal(updateQuickSales(rules),rules);
 });
+
+test('one purchase alias is not counted multiple times and explicit negation is respected',()=>{
+ const matcher=compileRules(validateRules([{...legacy('Purchase',[]),keywords:['buy','purchase']}]));
+ const result=matcher.decide('采购',clock);
+ assert.equal(result.match.intent,'Purchase');assert.equal(result.evidence.length,1);
+ assert.equal(matcher.decide('不采购整板',clock).match,null);
+ assert.equal(matcher.decide('I do not purchase',clock).match,null);
+});
