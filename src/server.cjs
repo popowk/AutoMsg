@@ -303,6 +303,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
         try{return ok(await testSpeech(settings));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
       }
+      if(method==='POST'&&route==='/api/translation-retry'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {phone,id}=await body(req);
+        if(typeof phone!=='string'||!phone||phone.length>256||typeof id!=='string'||!id||id.length>256)return json(res,400,{error:'无效消息'});
+        try{return ok(await service().retryTranslation(phone,id));}
+        catch(e){return json(res,400,{error:['服务正在关闭或更新','请先启用消息翻译','仅支持重新翻译启用后的新消息','翻译处理中，请稍后重试','该消息不能重新翻译','重新翻译失败，请检查翻译服务'].includes(e.message)?e.message:'重新翻译失败'});}
+      }
       if(method==='POST'&&route==='/api/speech-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
         const {phone,id}=await body(req);if(typeof phone!=='string'||typeof id!=='string'||!id||id.length>256)return json(res,400,{error:'无效消息'});
