@@ -232,3 +232,25 @@ test('new live LID outgoing event without a phone field uses the stored verified
   assert.equal(s.conversation(phone).customer.takeover_reason,'device');
  }finally{s.close();}
 });
+
+test('password recovery matches Support but a competing device reply safely suppresses automatic sending',async()=>{
+ let clock=1800000000000,ready=false;const phone='233555000001',calls=[];
+ const settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>ready,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}};
+ const support='Please contact our technical support team on WhatsApp.';
+ const rules=[{id:'support',intent:'Support',priority:10,mode:'contains',keywords:['support','password','reset'],reply:support}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>rules});
+ const request='Dear technical support, I forgot my XVR password. Please help.';
+ try{
+  s.enqueue([{id:'support-in',from:phone,name:'Customer',text:request,timestamp:clock}]);
+  clock+=4000;s.enqueue([{id:'away-other-device',from:phone,name:'Customer',text:"I'm not available at the moment.",timestamp:clock,outgoing:true}]);
+  ready=true;s.recover();
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  const m=s.conversation(phone).inbound.find(x=>x.id==='support-in');
+  assert.equal(m.intent,'Support');assert.equal(m.state,'paused');assert.equal(m.reply,'');assert.match(m.error,/其他设备/);assert.equal(JSON.parse(m.decision_trace).intent,'Support');
+  assert.equal(calls.length,0);
+  s.pause(phone,false);clock+=1000;
+  s.enqueue([{id:'support-next',from:phone,name:'Customer',text:request,timestamp:clock}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls,[support]);
+ }finally{s.close();}
+});
