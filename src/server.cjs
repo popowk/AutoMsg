@@ -289,6 +289,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/vision'){
         const next=validateVision(await body(req),config.vision||{});save({...config,vision:next});return ok(publicVision(next));
       }
+      if(method==='GET'&&route==='/api/cloud-health')return ok({speech:sharedCloudGuard.summary('speech',config.speech),translation:sharedCloudGuard.summary('translation',config.translation)});
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
       if(method==='POST'&&route==='/api/translation'){
         try{
