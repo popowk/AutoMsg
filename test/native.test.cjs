@@ -311,3 +311,44 @@ test('repeated simulated offline and address recovery cycles retain only one liv
   engine.stop('12345');assert.equal(opened,ended);assert.equal(transportClosed,opened);assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('cold offline start defers all initialization and resumes promptly with the configured proxy',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cold-offline-')),timers=new Map(),sockets=[];
+ let address='',clock=1800000000000,seq=0,loads=0,transports=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:options=>{const ev=new EventEmitter();sockets.push({ev,options});return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>{loads++;return lib;},networkInterfaces:()=>address?{eth:[{family:4,address,internal:false}]}:{},network:async()=>{transports++;return {agent:{proxy:true},dispatcher:{},close(){}};},onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ const fire=async delay=>{assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;timers.delete(id);assert.equal(t.delay,delay);clock+=delay;t.fn();await new Promise(r=>setImmediate(r));};
+ try{
+  await engine.action('12345','start');assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(loads,0);assert.equal(transports,0);
+  await fire(5000);assert.equal(loads,0);assert.equal(transports,0);
+  address='10.0.0.2';engine.checkNetwork();await fire(1000);assert.equal(loads,1);assert.equal(transports,1);
+  sockets[0].ev.emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);assert.equal(sockets[0].options.agent.proxy,true);
+  assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('address change during async proxy initialization discards stale transport before socket creation',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-start-network-')),timers=new Map(),sockets=[];
+ let address='10.0.0.1',seq=0,release,closed=0,attempt=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>({eth:[{family:4,address,internal:false}]}),network:()=>{attempt++;const transport={agent:{},dispatcher:{},close(){closed++;}};return attempt===1?new Promise(r=>{release=()=>r(transport);}):transport;},onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  const starting=engine.start('12345');await new Promise(r=>setImmediate(r));assert.equal(typeof release,'function');
+  address='10.0.0.2';engine.checkNetwork();release();await starting;
+  assert.equal(sockets.length,0);assert.equal(closed,1);assert.equal(engine.status('12345').state,'RECONNECTING');
+  const [id,t]=timers.entries().next().value;timers.delete(id);assert.equal(t.delay,1000);t.fn();await new Promise(r=>setImmediate(r));
+  assert.equal(sockets.length,1);sockets[0].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('network change before socket open never marks a stale connection ready',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-stale-open-')),timers=new Map(),sockets=[];
+ let address='10.0.0.1',seq=0,ended=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){ended++;}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>({eth:[{family:4,address,internal:false}]}),onMessage:()=>{},schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await engine.start('12345');address='10.0.0.2';sockets[0].emit('connection.update',{connection:'open'});
+  assert.equal(engine.status('12345').ok,false);assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(ended,1);
+  assert.equal(timers.size,1);const [id,t]=timers.entries().next().value;timers.delete(id);assert.equal(t.delay,1000);t.fn();await new Promise(r=>setImmediate(r));
+  sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});

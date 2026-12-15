@@ -55,13 +55,20 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  async function start(id,reset=false,retrying=!reset){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
-  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const key=networkKey();if(key!==null){s.networkKey=key;s.networkLost=key==='[]';}const epoch=++s.epoch;s.state='STARTING';s.qr='';s.historySync={batches:0,received:0,lastAt:0,latest:false};s.busy++;onChange(id);
+  if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const key=networkKey();if(key!==null){s.networkKey=key;s.networkLost=key==='[]';}const epoch=++s.epoch;s.qr='';s.historySync={batches:0,received:0,lastAt:0,latest:false};
+  // Cold starts while offline must not allocate an auth/socket/proxy stack.
+  if(key==='[]'){s.state='RECONNECTING';reconnect(id,s,epoch,5000);onChange(id);return;}
+  s.state='STARTING';s.busy++;onChange(id);
   try{
    const lib=await load(),folder=dir(id);if(closed||s.epoch!==epoch)return;
    fs.mkdirSync(folder,{recursive:true,mode:0o700});s.lib=lib;
    const {state,saveCreds}=vault?createAuthStore(folder,lib,vault):await lib.useMultiFileAuthState(folder);if(closed||s.epoch!==epoch)return;
    const make=typeof lib.makeWASocket==='function'?lib.makeWASocket:lib.default;if(typeof make!=='function')throw Error('扫码引擎接口不兼容');
    const transport=await network(id);if(closed||s.epoch!==epoch){try{transport?.close();}catch{}return;}s.transport=transport;if(transport?.closed)throw Error('代理连接已关闭');
+   // Network may change during async authentication or proxy initialization.
+   const currentKey=networkKey();if(currentKey!==null&&(currentKey==='[]'||s.networkLost||s.networkKey!==null&&currentKey!==s.networkKey)){
+    stop(id);s.networkKey=currentKey;s.networkLost=currentKey==='[]';s.attempts=0;s.state='RECONNECTING';reconnect(id,s,s.epoch,s.networkLost?5000:1000);onChange(id);return;
+   }
    // Baileys on Node uses node:http/https for outgoing media. That API
    // requires a Node Agent (addRequest), not an Undici Dispatcher (dispatch).
    // Keep the Dispatcher separately for fetch-based download operations.
@@ -106,7 +113,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    socket.ev.on('connection.update',u=>{
     if(closed||s.epoch!==epoch)return;
     if(u.qr){clearHandshake(s);s.qr=u.qr;s.state='SCAN_QR_CODE';}
-    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;s.networkLost=false;cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=historyGraceMs>0&&!s.historySync.latest;if(s.historyWaiting){s.historyTimer=schedule(finishHistoryWait,Math.min(10000,historyGraceMs));s.historyTimer?.unref?.();}try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
+    if(u.connection==='open'){clearHandshake(s);s.qr='';s.state='WORKING';s.openedAt=now();s.attempts=0;const liveKey=networkKey();if(liveKey!==null&&(liveKey==='[]'||s.networkLost||s.networkKey!==null&&liveKey!==s.networkKey)){s.networkLost=true;checkNetwork();if(!current())return;}else if(liveKey!==null){s.networkKey=liveKey;s.networkLost=false;}cancel(s.historyTimer);s.historyTimer=null;s.historyWaiting=historyGraceMs>0&&!s.historySync.latest;if(s.historyWaiting){s.historyTimer=schedule(finishHistoryWait,Math.min(10000,historyGraceMs));s.historyTimer?.unref?.();}try{void resolveNumbers(unknownPhones(id)).catch(()=>{});}catch{}}
     if(u.connection==='close'){
       s.socket=null;s.qr='';release(s);const retryEpoch=++s.epoch,code=u.lastDisconnect?.error?.output?.statusCode;
       const isReason=(name,fallback)=>code===fallback||(code!==undefined&&code===lib.DisconnectReason?.[name]);
@@ -170,7 +177,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   if(closed)return;
   const key=networkKey();if(key===null)return;
   for(const [id,s] of sessions){
-   if(!['WORKING','RECONNECTING'].includes(s.state))continue;
+   if(!['WORKING','RECONNECTING','STARTING'].includes(s.state))continue;
    if(key==='[]'){if(!s.networkLost){s.networkLost=true;onChange(id);}continue;}
    if(s.networkKey===null&&!s.networkLost){s.networkKey=key;continue;}
    if(!s.networkLost&&s.networkKey===key)continue;
@@ -181,7 +188,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
     continue;
    }
    s.networkKey=key;s.networkLost=false;s.attempts=0;
-   if(s.state==='WORKING'){stop(id);retry(id,s,s.epoch,515);onChange(id);}
+   if(s.state==='WORKING'||s.state==='STARTING'){stop(id);retry(id,s,s.epoch,515);onChange(id);}
    else if(s.timer&&s.nextRetryAt>now()+1000){reconnect(id,s,s.epoch,1000);onChange(id);}
   }
  }
