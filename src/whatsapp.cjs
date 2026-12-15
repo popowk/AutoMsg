@@ -412,14 +412,16 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
     avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
   }
-  function recognizeVoice(asset,s,speech,phone,id,{probe=false}={}){
+  async function recognizeVoice(asset,s,speech,phone,id,{probe=false}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
-    return withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
+    let metadata={language:'',confidence:null};
+    const text=await withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta)});
+      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
     },{probe}));
+    return {text,metadata};
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
   async function retryVoice(phone,id){
@@ -432,14 +434,32 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const text=await recognizeVoice(asset,s,speech,phone,id,{probe:true});
+      const recognized=await recognizeVoice(asset,s,speech,phone,id,{probe:true}),text=recognized.text;
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
-      const attachment=videoAsset(m.attachment)?JSON.stringify({...asset,speech:'recognized'}):m.attachment;
+      const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const result=statement(db,"UPDATE messages SET body=?,attachment=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,attachment,guided?m.state:'recognized',id,phone,m.state);
       if(!result.changes)throw Error('消息状态已变更');
       onChange();void ensureTranslation(id).catch(()=>{});return {ok:true};
     }catch{throw Error('重新识别失败，请检查识别服务或语音附件');}
     finally{active.delete(phone);if(!closed){void drain().catch(()=>{});void notify().catch(()=>{});}finish();}
+  }
+  async function retranscribeVoice(phone,id){
+    if(closed||isDraining())throw Error('服务正在关闭或更新');
+    const speech=getSpeech(),settings=getSettings();
+    if(!speech?.enabled||!settings||settings.archived)throw Error('请先启用语音识别');
+    const m=statement(db,'SELECT * FROM messages WHERE phone=? AND id=?').get(phone,id),asset=m?speechAsset(m.attachment,speech):null;
+    if(!m?.body?.trim()||!asset||m.state==='pending')throw Error('该消息不能重新识别');
+    if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
+    active.add(phone);
+    try{
+      const recognized=await recognizeVoice(asset,settings,speech,phone,id,{probe:true});
+      if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
+      const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
+      const changed=statement(db,"UPDATE messages SET body=?,attachment=?,translation='',translation_language='',translation_state='' WHERE id=? AND phone=? AND body=? AND state=?").run(recognized.text,attachment,id,phone,m.body,m.state);
+      if(!changed.changes)throw Error('消息状态已变更');
+      onChange();return {ok:true};
+    }catch(error){if(error?.message==='语音识别配置已变更'||error?.message==='服务正在关闭或更新')throw error;throw Error('重新识别失败，请检查识别服务、语言设置或语音附件');}
+    finally{active.delete(phone);finish();}
   }
   function recognizeVisual(m,s,source,vision,kind){
     const allowed=()=>!closed&&!isDraining()&&getVision()===vision&&getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
@@ -496,7 +516,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     return (async()=>{
       let text;
       try{
-        text=await recognizeVoice(asset,s,speech,m.phone,m.id);
+        const recognized=await recognizeVoice(asset,s,speech,m.phone,m.id);text=recognized.text;var speechRecognition=recognized.metadata;
       }catch(error){
         if(closed||isDraining())return;
         if(getSpeech()!==speech||getSettings()?.archived){update.run('disabled','','','','语音识别配置已变更，未自动回复',m.id);onChange();return;}
@@ -506,7 +526,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       }
       // Persist text and its reply eligibility together. A configuration
       // change must remain effective even if a hot update is draining.
-      const attachment=videoAsset(m.attachment)?JSON.stringify({...asset,speech:'recognized'}):m.attachment;
+      const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition});
       const settings=getSettings(),changed=getSpeech()!==speech||!settings||settings.archived;
       if(changed){
         statement(db,"UPDATE messages SET body=?,attachment=?,state='disabled',error=? WHERE id=? AND state='pending'").run(text,attachment,'语音识别配置已变更，未自动回复',m.id);
@@ -774,6 +794,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     finally{downloads--;finish();}
   }
   resumeTranslations();
-  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,retryTranslation,translateMessage,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
+  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,retryVoice,retranscribeVoice,retryTranslation,translateMessage,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed)onChange();},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};
