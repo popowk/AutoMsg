@@ -352,3 +352,37 @@ test('network change before socket open never marks a stale connection ready',as
   sockets[1].emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('long monitor gap reconnects existing accounts on unchanged IP with staggered retries and leaves stopped or pairing sessions alone',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-wake-')),timers=new Map(),sockets=[];
+ let clock=1800000000000,seq=0,ended=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){ended++;}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>({eth:[{family:4,address:'10.0.0.1',internal:false}]}),onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await engine.start('12345');sockets[0].emit('connection.update',{connection:'open'});
+  await engine.start('12346');sockets[1].emit('connection.update',{connection:'open'});
+  await engine.start('12347');sockets[2].emit('connection.update',{qr:'pair'});
+  await engine.start('12348');engine.stop('12348');
+  engine.checkNetwork();clock+=30000;engine.checkNetwork();assert.equal(timers.size,0);
+  clock+=3600000;engine.checkNetwork();
+  assert.equal(ended,3);assert.equal(engine.status('12345').ok,false);assert.equal(engine.status('12346').ok,false);
+  assert.equal(engine.status('12347').state,'SCAN_QR_CODE');assert.equal(engine.status('12348').state,'STOPPED');
+  assert.deepEqual([...timers.values()].map(t=>t.delay),[1000,1250]);
+  for(const [id,t] of [...timers]){timers.delete(id);clock+=t.delay;t.fn();await new Promise(r=>setImmediate(r));sockets.at(-1).emit('connection.update',{connection:'open'});}
+  assert.equal(engine.status('12345').ok,true);assert.equal(engine.status('12346').ok,true);assert.equal(timers.size,0);
+  engine.checkNetwork();assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('obsolete same-epoch retry callback cannot clear or duplicate the replacement timer',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-retry-owner-')),timers=new Map(),sockets=[];
+ let clock=1800000000000,seq=0,address='10.0.0.1';
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);return {ev,end(){}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>({eth:[{family:4,address,internal:false}]}),onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await engine.start('12345');sockets[0].emit('connection.update',{connection:'open'});sockets[0].emit('connection.update',{connection:'close'});
+  const stale=[...timers.values()][0].fn;address='10.0.0.2';engine.checkNetwork();assert.equal(timers.size,1);
+  stale();await new Promise(r=>setImmediate(r));assert.equal(sockets.length,1);assert.equal(timers.size,1);assert.equal(engine.status('12345').nextRetryAt,clock+1000);
+  const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();await new Promise(r=>setImmediate(r));assert.equal(sockets.length,2);sockets[1].emit('connection.update',{connection:'open'});assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
