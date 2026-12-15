@@ -263,3 +263,24 @@ test('reply delay belongs to each account and survives unrelated account edits',
   assert.deepEqual(accounts.find('67890').replyDelay,{min:8,max:12});
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('account monitoring reports a running gateway outage and recovery separately from inbound notifications',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-account-health-'));
+ let clock=1800000000000,state='WORKING',config={rules:[],accounts:[],notification:{enabled:true,format:'json',url:'https://example.test/alerts'}};
+ const events=[];
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,now:()=>clock,fetchImpl:async(url,opts)=>{
+  if(String(url)==='https://example.test/alerts'){events.push(JSON.parse(opts.body));return {ok:true};}
+  return {ok:true,json:async()=>({status:state,me:{id:'60123456789',pushName:'Sales'}})};
+ }});
+ const tick=async()=>{await accounts.monitorTick();for(let i=0;i<30&&!accounts.idle();i++)await new Promise(r=>setImmediate(r));};
+ try{
+  accounts.put({kind:'gateway',label:'Sales',port:3000,session:'default',key:'test',gatewaySecret:'1234567890123456',enabled:true});
+  const phone=config.accounts[0].phone;
+  await tick();assert.equal(events.length,0);
+  state='FAILED';clock+=30000;await tick();clock+=90000;await tick();
+  assert.equal(events.length,1);assert.equal(events[0].event,'whatsapp.account.abnormal');assert.equal(events[0].account_id,phone);assert.equal(events[0].account_name,'Sales');
+  state='WORKING';clock+=30000;await tick();assert.equal(events[1].event,'whatsapp.account.recovered');
+  await accounts.gatewayAction(phone,'stop','');state='FAILED';clock+=30000;await tick();clock+=120000;await tick();
+  assert.equal(events.length,2);assert.equal(accounts.accountAlertRows().length,2);
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
