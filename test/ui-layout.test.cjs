@@ -223,3 +223,11 @@ test('inbox keeps recent messages accessible on narrow screens and independent p
  assert.ok(css.includes('#contacts,#messages{flex:1;min-height:0;max-height:none;overflow:auto'));
  assert.ok(css.includes('#chat-history{flex:1;min-height:90px;max-height:none'));
 });
+
+
+test('compact inbox exposes reset, page counts and jump-to-latest while keeping reply controls reachable',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['customer-page-count','recent-page-count','clear-customer-filters','jump-latest-chat','reply-composer'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.ok(js.includes('function updateChatJump(history)'));assert.ok(js.includes("history.scrollTop=history.scrollHeight;updateChatJump(history)"));assert.ok(js.includes("clearTimeout(searchTimer);$('customer-search').value=''"));
+ assert.match(css,/\.recent-content\{display:grid;min-width:0/);assert.match(css,/\.chat-scroll-wrap\{flex:1;min-height:90px/);assert.match(css,/#reply-composer\{flex:none/);
+});
