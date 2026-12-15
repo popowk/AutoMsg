@@ -489,7 +489,7 @@ $('export-rules').onclick=()=>downloadJson('automsg-rules.json',{rules});
 $('import-rules').onclick=()=>$('rule-file').click();
 $('rule-file').onchange=action(async()=>{const current=snapshot(),file=$('rule-file').files[0];if(!file)return;try{if(file.size>1024*1024)throw Error('规则文件过大');const value=JSON.parse(await file.text());if(!isCurrent(current))return;const validated=await api('validate-rules',{rules:value.rules});if(!isCurrent(current))return;if(!confirm('替换当前编辑中的规则？保存后才生效。'))return;rules=validated.rules;localeEdit='';expandedStep=null;advancedRuleId='';advancedRuleOpen=false;dirty=true;render();}finally{$('rule-file').value='';}});
 let diagnosticsRequest=0;
-async function loadDiagnostics(){const current=snapshot(),request=++diagnosticsRequest,r=await api('diagnostics',undefined,{},current.account);if(!isCurrent(current)||request!==diagnosticsRequest)return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';}
+async function loadDiagnostics(){const current=snapshot(),request=++diagnosticsRequest,r=await api('diagnostics',undefined,{},current.account);if(!isCurrent(current)||request!==diagnosticsRequest)return;const box=$('diagnostics');box.replaceChildren();for(const row of r.rows){const el=document.createElement('p');el.textContent=beijingTime(row.time)+' · '+row.source+' · '+row.state+' · '+row.error;box.append(el);}if(!r.rows.length)box.textContent='暂无异常';const tasks=$('task-diagnostics');tasks.replaceChildren();const names={reception:'接待处理',intent:'智能意向识别',speech:'语音识别',vision:'画面识别',translation:'翻译',delivery:'发送回复',webhook:'Webhook'};for(const row of r.tasks||[]){const el=document.createElement('p');el.textContent=[beijingTime(row.time),names[row.stage]||row.stage,messageState(row.state),row.duration_ms+' ms',row.detail,'消息 '+row.event_id].filter(Boolean).join(' · ');tasks.append(el);}if(!tasks.childElementCount)tasks.textContent='暂无任务记录';}
 $('refresh-logs').onclick=action(loadDiagnostics);
 // Keep an outstanding request ID across transient browser/network failures and account switches.
 const manualRequests=new Map(),manualReviewed=new Map(),manualTerminal=new Map(),manualPendingIds=new Set(),manualStorageKey='automsg.pendingManualIds.v1';
@@ -869,7 +869,7 @@ $('quick-close').onclick=closeQuick;
 $('quick-dialog').oncancel=e=>{e.preventDefault();closeQuick();};
 let logSettingsRequest=0,logDraftRevision=0,logDirty=false;
 function resetLogSettings(){
- logSettingsRequest++;logDraftRevision++;logDirty=false;$('log-days').value='7';$('log-days').disabled=true;$('save-log-days').disabled=true;$('clear-logs').disabled=true;$('diagnostics').replaceChildren();$('diagnostics').textContent=account?'正在读取当前账号…':'请选择账号';
+ logSettingsRequest++;logDraftRevision++;logDirty=false;$('log-days').value='7';$('log-days').disabled=true;$('save-log-days').disabled=true;$('clear-logs').disabled=true;$('diagnostics').replaceChildren();$('diagnostics').textContent=account?'正在读取当前账号…':'请选择账号';$('task-diagnostics').replaceChildren();
 }
 async function loadLogSettings(){
  const current=snapshot(),request=++logSettingsRequest,draft=logDraftRevision,r=await api('log-settings',undefined,{},current.account);
