@@ -39,15 +39,15 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
    const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':settings.key};
    if(settings.region&&settings.region!=='global')headers['Ocp-Apim-Subscription-Region']=settings.region;
    response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
-  }catch(error){
+  }catch{
    if(attempt<1){await sleep(350);continue;}
-   throw Error('翻译服务暂不可用');
+   const error=Error('翻译服务暂不可用');error.transient=true;throw error;
   }
   if(!response.ok||!response.body){
    const status=response.status;const delay=retryDelay(response,attempt);
    await discardBody(response);
    if(attempt<1&&delay!==null&&[429,500,502,503,504].includes(status)){await sleep(delay);continue;}
-   const error=Error('翻译接口请求失败');error.status=status;throw error;
+   const error=Error('翻译接口请求失败');error.status=status;const raw=String(response.headers?.get('retry-after')||'').trim();const retry=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;error.retryAfterMs=Number.isFinite(retry)?Math.max(0,retry):0;throw error;
   }
   const data=JSON.parse((await readBounded(response.body,128*1024,'翻译响应过大')).toString('utf8'));
   const item=data?.[0],output=item?.translations?.find(x=>x.to==='zh-Hans')?.text;
@@ -56,10 +56,10 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
   return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
  }
 }
-async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true}={}){
+async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- return limiter.run(()=>requestTranslation(s,input,fetchImpl,allowed));
+ return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed),{probe}):requestTranslation(s,input,fetchImpl,allowed));
 }
 async function testTranslation(settings,fetchImpl=globalThis.fetch){
  const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl);

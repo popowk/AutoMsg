@@ -10,6 +10,7 @@ const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
 const {translate}=require('./translation.cjs');
+const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
@@ -43,7 +44,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
   const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map();let prefetchRunning=false,avatarTail=Promise.resolve();
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
@@ -142,7 +143,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     return n;
   }
   // Translation is display-only. Never rewrite body, intent, fields or reply.
-  function ensureTranslation(id){
+  function ensureTranslation(id,{probe=false}={}){
     if(translationFlight.has(id))return translationFlight.get(id);
     const cfg=getTranslation(),row=statement(db,'SELECT body,state,received,ingested_at,translation_state FROM messages WHERE id=?').get(id),enabledAt=Number(cfg?.enabledAt);
     if(closed||isDraining()||!cfg?.enabled||!Number.isSafeInteger(enabledAt)||enabledAt<=0||!row?.body?.trim()||row.received<enabledAt||row.ingested_at<enabledAt||!['','pending'].includes(row.translation_state))return Promise.resolve();
@@ -151,7 +152,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const task=(async()=>{
       let value=null;
       const allowed=()=>!closed&&!isDraining()&&getTranslation()===cfg&&cfg.enabled===true&&!getSettings()?.archived;
-      try{value=await translate(cfg,row.body,translationFetchImpl,{allowed});}catch{}
+      try{value=await translate(cfg,row.body,translationFetchImpl,{allowed,cloudGuard,probe});}catch{}
       if(closed||isDraining())return;
       const current=getTranslation(),stillCurrent=current===cfg&&current?.enabled===true&&!getSettings()?.archived;
       if(!stillCurrent)value=null;
@@ -170,7 +171,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(row.translation_state!=='failed')throw Error('该消息不能重新翻译');
     statement(db,"UPDATE messages SET translation_state='pending' WHERE phone=? AND id=? AND translation_state='failed'").run(phone,id);
     onChange();
-    await ensureTranslation(id);
+    await ensureTranslation(id,{probe:true});
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const result=statement(db,'SELECT translation_state FROM messages WHERE phone=? AND id=?').get(phone,id);
     if(!['translated','same_language'].includes(result?.translation_state))throw Error('重新翻译失败，请检查翻译服务');
@@ -393,14 +394,14 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
     avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
   }
-  function recognizeVoice(asset,s,speech,phone,id){
+  function recognizeVoice(asset,s,speech,phone,id,{probe=false}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
-    return withSpeechSlot(async()=>{
+    return withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
       return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed});
-    });
+    },{probe}));
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
   async function retryVoice(phone,id){
@@ -413,7 +414,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const text=await recognizeVoice(asset,s,speech,phone,id);
+      const text=await recognizeVoice(asset,s,speech,phone,id,{probe:true});
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const attachment=videoAsset(m.attachment)?JSON.stringify({...asset,speech:'recognized'}):m.attachment;
       const result=statement(db,"UPDATE messages SET body=?,attachment=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,attachment,guided?m.state:'recognized',id,phone,m.state);

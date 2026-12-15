@@ -166,3 +166,17 @@ test('slow Azure translations cannot block the webhook burst or cause duplicate 
   assert.match(payload({body:'Hello',translation_state:'pending'},'dingtalk').text.content,/正在处理/);
  }finally{for(const resolve of pending.values())resolve(Response.json([{translations:[{to:'zh-Hans',text:'你好'}]}]));s.close();}
 });
+
+test('queued Azure tasks recheck shared cooldown after the first authentication rejection',async()=>{
+ const {createCloudGuard}=require('../src/cloud-guard.cjs'),cloudGuard=createCloudGuard(),pending=[];
+ const jobs=Array.from({length:8},(_,i)=>translate(cfg,'Message '+i,async()=>new Promise(resolve=>pending.push(resolve)),{cloudGuard}));
+ const settled=Promise.allSettled(jobs);
+ for(let i=0;i<100&&pending.length<3;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(pending.length,3);
+ for(const resolve of pending)resolve(Response.json({}, {status:401}));
+ const results=await settled;
+ assert.ok(results.every(r=>r.status==='rejected'));
+ assert.equal(pending.length,3);
+ assert.equal(cloudGuard.summary('translation',cfg).started,3);
+ assert.equal(cloudGuard.summary('translation',cfg).blocked,5);
+});

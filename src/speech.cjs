@@ -48,7 +48,7 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
  const cloudflare=cloudflareSpeechUrl(s.url),headers=s.key?{Authorization:'Bearer '+s.key}:{};let body;
  if(cloudflare){headers['Content-Type']='application/json';body=JSON.stringify({audio:Buffer.from(asset.data).toString('base64'),task:'transcribe',vad_filter:true,condition_on_previous_text:false});}
  else{body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');}
- const res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(45000)});
+ let res;try{res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(45000)});}catch{const error=Error('语音识别服务暂不可用');error.transient=true;throw error;}
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
   await discardBody(res);
   const error=Error('语音识别服务请求失败');
