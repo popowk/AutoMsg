@@ -230,3 +230,10 @@ test('disabling and re-enabling translation clears stale pending voice messages 
   assert.equal(row('queued-voice').translation_state,'disabled');assert.deepEqual(calls,['Fresh request']);
  }finally{s.close();}
 });
+
+
+test('foreign transcript echoed by Azure is a failed translation even if mislabeled Chinese',async()=>{
+ const text='सलाम अलाकुम भाइ, आपना देर इकतु छापूर पॉइजन छिलो';
+ for(const language of ['hi','ne','bn','zh-Hans',''])await assert.rejects(translate(cfg,text,async()=>Response.json([{detectedLanguage:{language},translations:[{to:'zh-Hans',text}]}])),/未返回中文/);
+ assert.deepEqual(await translate(cfg,text,async()=>Response.json([{detectedLanguage:{language:'zh-Hans'},translations:[{to:'zh-Hans',text:'您好'}]}])),{text:'您好',language:'zh-Hans'});
+});

@@ -207,7 +207,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const row=statement(db,'SELECT body,translation_state FROM messages WHERE phone=? AND id=?').get(phone,id);
     if(!row?.body?.trim())throw Error('该消息没有可翻译的文字');
     if(translationFlight.has(id)||translationFlight.size>=120)throw Error('翻译处理中，请稍后重试');
-    if(!['','failed','disabled'].includes(row.translation_state))throw Error('该消息不能重新翻译');
+    if(!['','failed','disabled','same_language'].includes(row.translation_state))throw Error('该消息不能重新翻译');
     statement(db,"UPDATE messages SET translation_state='manual_pending' WHERE phone=? AND id=?").run(phone,id);
     onChange();await ensureTranslation(id,{manual:true,probe:true});
     if(closed||isDraining())throw Error('服务正在关闭或更新');
@@ -490,7 +490,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const changed=statement(db,"UPDATE messages SET body=?,attachment=?,translation='',translation_language='',translation_state='' WHERE id=? AND phone=? AND body=? AND state=?").run(recognized.text,attachment,id,phone,m.body,m.state);
       if(!changed.changes)throw Error('消息状态已变更');
-      onChange();return {ok:true};
+      onChange();void ensureTranslation(id).catch(()=>{});return {ok:true};
     }catch(error){if(error?.message==='语音识别配置已变更'||error?.message==='服务正在关闭或更新')throw error;throw Error('重新识别失败，请检查识别服务、语言设置或语音附件');}
     finally{active.delete(phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}
   }
