@@ -14,7 +14,7 @@ const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
-const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
+const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot,voiceLanguage}=require('./speech.cjs');
 const {classify:classifyIntent}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {number,lid}=require('./message-address.cjs');
@@ -445,19 +445,21 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
     avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
   }
-  async function recognizeVoice(asset,s,speech,phone,id,{probe=false}={}){
+  async function recognizeVoice(asset,s,speech,phone,id,{probe=false,languageOverride=''}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
+    const contact=statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone),region=country(contact?.phone_number||phone).region;
+    const hint=voiceLanguage(speech,region,languageOverride),recognitionSettings={...speech,language:hint};
     let metadata={language:'',confidence:null};
     const text=await withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
+      return transcribeWithRecovery(recognitionSettings,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
     },{probe}));
     return {text,metadata};
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
-  async function retryVoice(phone,id){
+  async function retryVoice(phone,id,languageOverride=''){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const speech=getSpeech(),s=getSettings();if(!speech?.enabled||!s||s.archived)throw Error('请先启用语音识别');
     const m=statement(db,'SELECT * FROM messages WHERE phone=? AND id=?').get(phone,id);
@@ -467,7 +469,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const recognized=await recognizeVoice(asset,s,speech,phone,id,{probe:true}),text=recognized.text;
+      const recognized=await recognizeVoice(asset,s,speech,phone,id,{probe:true,languageOverride}),text=recognized.text;
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const result=statement(db,"UPDATE messages SET body=?,attachment=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,attachment,guided?m.state:'recognized',id,phone,m.state);
@@ -476,7 +478,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }catch{throw Error('重新识别失败，请检查识别服务或语音附件');}
     finally{active.delete(phone);if(!closed){void drain().catch(()=>{});void notify().catch(()=>{});}finish();}
   }
-  async function retranscribeVoice(phone,id){
+  async function retranscribeVoice(phone,id,languageOverride=''){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const speech=getSpeech(),settings=getSettings();
     if(!speech?.enabled||!settings||settings.archived)throw Error('请先启用语音识别');
@@ -485,7 +487,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const recognized=await recognizeVoice(asset,settings,speech,phone,id,{probe:true});
+      const recognized=await recognizeVoice(asset,settings,speech,phone,id,{probe:true,languageOverride});
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const changed=statement(db,"UPDATE messages SET body=?,attachment=?,translation='',translation_language='',translation_state='' WHERE id=? AND phone=? AND body=? AND state=?").run(recognized.text,attachment,id,phone,m.body,m.state);
