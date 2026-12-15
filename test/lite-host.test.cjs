@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
-const {keyVault,claim,start}=require('../scripts/lite-host.cjs');
+const {keyVault,claim,start,requireNode26}=require('../scripts/lite-host.cjs');
 test('Lite vault authenticates ciphertext and rejects wrong keys',()=>{
  const vault=keyVault(crypto.randomBytes(32)),raw='credential-中文',bytes=vault.encrypt(raw);
  assert.equal(vault.decrypt(bytes),raw);assert.notDeepEqual(vault.encrypt(raw),bytes);
@@ -216,13 +216,20 @@ test('macOS menu bar displays only a transparent appearance-aware template glyph
  assert.doesNotMatch(source,/item\.button\?\.title = "AutoMsg"/);
 });
 
-test('native launchers resolve installed Node 24 or 26 directly and release archives omit bundled runtime',()=>{
+test('native launchers resolve installed Node 26 only and release archives omit bundled runtime',()=>{
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
  const mac=read('lite/macos/main.swift'),win=read('lite/windows/Program.cs'),mb=read('scripts/build-lite-mac.sh'),wb=read('scripts/build-lite-win.ps1');
- assert.match(mac,/func systemNode\(\)/);assert.match(mac,/\/opt\/homebrew\/opt\/node@24\/bin\/node/);assert.match(mac,/require\('node:sqlite'\)/);
- assert.match(win,/ProcessStartInfo\(SystemNode\(\)/);assert.match(win,/NVM_SYMLINK/);assert.ok(mac.includes("['24','26']"));assert.ok(win.includes("['24','26']"));assert.match(win,/require\('node:sqlite'\)/);
+ assert.match(mac,/func systemNode\(\)/);assert.match(mac,/\/opt\/homebrew\/opt\/node@26\/bin\/node/);assert.match(mac,/require\('node:sqlite'\)/);
+ assert.match(win,/ProcessStartInfo\(SystemNode\(\)/);assert.match(win,/NVM_SYMLINK/);for(const source of [mac,win]){assert.ok(source.includes("process.versions.node.split('.')[0]!=='26'"));assert.doesNotMatch(source,/node@24|v24\.|Node\.js 24|\['24','26'\]/);}assert.match(win,/require\('node:sqlite'\)/);
  assert.doesNotMatch(mac,/child\.executableURL = resources\.appendingPathComponent\("node"\)/);
  assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.doesNotMatch(wb,/Copy-Item \(Get-Command node\.exe\)/);
  assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(wb,/Unexpected bundled Node.js in ZIP/);
  assert.match(mac,/--node-version/);assert.match(win,/--verify-node-major/);
+});
+
+
+test('runtime guard accepts only Node.js 26 and the package declares the same requirement',()=>{
+ for(const v of ['26.0.0','26.9.12'])assert.doesNotThrow(()=>requireNode26(v));
+ for(const v of ['22.0.0','24.15.0','25.0.0','27.0.0','260.0.0',''])assert.throws(()=>requireNode26(v),/Node.js 26/);
+ assert.equal(require('../package.json').engines.node,'26.x');assert.equal(require('../package-lock.json').packages[''].engines.node,'26.x');
 });

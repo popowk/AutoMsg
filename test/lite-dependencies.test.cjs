@@ -18,6 +18,7 @@ test('dependency graph is independent of release number and sorted by package pa
 });
 test('stale, unsupported or incomplete locks are rejected',()=>{
  assert.throws(()=>liteManifest({...pkg,dependencies:{baileys:'7.2.1'}},lock),/does not match/);
+ assert.throws(()=>liteManifest({...pkg,engines:{node:'26.x'}},lock),/engines/);
  assert.throws(()=>liteManifest(pkg,{...lock,lockfileVersion:2}),/version 3/);
  assert.throws(()=>liteManifest(pkg,{lockfileVersion:3,packages:{}}),/version 3/);
 });

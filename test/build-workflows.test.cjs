@@ -48,3 +48,12 @@ test('publication permits verified ancestors but rejects rewritten history and o
  assert.ok(publish.includes('verify_main_ancestry\n          gh release edit "$tag" --draft=false'));
  assert.doesNotMatch(publish,/Superseded main commit; skip publication/);
 });
+
+
+test('CI builds and tests exactly once per native platform on Node.js 26',()=>{
+ const y=read('build.yml');assert.equal((y.match(/node-version: 26/g)||[]).length,4);
+ assert.doesNotMatch(y,/node-version: 24|node24-/);assert.equal((y.match(/- run: npm test/g)||[]).length,2);
+ const file=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+ assert.ok(file('scripts/build-lite-mac.sh').includes('--node-version | grep'));assert.ok(file('scripts/build-lite-win.ps1').includes('--verify-node-major 26'));
+ assert.ok(file('scripts/hot-package.cjs').includes("compatibility=['lite',26,"));
+});

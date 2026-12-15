@@ -60,7 +60,7 @@ static class Program
                 if (!Path.IsPathRooted(dir) || dir.Length < 3 || dir[1] != ':') continue;
                 string node = Path.GetFullPath(Path.Combine(dir, "node.exe"));
                 if (node.StartsWith(BasePath, StringComparison.OrdinalIgnoreCase) || !seen.Add(node) || !File.Exists(node)) continue;
-                var info = new ProcessStartInfo(node, "-e \"if(!['24','26'].includes(process.versions.node.split('.')[0])||process.arch!=='x64')process.exit(1);require('node:sqlite')\"") {
+                var info = new ProcessStartInfo(node, "-e \"if(process.versions.node.split('.')[0]!=='26'||process.arch!=='x64')process.exit(1);require('node:sqlite')\"") {
                     UseShellExecute = false, CreateNoWindow = true,
                     WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                     RedirectStandardOutput = true, RedirectStandardError = true
@@ -73,7 +73,7 @@ static class Program
                 }
             } catch {}
         }
-        throw new InvalidOperationException("未找到可用的 Node.js 24 或 26 (Windows x64)。请安装 Node.js 后重新打开 AutoMsg：https://nodejs.org/");
+        throw new InvalidOperationException("未找到可用的 Node.js 26 (Windows x64)。请安装 Node.js 26 后重新打开 AutoMsg：https://nodejs.org/");
     }
 
     internal static ProcessStartInfo HostInfo(string args) {
@@ -177,7 +177,7 @@ sealed class TrayContext : ApplicationContext
                 try { p.StandardInput.Close(); } catch {}
                 try { if (p.HasExited) { if (child == p) child = null; p.Dispose(); } } catch { if (child == p) child = null; p.Dispose(); }
             }
-            MessageBox.Show(error is InvalidOperationException && error.Message.StartsWith("未找到可用的 Node.js 24", StringComparison.Ordinal) ? error.Message : "无法启动 AutoMsg，请检查系统密钥及数据目录。", "AutoMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error is InvalidOperationException && error.Message.StartsWith("未找到可用的 Node.js 26", StringComparison.Ordinal) ? error.Message : "无法启动 AutoMsg，请检查系统密钥及数据目录。", "AutoMsg", MessageBoxButtons.OK, MessageBoxIcon.Error);
         } finally { if (key != null) Array.Clear(key, 0, key.Length); }
     }
 
