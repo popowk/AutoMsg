@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {createAuthStore}=require('./auth-store.cjs');
+const {createIngestSpool}=require('./ingest-spool.cjs');
 const {MAX,mediaLimit,readNativeAttachment,unwrapMessage}=require('./inbound-media.cjs');
 const {toJid,fromJid}=require('./message-address.cjs');
 const {phoneFromJid,nativeReferral}=require('./customer-attribution.cjs');
@@ -34,10 +35,25 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    return JSON.stringify([...new Set(usable.map(x=>x.name+'='+x.address))].sort());
   }catch{return null;}
  }
- function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,detachEvents:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,ingestQueue:[],ingestBytes:0,ingestRows:0,ingestFailures:0,ingestDropped:0,ingestLastFailure:0,historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
+ function get(id){if(!sessions.has(id))sessions.set(id,{state:'STOPPED',epoch:0,attempts:0,nextRetryAt:0,socket:null,timer:null,watchdog:null,handshake:null,historyTimer:null,historyWaiting:false,qr:'',busy:0,lib:null,transport:null,detachEvents:null,networkKey:null,networkLost:false,localIds:new Set(),openedAt:0,ingestQueue:[],ingestBytes:0,ingestRows:0,ingestFailures:0,ingestDropped:0,ingestLastFailure:0,ingestSpool:null,ingestStorage:'memory',historySync:{batches:0,received:0,lastAt:0,latest:false}});return sessions.get(id);}
  // Preserve the original order across short local database outages. Only
  // parsed rows are retained, capped per account; never retry outbound sends.
  function signalIngest(id){try{onChange(id);}catch{}}
+ function restoreIngest(id,s){
+  if(s.ingestSpool||!vault)return;
+  s.ingestSpool=createIngestSpool(dir(id),vault,id);
+  try{
+   const rows=s.ingestSpool.read();
+   s.ingestQueue=rows.map(rows=>({rows,bytes:Buffer.byteLength(JSON.stringify(rows))}));
+   s.ingestRows=s.ingestQueue.reduce((n,b)=>n+b.rows.length,0);s.ingestBytes=s.ingestQueue.reduce((n,b)=>n+b.bytes,0);
+   s.ingestStorage='durable';
+  }catch{s.ingestStorage='unreadable';console.error('AutoMsg encrypted ingestion cache unreadable; preserved');}
+ }
+ function persistIngest(s){
+  if(!s.ingestSpool||s.ingestStorage==='unreadable')return;
+  try{s.ingestSpool.write(s.ingestQueue.map(b=>b.rows));s.ingestStorage='durable';}
+  catch{s.ingestStorage='write_failed';}
+ }
  function ingest(id,s,rows){
   if(!rows.length)return true;
   if(!s.ingestQueue.length){
@@ -45,15 +61,17 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   }
   let bytes;try{bytes=Buffer.byteLength(JSON.stringify(rows));}catch{bytes=Infinity;}
   if(s.ingestRows+rows.length>400||s.ingestBytes+bytes>2*1024*1024){s.ingestDropped+=rows.length;signalIngest(id);return false;}
-  s.ingestQueue.push({rows,bytes});s.ingestRows+=rows.length;s.ingestBytes+=bytes;signalIngest(id);return false;
+  s.ingestQueue.push({rows,bytes});s.ingestRows+=rows.length;s.ingestBytes+=bytes;persistIngest(s);signalIngest(id);return false;
  }
  function retryIngest(id,s){
   // The monitor already runs periodically; no independent retry timers.
-  if(!s.ingestQueue.length||!['WORKING','RECONNECTING','STARTING'].includes(s.state))return;
+  if(!['WORKING','RECONNECTING','STARTING'].includes(s.state))return;
+  if(s.ingestStorage==='write_failed')persistIngest(s);
+  if(!s.ingestQueue.length)return;
   for(let i=0;i<2&&s.ingestQueue.length;i++){
    const batch=s.ingestQueue[0];
    try{onMessage(id,batch.rows);}catch{s.ingestFailures++;s.ingestLastFailure=now();signalIngest(id);return;}
-   s.ingestQueue.shift();s.ingestRows-=batch.rows.length;s.ingestBytes-=batch.bytes;
+   s.ingestQueue.shift();s.ingestRows-=batch.rows.length;s.ingestBytes-=batch.bytes;persistIngest(s);
   }
   signalIngest(id);
  }
@@ -77,6 +95,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
  async function start(id,reset=false,retrying=!reset){
   if(closed)throw Error('引擎已关闭');if(!load)throw Error('基础安装包未包含内置扫码引擎');
   const s=get(id);if(['WORKING','STARTING','SCAN_QR_CODE'].includes(s.state))return;if(s.busy)throw Error('扫码引擎正在处理请求');
+  restoreIngest(id,s);
   if(reset)s.attempts=0;cancel(s.timer);s.timer=null;s.nextRetryAt=0;const key=networkKey();if(key!==null){s.networkKey=key;s.networkLost=key==='[]';}const epoch=++s.epoch;s.qr='';s.historySync={batches:0,received:0,lastAt:0,latest:false};
   // Cold starts while offline must not allocate an auth/socket/proxy stack.
   if(key==='[]'){s.state='RECONNECTING';reconnect(id,s,epoch,5000);onChange(id);return;}
@@ -235,14 +254,13 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   else if(command==='stop'){if(s.busy)throw Error('扫码引擎正在处理请求');stop(id);}
   else if(command==='logout'){
    if(s.busy)throw Error('扫码引擎正在处理请求');if(!s.socket||s.state!=='WORKING')throw Error('请先连接后退出登录');
-   s.ingestQueue=[];s.ingestRows=0;s.ingestBytes=0;
    const socket=s.socket;s.epoch++;cancel(s.timer);s.timer=null;s.nextRetryAt=0;s.socket=null;s.qr='';s.state='STOPPED';s.busy++;onChange(id);
-   try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
+   try{await socket.logout();fs.rmSync(dir(id),{recursive:true,force:true});s.ingestQueue=[];s.ingestRows=0;s.ingestBytes=0;s.ingestSpool=null;s.ingestStorage='memory';}finally{try{socket.end(undefined);}catch{}release(s);s.busy--;}
   }else throw Error('操作无效');
   return {ok:true,status:200};
  }
  async function qr(id){const s=get(id);if(!s.qr||!s.lib?.qr)throw Error('二维码暂不可用');return s.lib.qr(s.qr);}
- function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,ingest:{pending:s.ingestRows,bytes:s.ingestBytes,failures:s.ingestFailures,dropped:s.ingestDropped,lastFailure:s.ingestLastFailure},historySync:{...s.historySync,waiting:s.historyWaiting}};}
+ function status(id){const s=sessions.get(id);if(!s)return {ok:false,state:'STOPPED',name:'',number:'',nextRetryAt:0};const invalid=s.state==='WORKING'&&(!s.socket||s.networkLost||s.transport?.closed===true);return {ok:s.state==='WORKING'&&!invalid,state:invalid?'RECONNECTING':s.state,name:s.socket?.user?.name||'',number:s.socket?.user?.id||'',nextRetryAt:s.nextRetryAt||0,ingest:{pending:s.ingestRows,bytes:s.ingestBytes,failures:s.ingestFailures,dropped:s.ingestDropped,lastFailure:s.ingestLastFailure,storage:s.ingestStorage},historySync:{...s.historySync,waiting:s.historyWaiting}};}
  async function send(id,phone,text,asset){
   const s=get(id),to=jid(phone);if(!to||s.state!=='WORKING'||s.networkLost||!s.socket||s.transport?.closed)throw Error('扫码账号未连接');
   let payload={text,linkPreview:null};if(asset){const data=Buffer.from(asset.data);payload=asset.kind==='image'?{image:data,caption:text,mimetype:asset.mime}:asset.kind==='video'?{video:data,caption:text,mimetype:asset.mime}:{document:data,mimetype:asset.mime,fileName:asset.name,caption:text};}

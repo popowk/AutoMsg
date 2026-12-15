@@ -1208,7 +1208,7 @@ async function loadRuntimeHealth(){
    row.append(title,element('span',[a.kind,a.state,a.expected?'监控中':'未启用监控','数据库 '+bytes(a.databaseBytes),'WAL '+bytes(a.walBytes)].join(' · '),'muted'));
    if(q){row.append(element('span','接待待处理 '+count(q.pending)+' · 翻译待处理 '+count(q.translations)+' · Webhook 1 '+count(q.webhook.primary.pending)+' 待发送 / '+count(q.webhook.primary.retry)+' 待重试 · Webhook 2 '+count(q.webhook.secondary.pending)+' / '+count(q.webhook.secondary.retry)));if(q.oldestPendingAgeMs!==null)row.append(element('small','最早积压 '+Math.floor(q.oldestPendingAgeMs/60000)+' 分钟'+(q.lastError?' · 最近异常 '+beijingTime(q.lastError):''),'muted'));}
    else row.append(element('small',a.diagnosticError?'队列读取异常':'未加载，队列未知','muted'));
-   if(a.sync?.history){const hist=a.sync.history,ingest=a.sync.ingest;row.append(element('small','历史同步 '+hist.batches+' 批 / '+hist.received+' 条 · '+(hist.latest?'已收到最新批次标记':hist.waiting?'等待同步':'未确认完整性'),'muted'));if(ingest)row.append(element('small','本地入库待重试 '+ingest.pending+' · 失败次数 '+ingest.failures+' · 超限未缓存 '+ingest.dropped,'muted'));}
+   if(a.sync?.history){const hist=a.sync.history,ingest=a.sync.ingest;row.append(element('small','历史同步 '+hist.batches+' 批 / '+hist.received+' 条 · '+(hist.latest?'已收到最新批次标记':hist.waiting?'等待同步':'未确认完整性'),'muted'));if(ingest)row.append(element('small','本地入库待重试 '+ingest.pending+' · 失败次数 '+ingest.failures+' · 超限未缓存 '+ingest.dropped+' · '+({durable:'加密恢复缓存',memory:'仅内存',unreadable:'恢复缓存损坏（保留原文件）',write_failed:'恢复缓存写入失败'}[ingest.storage]||'缓存状态未知'),'muted'));}
    rows.append(row);
   }
   if(!rows.childElementCount)rows.textContent='暂无账号';
