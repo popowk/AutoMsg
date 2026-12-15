@@ -523,7 +523,7 @@ async function readInbox(flight){
   const retained=new Set(nextRows);for(const row of list.children.length?[...list.children]:[])if(!retained.has(row))row.remove();let cursor=list.firstElementChild;for(const row of nextRows){if(row!==cursor)list.insertBefore(row,cursor);cursor=row.nextElementSibling;}
   if(focused){const target=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===focused);if(target&&document.activeElement!==target)target.focus({preventScroll:true});}list.scrollTop=scroll;const selected=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===selectedCustomer);if(selected&&(list.selectedPhone!==selectedCustomer)){selected.scrollIntoView?.({block:'nearest',inline:'nearest'});list.selectedPhone=selectedCustomer;}}
   const recentFingerprint=JSON.stringify([current,query.selected,rp,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;const root=$('messages'),scroll=root.recentPage===rp?root.scrollTop:0;root.recentPage=rp;const previous=new Map([...root.children].map(row=>[row.dataset.messageId,row])),rows=[];if(!selectedCustomer)for(const m of data.messages){const key=JSON.stringify(m),old=previous.get(m.id);if(old?.recentKey===key){rows.push(old);continue;}const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});row.dataset.messageId=m.id;row.recentKey=key;const head=element('div','','recent-message-head');const avatarKey=JSON.stringify([current,m.phone,m.number,m.display_name]),avatar=old?.avatarKey===avatarKey?old.querySelector('.customer-avatar')||avatarElement(m,current):avatarElement(m,current);row.avatarKey=avatarKey;head.append(element('strong',m.display_name||m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));if(m.unread)head.append(element('span','','recent-unread'));const body=m.translation||m.body||({voice_call:'语音来电',video_call:'视频来电',audio:'语音消息',video:'视频消息',image:'图片消息'}[m.message_kind])||(m.attachment?'收到附件':'非文本消息');const content=element('div','','recent-content');content.append(head,element('span',body,'recent-body'),element('small',[m.country,m.source==='ad'?'广告客户':m.source==='post'?'帖子来源':'',m.translation?'中文译文':'',messageState(m.state)].filter(Boolean).join(' · '),'recent-meta'));row.append(avatar,content);row.title=[m.number,adLabel(m),m.body].filter(Boolean).join(' · ');rows.push(row);}const keep=new Set(rows);for(const node of [...root.children])if(!keep.has(node))node.remove();let cursor=root.firstElementChild;for(const row of rows){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}root.scrollTop=scroll;}
-  if(selectedCustomer&&!$('conversation').inert)await loadConversation();
+  if(selectedCustomer&&!$('conversation').inert)await loadConversation('refresh');
 
 }
 function conversationDecision(raw){
@@ -581,6 +581,9 @@ async function loadConversation(older=false){
  const historyScope=JSON.stringify([current,revision,phone]);
  if(loadConversation.historyScope!==historyScope){loadConversation.historyScope=historyScope;loadConversation.historyState={cursors:[''],index:0,q:'',next:''};loadConversation.navigation=null;}
  const prior=loadConversation.historyState;
+ // Background refresh must not invalidate an in-flight user read or navigation.
+ // Coalesce overlapping refreshes and request one trailing refresh instead.
+ if(older==='refresh'&&loadConversation.reading?.scope===historyScope){loadConversation.reading.again=true;return;}
  if(loadConversation.navigation)return;
  let next={...prior,cursors:[...prior.cursors]},pageChanged=false;
  if(older===true){if(!prior.next)return;next.cursors=prior.cursors.slice(0,prior.index+1).concat(prior.next);next.index++;pageChanged=true;}
@@ -591,9 +594,10 @@ async function loadConversation(older=false){
  const stillCurrent=()=>request===conversationRequest&&revision===accountRevision&&current===account&&phone===selectedCustomer;
  const pending=[...manualPendingIds].join(','),nav=pageChanged?{}:null;
  if(nav)loadConversation.navigation=nav;
+ const reading={scope:historyScope,again:false};loadConversation.reading=reading;
  let data;
  try{data=await api('conversation',undefined,{phone,compact:'1',timeline:'1',...(next.cursors[next.index]?{cursor:next.cursors[next.index]}:{}),...(next.q?{q:next.q}:{}),...(pending?{pending}:{})},current);}
- finally{if(nav&&loadConversation.navigation===nav)loadConversation.navigation=null;}
+ finally{if(nav&&loadConversation.navigation===nav)loadConversation.navigation=null;if(loadConversation.reading===reading){loadConversation.reading=null;if(reading.again&&stillCurrent())scheduleRefresh();}}
  if(!stillCurrent())return;
  next.next=typeof data.nextCursor==='string'?data.nextCursor:'';loadConversation.historyState=next;
  const more=$('load-older-chat');if(more){more.hidden=!next.next;more.disabled=false;more.textContent='更早消息';more.onclick=action(()=>loadConversation(true));}
