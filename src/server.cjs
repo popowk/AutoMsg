@@ -296,7 +296,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/translation'){
         try{
           const previous=config.translation||{},next=activateTranslation(await body(req),previous);
-          save({...config,translation:next});return ok(publicTranslation(next));
+          save({...config,translation:next});accounts.refreshTranslations();return ok(publicTranslation(next));
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
