@@ -356,12 +356,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
-        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await cloudGuard.run('translation',next,()=>testTranslation(next,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('translation',delta)}),{probe:true}));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
+        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await cloudGuard.run('translation',next,()=>testTranslation(next,globalThis.fetch,{recordUsage:delta=>cloudGuard.reserveRequests('translation',next,delta)}),{probe:true}));}catch(e){return json(res,400,{error:e?.budget?e.message:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
         const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
-        try{return ok(await cloudGuard.run('speech',settings,()=>testSpeech(settings,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('speech',delta)}),{probe:true}));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
+        try{return ok(await cloudGuard.run('speech',settings,()=>testSpeech(settings,globalThis.fetch,{recordUsage:delta=>cloudGuard.reserveRequests('speech',settings,delta)}),{probe:true}));}catch(e){return json(res,400,{error:e?.budget?e.message:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
       }
       if(method==='POST'&&route==='/api/translation-message'){
         if(!account)return json(res,400,{error:'请先选择账号'});
