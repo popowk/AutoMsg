@@ -1,7 +1,7 @@
 'use strict';
 const {createHmac}=require('node:crypto');
 const {captionText,mediaKind}=require('./inbound-media.cjs');
-const {digits,country,referral}=require('./customer-attribution.cjs');
+const {digits,country,referral,displayCustomerName}=require('./customer-attribution.cjs');
 function dingURL(value){
  const u=new URL(value);
  if(u.protocol!=='https:'||u.hostname!=='oapi.dingtalk.com'||u.port||u.username||u.password||u.hash||u.pathname!=='/robot/send'||!u.searchParams.get('access_token'))throw Error('请输入钉钉群机器人 Webhook 地址');
@@ -48,7 +48,7 @@ function beijingTimestamp(value){
 function payload(message,format){
  const routing=String(message.phone||''),phone=digits(message.phone_number)||digits(routing)||(/^\d{5,30}$/.test(routing)?routing:''),info=country(phone),kind=messageType(message);
  let transcript=false;try{transcript=(typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment)?.speech==='recognized';}catch{}
- const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:message.name,customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:beijingTimestamp(message.received)};
+ const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:displayCustomerName(message),customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:beijingTimestamp(message.received)};
  // Keep the historical received_at field (platform event time) for existing consumers.
  // Local arrival and dispatch are distinct; dispatch is not a delivery receipt.
  const ingested=beijingTimestamp(message.ingested_at),dispatch=beijingTimestamp(message.dispatchAt);
