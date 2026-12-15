@@ -31,8 +31,9 @@ function retryDelay(response,attempt){
  return Math.max(150,delay);
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function requestTranslation(settings,text,fetchImpl){
+async function requestTranslation(settings,text,fetchImpl,allowed){
  for(let attempt=0;;attempt++){
+  if(!allowed())throw Error('翻译任务已取消');
   let response;
   try{
    const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':settings.key};
@@ -55,10 +56,10 @@ async function requestTranslation(settings,text,fetchImpl){
   return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
  }
 }
-async function translate(settings,text,fetchImpl=globalThis.fetch){
+async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- return limiter.run(()=>requestTranslation(s,input,fetchImpl));
+ return limiter.run(()=>requestTranslation(s,input,fetchImpl,allowed));
 }
 async function testTranslation(settings,fetchImpl=globalThis.fetch){
  const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl);
