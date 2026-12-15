@@ -691,9 +691,27 @@ $('translation-clear').onclick=action(async()=>{
  const form=$('translation-form');if(form.inert||!confirm('清除翻译配置并停用？'))return;const auth=authRevision;form.inert=true;
  try{const value=await globalApi('translation',{clear:true});if(auth===authRevision)renderTranslation(value);}finally{form.inert=false;}
 });
+let cloudHealthRequest=0;
+async function loadCloudHealth(){
+ const auth=authRevision,request=++cloudHealthRequest;
+ const value=await globalApi('cloud-health');
+ if(auth!==authRevision||request!==cloudHealthRequest)return;
+ const box=$('cloud-health');box.replaceChildren();
+ const labels={disabled:'未启用',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
+ const reasons={credentials:'密钥或权限错误',quota:'付费或额度问题',rate_limit:'接口限流',unavailable:'连续服务故障'};
+ for(const [kind,label] of [['speech','语音识别'],['translation','Azure 翻译']]){
+  const v=value[kind]||{},row=document.createElement('div');
+  row.append(element('strong',label+' · '+(labels[v.state]||'未知')));
+  row.append(element('p','今日任务 '+(v.started||0)+' · 成功 '+(v.succeeded||0)+' · 失败 '+(v.failed||0)+' · 暂停跳过 '+(v.blocked||0),'muted'));
+  if(v.state==='cooldown')row.append(element('p',(reasons[v.reason]||'服务异常')+' · '+beijingTime(v.retryAt)+' 后尝试恢复','muted'));
+  box.append(row);
+ }
+}
+$('cloud-health-refresh').onclick=action(loadCloudHealth);
 function settingsTab(name){
  for(const p of document.querySelectorAll('[data-settings-page]'))p.hidden=p.dataset.settingsPage!==name;
  for(const b of document.querySelectorAll('[data-settings-tab]'))b.setAttribute('aria-pressed',String(b.dataset.settingsTab===name));
+ if(name==='recognition'&&!$('dashboard').hidden)void loadCloudHealth().catch(()=>{});
 }
 for(const b of document.querySelectorAll('[data-settings-tab]'))b.onclick=()=>settingsTab(b.dataset.settingsTab);
 function tab(name){
@@ -702,7 +720,7 @@ function tab(name){
  for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));
  const active=document.querySelector('[data-tab][aria-pressed="true"]');if(active)$('page-title').textContent=active.textContent.trim();
- if(!$('dashboard').hidden){if(['inbox','overview'].includes(name))scheduleRefresh();for(const fn of ({settings:[loadLogSettings,loadDiagnostics,loadLan],media:[loadMedia]}[name]||[]))fn().catch(()=>{});}
+ if(!$('dashboard').hidden){if(['inbox','overview'].includes(name))scheduleRefresh();for(const fn of ({settings:[loadLogSettings,loadDiagnostics,loadLan,loadCloudHealth],media:[loadMedia]}[name]||[]))fn().catch(()=>{});}
  armPoll(name==='accounts'||name==='settings');
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
