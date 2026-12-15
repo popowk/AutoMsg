@@ -177,7 +177,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:purchaseRule.completionMediaId||'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
  }
  const cataloguePair=splitProductQuantity(message);
- if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},message);
+ if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
  // Ad entrants are sales leads, not automatically retail purchasers.
  // Honor explicit requests first. Only an unclear sales lead gets one
  // focused purchase/distributor question, not the full business menu.
