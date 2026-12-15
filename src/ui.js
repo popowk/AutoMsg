@@ -63,7 +63,7 @@ function putFields(schema,values){for(const [key,def] of Object.entries(schema))
 function downloadBlob(name,blob){const url=URL.createObjectURL(blob),a=element('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 const levelNames={normal:'普通',medium:'中意向',high:'高意向'};
 const accountFields={kind:'wa-kind',networkMode:'network-mode',proxyProfile:'network-profile',networkProxy:'network-url',port:['gateway-port','number'],session:'gateway-session',key:'gateway-key',gatewaySecret:'gateway-secret',autoReconnect:['gateway-auto','checked'],label:'wa-label',phone:'wa-phone',version:'wa-version',token:'wa-token',secret:'wa-secret',verifyToken:'wa-verify',enabled:['wa-enabled','checked']};
-const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked']};
+const noticeFields={url:'notify-url',format:'notify-format',secret:'notify-secret',clearSecret:['notify-clear-secret','checked'],enabled:['notify-enabled','checked'],loginLink:['notify-login-link','checked']};
 let selectedRuleId='',expandedStep=null,ruleWritePending=false,localeEdit='';
 const replyLanguages=[['en','English'],['zh','中文'],['ms','Bahasa Melayu'],['id','Bahasa Indonesia'],['vi','Tiếng Việt'],['es','Español'],['fr','Français'],['pt','Português'],['ar','العربية'],['bn','বাংলা'],['ne','नेपाली']];
 const modeNames={contains:'任一关键词',all:'全部关键词',exact:'完全匹配',welcome:'目录欢迎语',fallback:'默认回复'};
@@ -757,20 +757,17 @@ async function loadCloudHealth(){
  const box=$('cloud-health');box.replaceChildren();
  const labels={disabled:'未启用',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
  const reasons={credentials:'密钥或权限错误',quota:'付费或额度问题',rate_limit:'接口限流',unavailable:'连续服务故障'};
- for(const [kind,label] of [['speech','语音识别'],['translation','Azure 翻译'],['intent','BGE-M3 意向识别']]){
-  const v=value[kind]||{},row=document.createElement('div');
-  row.append(element('strong',label+' · '+(labels[v.state]||'未知')));
-  const today=v.usage?.today||v,month=v.usage?.monthly||{};
-  row.append(element('p','今日任务 '+(today.started||0)+' · 成功 '+(today.succeeded||0)+' · 失败 '+(today.failed||0)+' · 暂停跳过 '+(today.blocked||0),'muted'));
-  if(v.usage){
-   const number=n=>Number(n||0).toLocaleString('zh-CN');
-   const minutes=n=>(Number(n||0)/60000).toFixed(1);
-   row.append(element('p',kind!=='speech'?'今日提交 '+number(today.characters)+' 字符 · 本月 '+number(month.characters)+' 字符':'今日已知音频 '+minutes(today.audioMs)+' 分钟 · 本月 '+minutes(month.audioMs)+' 分钟','muted'));
-   row.append(element('p','今日接口请求 '+number(today.requests)+' · 本月 '+number(month.requests)+(kind==='speech'?' · 本月未返回时长 '+number(month.unknownDuration)+' 次':''),'muted'));
-   if(!v.usage.storageHealthy)row.append(element('p','本地统计保存异常，当前数据可能不完整','muted'));
-  }
-  if(v.state==='cooldown')row.append(element('p',(reasons[v.reason]||'服务异常')+' · '+beijingTime(v.retryAt)+' 后尝试恢复','muted'));
-  box.append(row);
+ for(const [kind,label] of [['speech','语音'],['translation','翻译'],['intent','意向']]){
+  const v=value[kind]||{},today=v.usage?.today||v,month=v.usage?.monthly||{},row=element('div','','cloud-health-item');
+  const unit=kind==='speech'?'分钟':'字符',amount=n=>kind==='speech'?(Number(n||0)/60000).toFixed(1):Number(n||0).toLocaleString('zh-CN');
+  const day=kind==='speech'?today.audioMs:today.characters,total=kind==='speech'?month.audioMs:month.characters;
+  const status=labels[v.state]||'未知',name=element('strong',label),state=element('span',status,'cloud-health-state');
+  state.dataset.state=v.state||'unknown';row.append(name,state,element('span','日 '+amount(day)+' / 月 '+amount(total)+' '+unit,'cloud-health-usage'));
+  const detail=['本地统计，非计费额度','今日任务 '+(today.started||0)+' · 成功 '+(today.succeeded||0)+' · 失败 '+(today.failed||0)+' · 暂停 '+(today.blocked||0),'请求 日 '+(today.requests||0)+' / 月 '+(month.requests||0)];
+  if(kind==='speech')detail.push('本月未知时长 '+(month.unknownDuration||0)+' 次');
+  if(v.usage&&!v.usage.storageHealthy)detail.push('本地统计保存异常');
+  if(v.state==='cooldown')detail.push((reasons[v.reason]||'服务异常')+' · '+beijingTime(v.retryAt)+' 后恢复测试');
+  row.title=detail.join('；');box.append(row);
  }
 }
 $('cloud-health-refresh').onclick=action(loadCloudHealth);
@@ -1238,6 +1235,22 @@ $('migration-import').onclick=action(()=>withPortableWork(()=>importPortable(tru
 $('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
-action(async()=>{try{await init();}finally{startUpdateWatch();}})();
+async function consumeNotificationLink(){
+ const match=/^#chat=([a-f0-9]{64})$/.exec(location.hash);
+ if(!match)return null;
+ // Do not retain a bearer credential in address bar/history or send it as a query string.
+ history.replaceState(null,'',location.pathname+location.search);
+ try{return await globalApi('notification-login',{token:match[1]});}
+ catch{return {expired:true};}
+}
+action(async()=>{try{
+ const target=await consumeNotificationLink();
+ await init();
+ if(target?.expired){$('error').textContent='通知链接已失效，请正常登录并选择客户。';}
+ else if(target?.ok&&accountChoices.some(a=>a.phone===target.account&&!a.archived)){
+  if(account!==target.account)await choose(target.account);
+  if(account===target.account&&!accountLoadFailed){tab('inbox');await openConversation(target.phone);}
+ }
+}finally{startUpdateWatch();}})();
 
 
