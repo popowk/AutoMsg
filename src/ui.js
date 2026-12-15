@@ -661,7 +661,7 @@ function speechPreset(currentUrl,url,model){
 function chooseSpeechPreset(url,model){
  const preset=speechPreset($('speech-url').value,url,model);
  if(preset.clearDraftKey){$('speech-key').value='';$('speech-clear-key').checked=false;}
- $('speech-url').value=preset.url;$('speech-model').value=preset.model;
+ $('speech-url').value=preset.url;$('speech-model').value=preset.model;updateSpeechLanguageHint();
  showCloudflareSpeechAccount(preset.url,model===cloudflareSpeechModel);
  configChanged('speech');
  $('speech-status').textContent='已选择在线服务 · 填写密钥并测试后保存';
