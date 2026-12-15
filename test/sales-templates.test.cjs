@@ -27,3 +27,41 @@ test('one combined sales question then PDF, no company or country question and n
  const c=routeIntent(matcher,'catalog',opts);assert.equal(c.plan.mediaId,'');
  assert.equal(routeIntent(matcher,'Hello',opts).plan.mediaId,'');
 });
+
+test('quick sales handles explicit OEM, design licensing and password requests without asking redundant questions',()=>{
+ const {updateQuickSales,quickSalesReply,supportReplies}=require('../src/sales-templates.js');
+ const roles=[['Purchase',['buy','purchase','price','quotation']],['Distributor',['distributor','dealer','reseller']],['OEM/ODM',['OEM','ODM','private label','custom logo']],['Catalog',['catalog','brochure','datasheet']],['Support',['support','password','reset','warranty','broken']]];
+ const rules=validateRules(updateQuickSales(roles.map(([intent,keywords])=>({id:intent,intent,mode:'contains',priority:10,keywords,reply:intent==='Support'?supportReplies.en:'Old reply',steps:[],completionMediaId:intent==='Purchase'?doc:'',completion:'Old completion',handoff:true}))));
+ const matcher=compileRules(rules),opts={clock,account,first:true};
+ for(const [message,intent,lang] of [
+  ['Hello, I am looking for a professional CCTV manufacturer for long-term OEM/ODM cooperation. ONVIF support, custom logo and packaging. Please send factory prices, product catalog, MOQ and warranty terms.','OEM/ODM','en'],
+  ['Dear technical support,\nI have forgotten the password for my XVR recorder.\nPlease help me generate a temporary password.','Support','en'],
+  ['您好，我们有沙特 SMT 产线项目，他们**不采购整板**，需要成熟平台的设计授权和工艺转移。','OEM/ODM','zh'],
+  ['Hello, I lost the password of my NVR. Please send me a temporary password.','Support','en'],
+  ['আমি কিভাবে এডমিন পাসওয়ার্ড বের করতে পারবো','Support','bn'],
+  ['I want to become your distributor. Please send prices and catalog.','Distributor','en']
+ ]){
+  const result=routeIntent(matcher,message,opts);
+  assert.equal(result.rule.intent,intent,message);
+  assert.equal(result.plan.reply,intent==='Support'?supportReplies[lang]:quickSalesReply(lang),message);
+  assert.equal(result.plan.done,true);assert.equal(result.plan.handoff,true);assert.equal(result.plan.state,null);
+  if(intent==='Support')assert.equal(result.plan.mediaId,'');
+ }
+ assert.equal(matcher.decide('不采购整板',clock).match,null);
+ assert.notEqual(matcher.decide('ONVIF support',clock).match?.intent,'Support');
+ assert.notEqual(matcher.decide('warranty terms and factory price',clock).match?.intent,'Support');
+ const ad=routeIntent(matcher,'Hello',{...opts,advertisement:true});
+ assert.match(ad.plan.reply,/1\. Purchase\n2\. Become distributor\/dealer/);
+ assert.equal(ad.plan.mediaId,'');
+ for(const choice of ['1','2']){
+  const selected=routeIntent(matcher,choice,{...opts,state:ad.plan.state,first:false});
+  assert.equal(selected.plan.reply,quickSalesReply('en',true));
+  assert.equal(selected.plan.mediaId,doc);assert.equal(selected.plan.done,true);assert.equal(selected.plan.handoff,true);
+  assert.equal(require('../src/intent-menu.cjs').postAttachmentState(selected.rule,selected.plan,account,'en',clock),null);
+ }
+ const direct=routeIntent(matcher,'I want to buy',{...opts,advertisement:true});
+ assert.equal(direct.plan.reply,quickSalesReply('en',true));assert.equal(direct.plan.mediaId,doc);
+ const custom=validateRules([{...rules[0],receptionMode:'flow',reply:'Custom question',steps:[]}]);
+ assert.equal(updateQuickSales(custom),custom);
+ assert.equal(updateQuickSales(rules),rules);
+});
