@@ -328,8 +328,9 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite'),s=services.get(a.phone);
     let queue=null,diagnosticError=false;
     try{if(s&&!a.archived)queue=s.queueHealth();}catch{diagnosticError=true;}
-    const status=a.archived?'ARCHIVED':a.kind==='native'?native.status(a.phone).state:a.kind==='gateway'?monitor.get(a.phone).state:'CONFIGURED';
-    return {index:i+1,label:a.label&&a.label!==a.phone?String(a.label).slice(0,80):'',kind:a.kind||'cloud',state:status,enabled:!!a.enabled,expected:expected(a),loaded:!!s,databaseBytes:size(file),walBytes:size(file+'-wal'),queue,diagnosticError};
+    const nativeState=a.kind==='native'&&!a.archived?native.status(a.phone):null;
+    const status=a.archived?'ARCHIVED':nativeState?nativeState.state:a.kind==='gateway'?monitor.get(a.phone).state:'CONFIGURED';
+    return {index:i+1,label:a.label&&a.label!==a.phone?String(a.label).slice(0,80):'',kind:a.kind||'cloud',state:status,enabled:!!a.enabled,expected:expected(a),loaded:!!s,databaseBytes:size(file),walBytes:size(file+'-wal'),queue,diagnosticError,...(nativeState?{sync:{history:nativeState.historySync||null,ingest:nativeState.ingest||null}}:{})};
    });
    return {accounts:rows,loadedServices:services.size,transports:transports.size,monitorBusy:!!monitorFlight,accountAlerts:{primary:accountAlerts.queueHealth(),secondary:secondaryAlerts.queueHealth()},queueCountCap:1001};
   }

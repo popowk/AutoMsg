@@ -414,3 +414,21 @@ test('three-account simulated 72-hour soak releases owned listeners, transports 
   assert.ok(sockets.every(socket=>socket.ev.eventNames().length===1&&socket.ev.listenerCount('connection.update')===1));
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('native retries failed local ingestion in order across monitor ticks and exposes bounded backlog',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-ingest-retry-')),ev=new EventEmitter(),received=[];let fail=true,clock=1800000000000;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){}})};
+ const engine=createNative({root,load:async()=>lib,now:()=>clock,onMessage:(_id,rows)=>{if(fail)throw Error('database busy');received.push(...rows.map(r=>r.id));}});
+ const msg=i=>({key:{id:'m'+i,fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:1800000000,message:{conversation:'hello'}});
+ try{
+  await engine.start('12345');ev.emit('connection.update',{connection:'open'});
+  ev.emit('messages.upsert',{type:'notify',messages:[msg(1)]});ev.emit('messages.upsert',{type:'notify',messages:[msg(2)]});
+  assert.equal(engine.receptionReady('12345'),false);assert.equal(engine.status('12345').ingest.pending,2);assert.equal(received.length,0);
+  clock+=1000;engine.checkNetwork();assert.equal(engine.status('12345').ingest.failures,2);
+  fail=false;clock+=1000;engine.checkNetwork();assert.deepEqual(received,['m1','m2']);assert.equal(engine.status('12345').ingest.pending,0);assert.equal(engine.receptionReady('12345'),true);
+  fail=true;ev.emit('messages.upsert',{type:'notify',messages:Array.from({length:401},(_,i)=>msg(i+10))});
+  assert.equal(engine.status('12345').ingest.pending,400);assert.equal(engine.status('12345').ingest.dropped,1);
+  fail=false;engine.checkNetwork();assert.equal(engine.status('12345').ingest.pending,0);assert.equal(received.length,402);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
