@@ -595,7 +595,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         let prefillInput;
         if(m.purchase_group){
           const group=JSON.parse(m.purchase_group);
-          if(!s?.enabled||s.archived||c.paused||rules.decide(m.body,now()).match?.id!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
+          if(!s?.enabled||s.archived||c.paused||(rules.decide(m.body,now()).match?.id||(()=>{const route=routeIntent(rules,m.body,{first,clock:now(),account:s.phone,previousLanguage:lang});return route?.reason?.kind==='product'?route.rule.id:null;})())!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
           const rule=rules.find(group.ruleId),details=purchasePrefill(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
           if(!details||check.fields.length!==prefillCount(details)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
           prefillInput=group.input;
@@ -714,7 +714,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const prefix=[m],following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8").all(m.phone,m.received,m.received,m.seq,m.received+3000);
     for(const next of following){
       const text=next.body.trim();
-      if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&matcher().direct(text,now())){
+      const route=text&&!next.attachment?routeIntent(matcher(),text,{first:true,clock:now(),account:s.phone}):null;
+      const explicit=matcher().direct(text,now())||['product','product_list','project','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
+      if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&explicit){
         transaction(db,()=>{
           let lang=statement(db,'SELECT language FROM contacts WHERE phone=?').get(m.phone)?.language||'';
           for(const row of prefix){
@@ -741,7 +743,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out)return false;
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
-    const rules=matcher(),decision=rules.decide(m.body,now()),rule=rules.find(decision.match?.id);
+    const rules=matcher(),decision=rules.decide(m.body,now()),direct=rules.find(decision.match?.id);
+    const route=!direct&&!decision.candidates.length?routeIntent(rules,m.body,{first:true,clock:now(),account:s.phone,previousLanguage:customer.language}):null;
+    const rule=direct||(route?.reason?.kind==='product'?route.rule:null);
     if(!canPrefillPurchase(rule))return false;
     const following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 3").all(m.phone,m.received,m.received,m.seq,m.received+3000);
     const parts=[m.body],included=[];let best=null;
@@ -771,7 +775,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }
     // A short wait lets separately delivered product/count fragments arrive.
     // Do not hold when an unrelated next message is already queued.
-    if(!following.length&&!purchaseDetails(m.body)&&!burstWaits.has(m.phone)&&burstWaits.size<1000){
+    if(!following.length&&(!purchaseDetails(m.body)||route?.plan?.state?.index===1)&&!burstWaits.has(m.phone)&&burstWaits.size<1000){
       burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
     }
     return false;
