@@ -129,9 +129,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // Cache just the most recent query for this connection. Never reuse results
  // after a write, a different search, or an uncommitted transaction.
  let searchKey='',searchRows=null;
- function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false){
+ function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope=''){
+  const order=sort==='latest'?'c.updated DESC,c.phone':sort==='pending'?'pending_manual DESC,unread DESC,c.updated DESC,c.phone':'unread DESC,c.updated DESC,c.phone';
+  const searchMessages=scope==='messages'&&columns(db,'messages').some(c=>c.name==='body');
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
-  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending]);
+  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending,order,searchMessages]);
   if(key!==searchKey||!searchRows){
    const clauses=[],args=[];
    if(t){
@@ -140,6 +142,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
     args.push(t,t);
     if(phone){matches.push('instr(c.phone_number,?)>0');args.push(phone);}
     matches.push('instr(lower(c.intent),lower(?))>0',"instr(lower(COALESCE(p.tags,'')),lower(?))>0","instr(lower(COALESCE(p.owner,'')),lower(?))>0");args.push(t,t,t);
+    if(searchMessages){matches.push('EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND instr(lower(COALESCE(m.body,\'\')),lower(?))>0)','EXISTS(SELECT 1 FROM outgoing o WHERE o.phone=c.phone AND instr(lower(COALESCE(o.body,\'\')),lower(?))>0)');args.push(t,t);}
     clauses.push('('+matches.join(' OR ')+')');
    }
    if(category==='__unclassified__')clauses.push("COALESCE(c.intent,'')=''");
@@ -148,7 +151,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
    if(level){clauses.push("COALESCE(l.level,'normal')=?");args.push(level);}
    if(pending)clauses.push(pendingManual);
    if(unread)clauses.push('EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)');
-   const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY unread DESC,c.updated DESC,c.phone LIMIT ? OFFSET ?';
+   const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY '+order+' LIMIT ? OFFSET ?';
    args.push(lookahead?51:50,offset);searchKey=key;
    searchRows=cachedQuery(db,()=>statement(db,sql).all(...args).map(attribution));
   }
