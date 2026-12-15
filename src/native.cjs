@@ -143,7 +143,7 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
       }
       const row=parse(msg,lib);if(!row)continue;if(historical){appendRow({...row,history:true});continue;}const cached=recentAds.get(row.from);if(cached){recentAds.delete(row.from);if(!row.referral&&now()-cached.at<86400000)row.referral=cached.ad;}appendRow(row);
     }catch{}
-    flush();if(unknown.size)void resolveNumbers([...unknown]).catch(()=>{});
+    flush();for(const msg of messages)reportReceipt(msg?.key,receiptLevel(msg?.status));if(unknown.size)void resolveNumbers([...unknown]).catch(()=>{});
    }
    socket.ev.on('messages.upsert',event=>{if(event?.type==='notify'||event?.type==='append')ingestMessages(event.messages,event.type==='append',event.type==='append');});
    socket.ev.on('messaging-history.set',event=>{if(!current()||!Array.isArray(event?.messages))return;ingestMessages(event.messages,true);s.historySync.batches++;s.historySync.received+=event.messages.length;s.historySync.lastAt=now();if(event.isLatest===true){s.historySync.latest=true;if(s.historyWaiting){finishHistoryWait();return;}}onChange(id);});
