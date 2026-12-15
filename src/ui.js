@@ -799,7 +799,7 @@ async function loadCloudHealth(){
  const value=await globalApi('cloud-health');
  if(auth!==authRevision||request!==cloudHealthRequest)return;
  const box=$('cloud-health');box.replaceChildren();
- const labels={disabled:'未启用',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
+ const labels={disabled:'未启用',budget_exhausted:'预算已用完',checking:'测试中',cooldown:'暂时暂停',recovering:'等待恢复测试',available:'近期请求成功',unverified:'已启用，待验证'};
  const reasons={credentials:'密钥或权限错误',quota:'付费或额度问题',rate_limit:'接口限流',unavailable:'连续服务故障'};
  for(const [kind,label] of [['speech','语音'],['translation','翻译'],['intent','意向']]){
   const v=value[kind]||{},today=v.usage?.today||v,month=v.usage?.monthly||{},row=element('div','','cloud-health-item');
