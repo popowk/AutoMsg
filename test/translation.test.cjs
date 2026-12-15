@@ -26,7 +26,7 @@ test('webhook retains original message and adds Chinese separately for each form
  assert.match(payload(m,'dingtalk').text.content,/中文译文：价格？/);
  assert.equal(payload({...m,translation:'',translation_state:'failed'},'json').message,'Price?');
  assert.match(payload({...m,translation:'',translation_state:'failed'},'dingtalk').text.content,/翻译失败/);
- const long=payload({...m,body:'Original '.repeat(1800),translation:'中文'.repeat(7000)},'dingtalk').text.content;assert.ok(Buffer.byteLength(long,'utf8')<=19000);assert.match(long,/中文译文：/);
+ const long=payload({...m,body:'Original '.repeat(1800),translation:'中文'.repeat(7000)},'dingtalk').text.content;assert.ok(Buffer.byteLength(long,'utf8')<=19000);assert.match(long,/客户：Customer/);assert.match(long,/内容：Original/);assert.match(long,/\n中文译文：/);
 });
 test('text and voice translation never change original rule input; webhook shares cached translation',async()=>{
  const clock=1800000000000,phone='254712345678',calls=[],notifications=[],sent=[],rules=[{id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}];
