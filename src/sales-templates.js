@@ -41,6 +41,7 @@ function simplifyRules(rules){
  return changed?next:rules;
 }
 const quickSalesCopy={"en":["Explore our products! Our sales manager will contact you soon.","Leave a message with your requirements for faster assistance."],"zh":["欢迎了解我们的产品！销售经理将尽快与您联系。","请留言说明您的需求，以便我们更快为您提供帮助。"],"bn":["আমাদের পণ্যগুলো দেখে নিন! আমাদের বিক্রয় ব্যবস্থাপক শীঘ্রই আপনার সঙ্গে যোগাযোগ করবেন।","দ্রুত সহায়তার জন্য আপনার প্রয়োজন জানিয়ে বার্তা দিন।"],"ne":["हाम्रा उत्पादनहरू हेर्नुहोस्! हाम्रा बिक्री प्रबन्धकले चाँडै तपाईंलाई सम्पर्क गर्नुहुनेछ।","छिटो सहयोगका लागि आफ्नो आवश्यकता लेखेर सन्देश पठाउनुहोस्।"],"ms":["Terokai produk kami! Pengurus jualan kami akan menghubungi anda tidak lama lagi.","Tinggalkan mesej tentang keperluan anda untuk bantuan yang lebih cepat."],"id":["Jelajahi produk kami! Manajer penjualan kami akan segera menghubungi Anda.","Tinggalkan pesan berisi kebutuhan Anda agar kami dapat membantu lebih cepat."],"vi":["Hãy khám phá sản phẩm của chúng tôi! Quản lý kinh doanh sẽ sớm liên hệ với bạn.","Vui lòng để lại tin nhắn về nhu cầu của bạn để được hỗ trợ nhanh hơn."],"es":["¡Explore nuestros productos! Nuestro gerente de ventas se pondrá en contacto con usted pronto.","Deje un mensaje con sus necesidades para recibir atención más rápida."],"fr":["Découvrez nos produits ! Notre responsable commercial vous contactera bientôt.","Laissez un message précisant vos besoins pour une assistance plus rapide."],"pt":["Conheça nossos produtos! Nosso gerente de vendas entrará em contato em breve.","Deixe uma mensagem com suas necessidades para receber ajuda mais rapidamente."],"ar":["تعرّف على منتجاتنا! سيتواصل معك مدير المبيعات قريبًا.","اترك رسالة توضح احتياجاتك للحصول على مساعدة أسرع."]};
+const supportReplies={"bn":"আপনি WhatsApp-এ আমাদের প্রযুক্তিগত সহায়তা দলের সঙ্গে যোগাযোগ করতে পারেন: +86 136 9860 6826। তিনি আপনার সমস্যা সমাধানে সাহায্য করবেন।","ne":"तपाईं WhatsApp मार्फत हाम्रो प्राविधिक सहायता टोलीलाई सम्पर्क गर्न सक्नुहुन्छ: +86 136 9860 6826। उहाँले तपाईंको समस्या समाधान गर्न सहयोग गर्नुहुनेछ।","en":"You can add Whatsapp technical support:+86 136 9860 6826,he will help you solve it.","zh":"您可以添加 WhatsApp 技术支持：+86 136 9860 6826，他会协助您解决问题。","ms":"Anda boleh menghubungi sokongan teknikal melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu anda menyelesaikan masalah tersebut.","id":"Anda dapat menghubungi dukungan teknis melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu Anda mengatasi masalah tersebut.","vi":"Bạn có thể liên hệ bộ phận hỗ trợ kỹ thuật qua WhatsApp: +86 136 9860 6826. Nhân viên hỗ trợ sẽ giúp bạn giải quyết vấn đề.","es":"Puede contactar con nuestro soporte técnico por WhatsApp: +86 136 9860 6826. Nuestro técnico le ayudará a resolver el problema.","fr":"Vous pouvez contacter notre assistance technique sur WhatsApp : +86 136 9860 6826. Notre technicien vous aidera à résoudre le problème.","pt":"Você pode entrar em contato com o suporte técnico pelo WhatsApp: +86 136 9860 6826. Nosso técnico ajudará você a resolver o problema.","ar":"يمكنك التواصل مع الدعم الفني عبر واتساب: ‎+86 136 9860 6826. سيساعدك الفني في حل المشكلة."};
 const quickSalesNames=['Purchase','Distributor','OEM/ODM','Catalog'];
 function quickSalesReply(lang,advertisement=false){
  const words=quickSalesCopy[lang]||quickSalesCopy.en;
@@ -52,6 +53,10 @@ function updateQuickSales(rules){
  if(!Array.isArray(rules))return rules;
  let changed=false;
  const next=rules.map(r=>{
+  if(r.intent==='Support'&&r.mode==='contains'&&!r.receptionMode&&!r.steps?.length&&!r.mediaId&&!r.completionMediaId){
+   const locales={...r.locales};for(const [lang,reply] of Object.entries(supportReplies))if(lang!=='en'&&!locales[lang]?.reply)locales[lang]={...locales[lang],reply};
+   changed=true;return {...r,receptionMode:'quick',reply:r.reply||supportReplies.en,locales,handoff:true};
+  }
   if(!quickSalesNames.includes(r.intent)||r.mode!=='contains'||r.receptionMode||r.steps?.some(s=>s.mediaId||s.type==='choice'||s.branches?.length))return r;
   const locales={...r.locales};
   for(const lang of Object.keys(quickSalesCopy)){
@@ -70,6 +75,6 @@ function migrateSalesConfig(config){
  const accounts=(config.accounts||[]).map(a=>{const next=updateQuickSales(simplifyRules(a.rules));if(next===a.rules)return a;changed=true;return {...a,rules:next};});
  return changed?{...config,rules,accounts}:config;
 }
-const api={templateLocaleCopy,stepsFor,templateLocales,standardSalesRule,simplifyRules,migrateSalesConfig,quickSalesReply,updateQuickSales};
+const api={templateLocaleCopy,stepsFor,templateLocales,standardSalesRule,simplifyRules,migrateSalesConfig,quickSalesReply,updateQuickSales,supportReplies};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.AutoMsgSalesTemplates=api;
 })(typeof globalThis==='object'?globalThis:this);
