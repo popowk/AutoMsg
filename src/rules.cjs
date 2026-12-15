@@ -30,7 +30,7 @@ const groups=[
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{M}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{M}\p{N}'’]+(?:\s+[\p{L}\p{M}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:buying|purchasing|ordering|a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:buying|purchasing|ordering|a|an)|(?:do not|don't|dont|not|never)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
 const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑|不|并不|从不|无意)\s*$/;
 function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
 function phrasePresent(input,{words,needle},negation=true){
@@ -79,14 +79,15 @@ function compileRules(rules=[]){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
-   let literal=0,expanded=0;const evidence=[];
+   const evidenceByTerm=new Map();
    for(const spec of terms){
     if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;
     if(spec.term==='support'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
     if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
-    if(phrasePresent(input,spec)){literal++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:spec.term,kind:'literal'});}
-    else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias){expanded++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:alias.term,kind:'alias'});}}
+    if(phrasePresent(input,spec))evidenceByTerm.set(spec.term,{keyword:spec.term,matched:spec.term,kind:'literal'});
+    else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias&&!evidenceByTerm.has(alias.term))evidenceByTerm.set(alias.term,{keyword:spec.term,matched:alias.term,kind:'alias'});}
    }
+   const allEvidence=[...evidenceByTerm.values()],literal=allEvidence.filter(e=>e.kind==='literal').length,expanded=allEvidence.length-literal,evidence=allEvidence.slice(0,10);
    const count=literal+expanded;
    if(!count||(rule.mode==='all'&&count!==terms.length))continue;
    // All-mode still requires every configured term literally. Alias-only
