@@ -148,4 +148,6 @@ function validateRules(rules) {
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
   });
 }
-module.exports = {matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole};
+// Static audit uses the same configured alias vocabulary as the runtime matcher.
+function keywordAliasKey(keyword){return aliasByTerm.get(normalize(keyword))?.[0]||'';}
+module.exports = {matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, keywordAliasKey};

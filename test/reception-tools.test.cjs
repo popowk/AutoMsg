@@ -73,3 +73,15 @@ test('intent correction audit stores only bounded label and score metadata and f
   s.utilities.clean(true);assert.equal(s.utilities.corrections().rows.length,0);
  }finally{s.close();}
 });
+
+
+test('rule audit detects configured alias collisions without treating exact or disabled rules as expanding aliases',()=>{
+ const {auditRules}=require('../src/reception-tools.cjs');
+ const make=(id,intent,keyword,extra={})=>({id,intent,keywords:[keyword],priority:1,mode:'contains',reply:'Reply',...extra});
+ const result=auditRules([make('a','Sales A','buy'),make('b','Sales B','purchase'),make('c','Exact','purchasing',{mode:'exact'}),make('d','Disabled','comprar',{enabled:false})]);
+ const aliases=result.issues.filter(x=>x.alias);
+ assert.equal(aliases.length,1);
+ assert.equal(aliases[0].keyword,'buy / purchase');
+ assert.equal(aliases[0].priorityTie,true);
+ assert.doesNotMatch(JSON.stringify(aliases),/Exact|Disabled/);
+});

@@ -1,6 +1,6 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
-const {compileRules,validateRules}=require('./rules.cjs');
+const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
 const {routeIntent,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
@@ -49,7 +49,7 @@ async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,
 // A bounded static audit reports possible conflicts, not a guarantee that
 // arbitrary future natural-language messages will match a given rule.
 function auditRules(input){
- const rules=validateRules(input).filter(r=>r.enabled!==false),issues=[],terms=new Map();
+ const rules=validateRules(input).filter(r=>r.enabled!==false),issues=[],terms=new Map(),aliasTerms=new Map(),aliasPairs=new Set();
  const add=issue=>{if(issues.length<200)issues.push(issue);};
  for(const r of rules){
   if(['welcome','fallback'].includes(r.mode))continue;
@@ -60,6 +60,23 @@ function auditRules(input){
     if(other.intent!==r.intent)add({kind:'keyword_overlap',keyword:normalized,rule:r.intent,other:other.intent,priorityTie:r.priority===other.priority});
    }
    if(!prior.some(x=>x.id===r.id)){prior.push(r);terms.set(normalized,prior);}
+   // Only contains rules expand aliases. Exact and all-mode rules are not
+   // treated as alias-expanding candidates. One report per rule pair/group.
+   if(r.mode==='contains'){
+    const key=keywordAliasKey(normalized);
+    if(key){
+     const aliases=aliasTerms.get(key)||[];
+     for(const entry of aliases){
+      if(issues.length>=200)break;
+      if(entry.rule.id===r.id||entry.rule.intent===r.intent||entry.keyword===normalized)continue;
+      const pair=JSON.stringify([key,...[entry.rule.id,r.id].sort()]);
+      if(aliasPairs.has(pair))continue;
+      aliasPairs.add(pair);
+      add({kind:'keyword_overlap',keyword:entry.keyword+' / '+normalized,rule:r.intent,other:entry.rule.intent,priorityTie:r.priority===entry.rule.priority,alias:true});
+     }
+     if(!aliases.some(x=>x.rule.id===r.id&&x.keyword===normalized)){aliases.push({rule:r,keyword:normalized});aliasTerms.set(key,aliases);}
+    }
+   }
   }
   if(r.receptionMode==='quick'){
    const missing=require('./localization.cjs').languages.filter(lang=>lang!=='en'&&(!r.locales?.[lang]?.reply||['Purchase','Distributor'].includes(r.intent)&&!r.locales?.[lang]?.completion));
