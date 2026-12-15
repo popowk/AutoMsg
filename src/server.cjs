@@ -407,6 +407,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const pending=url.searchParams.get('pending')||'';
         const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
         const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids,url.searchParams.get('limit')||200):null;
+        if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories().map(r=>r.intent)].filter(Boolean))].slice(0,500);
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media-file'){
