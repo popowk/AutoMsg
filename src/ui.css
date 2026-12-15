@@ -188,3 +188,5 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 [data-panel=inbox]:has(.has-conversation) .inbox-view-switch{display:none}}
 @media(max-width:760px){.inbox-layout{height:clamp(320px,calc(100dvh - 232px),1000px)}.customer-pane,.chat-pane{padding:8px}.customer-pagination #export-customers{margin-left:auto}.conversation-heading{flex-wrap:wrap}#manual-text{max-height:100px}}
 @media(max-height:540px){.inbox-layout{height:420px}}
+
+.recent-message-head>.customer-avatar{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--subtle);color:var(--accent);font-size:12px;overflow:hidden}.recent-message-head{gap:7px}
