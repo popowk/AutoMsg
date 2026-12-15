@@ -280,7 +280,7 @@ test('recognition settings use two equal-width card rows, with no floating save 
  assert.ok(js.includes('广告客户 · 结束回复'));
  assert.ok(js.includes('r.locales[lang]=quickDefaultLocale(r,lang)'));
  assert.match(js,/progress\.max=reference\.limit/);
- assert.ok(js.includes('本地提醒'));assert.ok(js.includes('免费参考'));
+ assert.ok(js.includes('本地预算'));assert.ok(js.includes('免费参考'));
 });
 
 test('quick language restore retains translated sales, ad and support wording for every supported language',()=>{
