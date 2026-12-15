@@ -93,7 +93,7 @@ function compileRules(rules=[]){
  }
  function semanticFor(role,message,clock=Date.now()){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
-  const candidates=entries.filter(({rule,exclusions})=>rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
+  const candidates=entries.filter(({rule,exclusions})=>rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):role==='oem'?['oem/odm','oem','odm','定制','贴牌','oem/odm 定制'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
   if(!candidates.length)return null;
   // Never guess between two administrator-defined rules of equal priority.
   if(candidates.length>1&&candidates[0].rule.priority===candidates[1].rule.priority)return null;
