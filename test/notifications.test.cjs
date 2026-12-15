@@ -127,7 +127,7 @@ test('ambiguous delivery failure never triggers automatic replay',async()=>{
  try{
   s.enqueue([{id:'timeout',from:'123456789',name:'Customer',text:'Hi',timestamp:time}]);
   for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
-  assert.equal(s.summary().messages[0].notification_state,'failed');time+=60000;s.recover();
+  assert.equal(s.summary().messages[0].notification_state,'uncertain');assert.equal(s.notificationFailures()[0].canRetry,false);assert.throws(()=>s.retryNotification('timeout'),/核对/);time+=60000;s.recover();
   for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
   assert.equal(calls,1);
  }finally{s.close();}
@@ -250,4 +250,16 @@ test('notification capabilities are local, account-specific, one-use and expire'
  const row=consume(token,origin,true);assert.equal(row.account,'active');assert.equal(row.phone,'123456789');assert.equal(consume(token,origin,true),null);
  const expired=issue('active','123456789').split('#chat=')[1];clock+=600000;assert.equal(consume(expired,origin,true),null);
  const revoked=issue('active','123456789').split('#chat=')[1];config.notification.loginLink=false;assert.equal(consume(revoked,origin,true),null);assert.equal(issue('active','123456789'),'');
+});
+
+test('explicit provider rejection can be manually retried once to the same target; unknown or changed targets cannot',async()=>{
+ const clock=1800000000000;let cfg={enabled:true,url:'https://example.test/hook',format:'json'},calls=0,reject=true;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async()=>{calls++;return reject?{ok:false,status:403}:{ok:true};}});
+ const settle=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  s.enqueue([{id:'retry-me',from:'123456789',name:'Customer',text:'Hello',timestamp:clock}]);await settle();
+  assert.equal(s.notificationFailures()[0].canRetry,true);
+  const original=cfg;cfg={...cfg,url:'https://other.example/hook'};assert.equal(s.notificationFailures()[0].canRetry,false);assert.throws(()=>s.retryNotification('retry-me'),/核对/);
+  cfg=original;reject=false;s.retryNotification('retry-me');await settle();assert.equal(calls,2);assert.equal(s.summary().messages[0].notification_state,'sent');assert.throws(()=>s.retryNotification('retry-me'),/核对/);
+ }finally{s.close();}
 });
