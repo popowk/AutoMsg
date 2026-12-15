@@ -232,13 +232,22 @@ test('compact inbox exposes reset, page counts and jump-to-latest while keeping 
  assert.match(css,/\.recent-content\{display:grid;min-width:0/);assert.match(css,/\.chat-scroll-wrap\{flex:1;min-height:90px/);assert.match(css,/#reply-composer\{flex:none/);
 });
 
-test('customer list keeps metadata left aligned and separates advertising and unread indicators',()=>{
+test('customer list fixes metadata slots and puts advertising beside the number',()=>{
  const js=read('ui.js'),css=read('ui.css');
- assert.match(js,/element\('span','AD','contact-ad'\)/);
- assert.match(js,/c\.display_name\|\|c\.name/);
- assert.doesNotMatch(js,/暂未获取号码 · ID /);
- assert.match(css,/\.contact-button>\.contact-ad\{position:absolute;right:8px;bottom:7px;color:var\(--danger,#dc2626\)/);
- assert.match(css,/\.contact-button>\.contact-meta\{grid-row:3;justify-content:flex-start/);
+ assert.match(js,/number\.append\(ad\)/);assert.match(js,/meta\.append\(country,intent,control\)/);
+ assert.match(js,/c\.display_name\|\|c\.name/);assert.doesNotMatch(js,/暂未获取号码 · ID /);
+ assert.match(css,/\.contact-number-row>\.contact-ad\{flex:none;color:var\(--danger\)/);
+ assert.match(css,/\.contact-meta\{grid-column:2;grid-row:3;display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,7\.3em\) 4\.2em/);
+ assert.match(css,/\.contact-meta>span\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+ assert.match(css,/\.contact-meta>\.contact-control-state\{text-align:right\}/);
+});
+test('PDF preview uses verified blob data and preserves download fallback',()=>{
+ const js=read('ui.js'),css=read('ui.css'),server=read('server.cjs');
+ assert.match(js,/else if\(await isPreviewPDF\(b\)\)/);
+ assert.match(js,/frame\.src=previewURL/);assert.match(js,/open\.rel='noopener noreferrer'/);
+ assert.match(js,/download\.textContent='下载 PDF'/);
+ assert.match(css,/\.pdf-preview\{display:block;width:100%/);
+ assert.match(server,/frame-src blob:;/);assert.match(server,/frame-ancestors 'none'/);
 });
 
 test('speech provider choice replaces editable model and endpoint fields',()=>{

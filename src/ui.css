@@ -205,9 +205,22 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .voice-transcript{border:0;background:transparent;margin:3px 0}.voice-transcript>summary{padding:2px 0;font-weight:500}.voice-transcript[open]>summary{border-bottom:0;margin-bottom:0}.voice-transcript>div{margin:0!important;padding:3px 0}
 @media(max-width:760px){.customer-list-heading{margin-bottom:5px}.contact-button{padding:6px 26px 6px 6px}.recent-message{grid-template-columns:30px minmax(0,1fr);gap:6px}.recent-message>.customer-avatar{width:30px;height:30px}#reply-composer{padding-top:5px;margin-top:5px}}
 
-/* Stable compact customer rows: metadata flows from left, AD and unread have separate slots. */
-.contact-button{text-align:left;justify-items:stretch;padding:6px 32px 6px 7px;row-gap:1px;column-gap:8px}.contact-button>.contact-name{grid-row:1;justify-self:stretch}.contact-button>.contact-number{grid-row:2;justify-self:stretch;font-variant-numeric:tabular-nums}.contact-button>.contact-meta{grid-row:3;justify-content:flex-start;align-items:baseline;gap:2px 9px;min-width:0}.contact-button .contact-meta>span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}.contact-button .contact-meta .contact-country{font-weight:400}.contact-button>.contact-ad{position:absolute;right:8px;bottom:7px;color:var(--danger,#dc2626);font-weight:700;font-size:10px;line-height:1.2;letter-spacing:.03em}.contact-button>.unread-count{top:6px;right:6px}.contact-button>.customer-avatar{justify-self:center}
-@media(max-width:760px){.contact-button{padding:5px 30px 5px 6px;column-gap:6px}.contact-button>.contact-meta{gap:2px 6px}}
-
+/* Stable three-row layout: AD follows the phone; intent and takeover have fixed right-hand slots. */
+#contacts .entry .contact-button{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:8px;row-gap:1px;padding:6px 7px;text-align:left;justify-items:stretch;align-items:center}
+#contacts .entry .contact-button span,#contacts .entry .contact-button small{min-width:0;flex:initial;padding:0;overflow-wrap:normal}
+#contacts .entry .contact-button>.customer-avatar{grid-column:1;grid-row:1 / span 3;justify-self:center;width:36px;height:36px}
+.contact-button>.contact-name{grid-column:2;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:25px!important}
+#contacts .entry .contact-button>.contact-number-row{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:flex-start;gap:6px;min-width:0}
+#contacts .entry .contact-number-row>.contact-number{min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#contacts .entry .contact-number-row>.contact-ad{flex:none;color:var(--danger);font-size:10px;font-weight:700;line-height:1.2;letter-spacing:.03em}
+#contacts .entry .contact-number-row>.contact-source{flex:none;color:var(--muted);font-size:10px}
+#contacts .entry .contact-button>.contact-meta{grid-column:2;grid-row:3;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,7.3em) 4.2em;gap:4px;align-items:center;line-height:1.4}
+#contacts .entry .contact-meta>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#contacts .entry .contact-meta>.contact-country{font-weight:400;text-align:left}
+#contacts .entry .contact-meta>.contact-intent,#contacts .entry .contact-meta>.contact-control-state{text-align:right}
+#contacts .entry .contact-button>.unread-count{top:6px;right:6px;min-width:20px;padding:0 4px!important}
+@media(max-width:760px){#contacts .entry .contact-button{grid-template-columns:32px minmax(0,1fr);padding:5px 6px;column-gap:6px}#contacts .entry .contact-button>.customer-avatar{width:32px;height:32px}}
+#preview-content .pdf-preview{display:block;width:100%;height:clamp(240px,68dvh,900px);border:1px solid var(--border);border-radius:6px;background:var(--subtle)}
+.pdf-preview-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;width:100%;padding:6px 0}
 /* Recognition settings: show only the selected provider and required credentials. */
 .recognition-section .stack{gap:8px}.recognition-section .recognition-toggles{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}.recognition-provider{display:flex;gap:6px}.recognition-provider button{flex:1;min-width:0;font-size:13px;padding:6px 10px}.recognition-provider button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--selected)}.recognition-model-note,.recognition-section p.muted{margin:0;font-size:12px;line-height:1.45}.recognition-bottom{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}.recognition-bottom details{flex:0 1 auto}.recognition-bottom details[open]{min-width:120px}.recognition-bottom summary{padding:6px 0}.recognition-status:empty{display:none}.recognition-footer{margin-top:8px}.cloud-health-card details{margin:0!important}.cloud-health-card details>.settings-heading{margin-top:8px}.cloud-health-card #cloud-health{gap:8px}.cloud-health-card #cloud-health p{margin:3px 0}

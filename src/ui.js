@@ -372,12 +372,18 @@ function scheduleAvatarRetry(){
   avatarRetryTimer=null;let pending=false;
   for(const box of document.querySelectorAll('.customer-avatar')){
    if(!box.avatarRetryAt||!box.retryAvatar)continue;
-   if(document.visibilityState==='visible'&&box.getClientRects().length&&box.avatarRetryAt<=Date.now())box.retryAvatar();
+   if(document.visibilityState==='visible'&&avatarVisible(box)&&box.avatarRetryAt<=Date.now())box.retryAvatar();
    if(box.avatarRetryAt)pending=true;
   }
   if(pending)scheduleAvatarRetry();
  },30000);
 }
+function avatarVisible(box){
+ if(!box.getClientRects().length)return false;
+ const r=box.getBoundingClientRect(),parent=box.closest('#contacts,#messages'),bounds=parent?.getBoundingClientRect();
+ return r.bottom>Math.max(0,bounds?.top||0)&&r.top<Math.min(window.innerHeight,bounds?.bottom??window.innerHeight);
+}
+function avatarRetryDelay(attempts){return attempts<=1?60000:attempts===2?330000:900000;}
 function avatarElement(customer,scope){
  const box=element('span',Array.from(String((customer.display_name==='未命名客户'?'':customer.display_name||customer.name)||customer.number||'?').trim())[0]||'?','customer-avatar');
  const url='/api/avatar?'+new URLSearchParams({account:scope,phone:customer.phone});let attempts=0;
@@ -385,8 +391,8 @@ function avatarElement(customer,scope){
   box.avatarRetryAt=0;attempts++;
   const image=document.createElement('img');image.alt='';image.loading='lazy';image.decoding='async';
   image.onload=()=>{box.classList.add('avatar-loaded');box.avatarRetryAt=0;};
-  image.onerror=()=>{image.remove();box.classList.remove('avatar-loaded');if(attempts<3){box.avatarRetryAt=Date.now()+(attempts===1?60000:300000);scheduleAvatarRetry();}};
-  image.src=url;box.append(image);
+  image.onerror=()=>{image.remove();box.classList.remove('avatar-loaded');box.avatarRetryAt=Date.now()+avatarRetryDelay(attempts);scheduleAvatarRetry();};
+  image.src=attempts===1?url:url+'&retry='+Date.now();box.append(image);
  }
  box.retryAvatar=load;load();return box;
 }
@@ -419,12 +425,18 @@ async function readInbox(flight){
   for(const c of visible){
    const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
    const row=document.createElement('div');row.className='entry';row.contactKey=key;
-   const b=document.createElement('button');b.className='contact-button';b.dataset.phone=c.phone;b.setAttribute('aria-current',String(c.phone===selectedCustomer));const avatarKey=JSON.stringify([current,c.phone,c.name,c.number]);const savedAvatar=previous?.avatarKey===avatarKey?previous.querySelector('.customer-avatar'):null;row.avatarKey=avatarKey;b.append(savedAvatar||avatarElement(c,current),element('span',c.display_name||c.name||'未命名客户','contact-name'),element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number'));const meta=element('span','','contact-meta');if(c.country)meta.append(element('span',c.country,'contact-country'));if(c.source==='post')meta.append(element('span','帖子来源','contact-source'));if(c.intent)meta.append(element('span',c.intent,'contact-intent'));if(c.opted_out||c.paused)meta.append(element('span',c.opted_out?'已退订':'人工接管','contact-control-state'));b.append(meta);if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');b.append(ad);}b.title=[c.display_name||c.name,c.number,c.country,c.intent,c.source==='ad'?'广告客户':'',c.opted_out?'已退订':c.paused?'人工接管':''].filter(Boolean).join(' · ');if(c.unread)b.append(element('span',String(c.unread),'unread-count'));b.onclick=action(()=>openConversation(c.phone));
+   const b=document.createElement('button');b.className='contact-button';b.dataset.phone=c.phone;b.setAttribute('aria-current',String(c.phone===selectedCustomer));const avatarKey=JSON.stringify([current,c.phone,c.name,c.number]);const savedAvatar=previous?.avatarKey===avatarKey?previous.querySelector('.customer-avatar'):null;row.avatarKey=avatarKey;b.append(savedAvatar||avatarElement(c,current),element('span',c.display_name||c.name||'未命名客户','contact-name'));
+   const number=element('span','','contact-number-row'),numberText=element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number');numberText.title=numberText.textContent;number.append(numberText);
+   if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');number.append(ad);}else if(c.source==='post'){const post=element('span','POST','contact-source');post.title='帖子来源';number.append(post);}
+   b.append(number);
+   const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.paused?'人工接管':'','contact-control-state');
+   for(const field of [country,intent,control])field.title=field.textContent;
+   meta.append(country,intent,control);b.append(meta);b.title=[c.display_name||c.name,c.number,c.country,c.intent,c.source==='ad'?'广告客户':'',c.opted_out?'已退订':c.paused?'人工接管':''].filter(Boolean).join(' · ');if(c.unread)b.append(element('span',String(c.unread),'unread-count'));b.onclick=action(()=>openConversation(c.phone));
    row.append(b);if(data.selectedContact?.phone===c.phone)row.classList.add('pinned-contact');nextRows.push(row);
   }
   const retained=new Set(nextRows);for(const row of list.children.length?[...list.children]:[])if(!retained.has(row))row.remove();let cursor=list.firstElementChild;for(const row of nextRows){if(row!==cursor)list.insertBefore(row,cursor);cursor=row.nextElementSibling;}
   if(focused){const target=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===focused);if(target&&document.activeElement!==target)target.focus({preventScroll:true});}list.scrollTop=scroll;const selected=[...list.querySelectorAll('.contact-button')].find(b=>b.dataset.phone===selectedCustomer);if(selected&&(list.selectedPhone!==selectedCustomer)){selected.scrollIntoView?.({block:'nearest',inline:'nearest'});list.selectedPhone=selectedCustomer;}}
-  const recentFingerprint=JSON.stringify([current,query.selected,rp,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;const root=$('messages'),scroll=root.recentPage===rp?root.scrollTop:0;root.recentPage=rp;const previous=new Map([...root.children].map(row=>[row.dataset.messageId,row])),rows=[];if(!selectedCustomer)for(const m of data.messages){const key=JSON.stringify(m),old=previous.get(m.id);if(old?.recentKey===key){rows.push(old);continue;}const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});row.dataset.messageId=m.id;row.recentKey=key;const head=element('div','','recent-message-head');const avatar=old?.querySelector('.customer-avatar')||avatarElement(m,current);head.append(element('strong',m.display_name||m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));if(m.unread)head.append(element('span','','recent-unread'));const body=m.translation||m.body||({voice_call:'语音来电',video_call:'视频来电',audio:'语音消息',video:'视频消息',image:'图片消息'}[m.message_kind])||(m.attachment?'收到附件':'非文本消息');const content=element('div','','recent-content');content.append(head,element('span',body,'recent-body'),element('small',[m.country,m.source==='ad'?'广告客户':m.source==='post'?'帖子来源':'',m.translation?'中文译文':'',messageState(m.state)].filter(Boolean).join(' · '),'recent-meta'));row.append(avatar,content);row.title=[m.number,adLabel(m),m.body].filter(Boolean).join(' · ');rows.push(row);}const keep=new Set(rows);for(const node of [...root.children])if(!keep.has(node))node.remove();let cursor=root.firstElementChild;for(const row of rows){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}root.scrollTop=scroll;}
+  const recentFingerprint=JSON.stringify([current,query.selected,rp,data.messages]);if(inboxRecentFingerprint!==recentFingerprint){inboxRecentFingerprint=recentFingerprint;const root=$('messages'),scroll=root.recentPage===rp?root.scrollTop:0;root.recentPage=rp;const previous=new Map([...root.children].map(row=>[row.dataset.messageId,row])),rows=[];if(!selectedCustomer)for(const m of data.messages){const key=JSON.stringify(m),old=previous.get(m.id);if(old?.recentKey===key){rows.push(old);continue;}const row=button('',action(()=>openConversation(m.phone)),{cls:'recent-message'});row.dataset.messageId=m.id;row.recentKey=key;const head=element('div','','recent-message-head');const avatarKey=JSON.stringify([current,m.phone,m.number,m.display_name]),avatar=old?.avatarKey===avatarKey?old.querySelector('.customer-avatar')||avatarElement(m,current):avatarElement(m,current);row.avatarKey=avatarKey;head.append(element('strong',m.display_name||m.name||m.number||'未命名客户'),element('small',beijingTime(m.received),'recent-time'));if(m.unread)head.append(element('span','','recent-unread'));const body=m.translation||m.body||({voice_call:'语音来电',video_call:'视频来电',audio:'语音消息',video:'视频消息',image:'图片消息'}[m.message_kind])||(m.attachment?'收到附件':'非文本消息');const content=element('div','','recent-content');content.append(head,element('span',body,'recent-body'),element('small',[m.country,m.source==='ad'?'广告客户':m.source==='post'?'帖子来源':'',m.translation?'中文译文':'',messageState(m.state)].filter(Boolean).join(' · '),'recent-meta'));row.append(avatar,content);row.title=[m.number,adLabel(m),m.body].filter(Boolean).join(' · ');rows.push(row);}const keep=new Set(rows);for(const node of [...root.children])if(!keep.has(node))node.remove();let cursor=root.firstElementChild;for(const row of rows){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}root.scrollTop=scroll;}
   if(selectedCustomer&&!$('conversation').inert)await loadConversation();
 
 }
@@ -1119,6 +1131,9 @@ function resetPreview(){
  if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';
  $('preview-content').replaceChildren();const dialog=$('preview-dialog');if(dialog.open)dialog.close();
 }
+async function isPreviewPDF(blob){
+ return blob.type==='application/pdf'&&await blob.slice(0,5).text()==='%PDF-';
+}
 async function previewFile(url,name){
  previewController?.abort();const controller=new AbortController();previewController=controller;
  const current=snapshot(),panel=activePanel(),stillCurrent=()=>previewController===controller&&isCurrent(current)&&activePanel()===panel&&!controller.signal.aborted;
@@ -1126,7 +1141,9 @@ async function previewFile(url,name){
   const b=await fetchPreviewBlob(url,controller,90000,'附件不可用');if(!stillCurrent())return;
   if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(b);const root=$('preview-content');root.replaceChildren();$('preview-title').textContent=name;
   const kind=/^(image\/(?:png|jpeg|webp)|video\/mp4|audio\/(?:ogg|mpeg|mp4|aac|amr|wav|x-wav|webm))$/.exec(b.type);
-  if(kind){const el=document.createElement(b.type.startsWith('image/')?'img':b.type.startsWith('video/')?'video':'audio');el.src=previewURL;if(el.tagName!=='IMG')el.controls=true;root.append(el);}else{const link=document.createElement('a');link.href=previewURL;link.download=name;link.textContent='下载文件（不支持内联预览）';root.append(link);}
+  if(kind){const el=document.createElement(b.type.startsWith('image/')?'img':b.type.startsWith('video/')?'video':'audio');el.src=previewURL;if(el.tagName!=='IMG')el.controls=true;root.append(el);}
+  else if(await isPreviewPDF(b)){if(!stillCurrent())return;const frame=document.createElement('iframe');frame.className='pdf-preview';frame.title='PDF 在线预览';frame.src=previewURL;const actions=element('div','','pdf-preview-actions'),open=document.createElement('a'),download=document.createElement('a');open.href=previewURL;open.target='_blank';open.rel='noopener noreferrer';open.textContent='新窗口打开';download.href=previewURL;download.download=name;download.textContent='下载 PDF';actions.append(open,download);root.append(frame,actions);}
+  else{if(!stillCurrent())return;const link=document.createElement('a');link.href=previewURL;link.download=name;link.textContent='下载文件（不支持内联预览）';root.append(link);}
   const dialog=$('preview-dialog');if(!dialog.open)dialog.showModal();
  }catch(err){if(stillCurrent())throw err;}finally{if(previewController===controller)previewController=null;}
 }

@@ -312,3 +312,14 @@ test('speech provider detection recognizes presets and leaves legacy services in
  assert.equal(speechProvider('',''),'');
  assert.equal(cloudflareSpeechEndpoint('bad'),'');
 });
+
+test('PDF inline rendering requires both PDF mime and file signature',async()=>{
+ const isPDF=new Function(extract('async function isPreviewPDF(blob){','async function previewFile(url,name){')+';return isPreviewPDF;')();
+ assert.equal(await isPDF(new Blob(['%PDF-1.7\nsample'],{type:'application/pdf'})),true);
+ assert.equal(await isPDF(new Blob(['<html>invalid</html>'],{type:'application/pdf'})),false);
+ assert.equal(await isPDF(new Blob(['%PDF-1.7'],{type:'text/html'})),false);
+});
+test('avatar retry backoff continues after transient failures without rapid retries',()=>{
+ const delay=new Function(extract('function avatarRetryDelay(attempts){','function avatarElement(customer,scope){')+';return avatarRetryDelay;')();
+ assert.equal(delay(1),60000);assert.equal(delay(2),330000);assert.equal(delay(3),900000);assert.equal(delay(20),900000);
+});

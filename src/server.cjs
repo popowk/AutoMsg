@@ -112,7 +112,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
       const local=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
       const lanRequest=bindHost==='127.0.0.1'&&!loopback(req.socket.localAddress);
       if(lanRequest&&(!lan?.allows(req)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
