@@ -299,7 +299,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
       for(const a of list().filter(expected)){
         if(a.kind!=='native'&&a.kind!=='gateway')continue;
         const result=a.kind==='native'?native.status(a.phone):monitor.get(a.phone);
-        if(a.kind==='gateway'&&(!result.checked||result.state==='STOPPED'))continue;
+        if(a.kind==='gateway'&&!result.checked)continue;
         samples.push({account:a.phone,label:a.label,kind:a.kind,number:result.number,state:result.state,checked:a.kind==='native'?now():result.checked,proxyConfigured:!!a.networkProxy});
       }
     }
