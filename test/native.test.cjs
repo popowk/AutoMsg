@@ -386,3 +386,31 @@ test('obsolete same-epoch retry callback cannot clear or duplicate the replaceme
   const [id,t]=timers.entries().next().value;timers.delete(id);t.fn();await new Promise(r=>setImmediate(r));assert.equal(sockets.length,2);sockets[1].emit('connection.update',{connection:'open'});assert.equal(timers.size,0);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('three-account simulated 72-hour soak releases owned listeners, transports and timers on every reconnect',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-soak-')),timers=new Map(),sockets=[],ids=['12345','12346','12347'];
+ let clock=1800000000000,seq=0,address='10.0.0.1',created=0,released=0,transports=0,closedTransports=0,rows=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();ev.on('connection.update',()=>{});const socket={ev,end(){released++;}};sockets.push(socket);created++;return socket;}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>address?{eth:[{family:4,address,internal:false}]}:{},network:async()=>{transports++;return {agent:{},dispatcher:{},close(){closedTransports++;}};},onMessage:(_id,batch)=>{rows+=batch.length;},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  for(const id of ids){await engine.start(id);sockets.at(-1).ev.emit('connection.update',{connection:'open'});}
+  for(let hour=0;hour<72;hour++){
+   const old=sockets.slice(-3);clock+=3600000;address='';engine.checkNetwork();
+   for(const id of ids)assert.equal(engine.status(id).ok,false);
+   address='10.0.0.'+(hour+2);engine.checkNetwork();assert.equal(timers.size,3);
+   for(const [key,t] of [...timers]){timers.delete(key);clock+=t.delay;t.fn();await new Promise(r=>setImmediate(r));sockets.at(-1).ev.emit('connection.update',{connection:'open'});}
+   for(const id of ids)assert.equal(engine.status(id).ok,true);
+   assert.equal(timers.size,0);assert.equal(created-released,3);assert.equal(transports-closedTransports,3);
+   for(const socket of old){
+    assert.deepEqual(socket.ev.eventNames(),['connection.update']);assert.equal(socket.ev.listenerCount('connection.update'),1);
+    socket.ev.emit('messages.upsert',{type:'notify',messages:[{key:{id:'stale',fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:Math.floor(clock/1000),message:{conversation:'stale'}}]});
+   }
+   sockets.at(-1).ev.emit('messages.upsert',{type:'notify',messages:[{key:{id:'live-'+hour,fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:Math.floor(clock/1000),message:{conversation:'live'}}]});
+   assert.equal(rows,hour+1);
+  }
+  for(const id of ids)engine.stop(id);
+  assert.equal(created,219);assert.equal(created,released);assert.equal(transports,closedTransports);assert.equal(timers.size,0);
+  assert.ok(sockets.every(socket=>socket.ev.eventNames().length===1&&socket.ev.listenerCount('connection.update')===1));
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
