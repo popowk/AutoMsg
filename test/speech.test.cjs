@@ -253,7 +253,19 @@ test('non-Whisper models do not receive unsupported language parameters',async()
 });
 
 
-test('manual re-transcription releases queued incoming messages on success and failure',async()=>{
+test('manual re-transcription updates the transcript without replaying the old reply or webhook',async()=>{
+ let recognition=0;
+ const {s,calls}=setup({notify:true,recognitionResponse:()=>Response.json({text:++recognition===1?'Price list':'Updated transcript'})});
+ try{
+  s.enqueue([message]);await settle(s);
+  assert.equal(calls.replies.length,1);assert.equal(calls.notifications.length,1);
+  assert.deepEqual(await s.retranscribeVoice(phone,message.id),{ok:true});
+  assert.equal(s.conversation(phone).inbound[0].body,'Updated transcript');
+  assert.equal(calls.replies.length,1);assert.equal(calls.notifications.length,1);
+ }finally{s.close();}
+});
+
+test('manual re-transcription releases a queued STOP after completion or download failure',async()=>{
  for(const fail of [false,true]){
   let downloads=0,release;
   const {s,calls}=setup({notify:true,download:async()=>{if(++downloads===1)return audio;return new Promise((resolve,reject)=>{release=()=>fail?reject(Error('offline')):resolve(audio);});}});
@@ -267,7 +279,8 @@ test('manual re-transcription releases queued incoming messages on success and f
    s.enqueue([{...message,id:'next-stop',text:'STOP',attachment:undefined,timestamp:clock+1}]);
    assert.equal(s.conversation(phone).inbound.find(m=>m.id==='next-stop').state,'pending');
    release();const result=await outcome;
-   if(fail)assert.match(result.error?.message||'',/重新识别失败/);else assert.equal(result.error,undefined,result.error?.message||'re-transcription unexpectedly failed');
+   if(fail)assert.match(result.error?.message||'',/重新识别失败/);
+   else assert.match(result.error?.message||'',/语音识别配置已变更/);
    await settle(s);
    assert.equal(s.conversation(phone).customer.opted_out,1);
    assert.notEqual(s.conversation(phone).inbound.find(m=>m.id==='next-stop').state,'pending');
