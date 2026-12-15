@@ -635,7 +635,17 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
         if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         let prefillInput;
-        if(m.purchase_group){
+        if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='quick'){
+          const group=JSON.parse(m.purchase_group),rule=rules.find(group.ruleId);
+          if(!s?.enabled||s.archived||c.paused||state||!rule||rule.receptionMode!=='quick'){
+            set(c.paused?'paused':'failed','','','','连续接待配置已变更，请人工查看');return;
+          }
+          const check=routeIntent(rules,group.input,{first,clock:now(),account:s.phone,previousLanguage:lang});
+          if(check?.rule?.id!==group.ruleId||!check.reason?.quick){
+            set('failed','','','','连续消息意向已变更，请人工查看');return;
+          }
+          m={...m,body:group.input};prefillInput=group.input;
+        }else if(m.purchase_group){
           const group=JSON.parse(m.purchase_group);
           if(!s?.enabled||s.archived||c.paused||(rules.decide(m.body,now()).match?.id||(()=>{const route=routeIntent(rules,m.body,{first,clock:now(),account:s.phone,previousLanguage:lang});return route?.reason?.kind==='product'?route.rule.id:null;})())!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
           const rule=rules.find(group.ruleId),details=purchasePrefill(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
@@ -828,6 +838,42 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }
     return false;
   }
+  // Quick sales must also see the rest of the first customer burst, not
+  // just the initial fragment. Preserve individual messages/notifications.
+  function groupQuick(m,s){
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||!m.body.trim()||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!m.received||Math.abs(now()-m.received)>3000)return false;
+    const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
+    if(!customer||customer.paused||customer.opted_out)return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    const rules=matcher(),opts={first:true,clock:now(),account:s.phone,previousLanguage:customer.language};
+    const route=routeIntent(rules,m.body,opts);
+    if(!route?.reason?.quick||route.rule.intent==='Support'||!route.plan.handoff)return false;
+    if(!burstWaits.has(m.phone)&&burstWaits.size<1000){
+      burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
+    }
+    const following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 5").all(m.phone,m.received,m.received,m.seq,m.received+3000);
+    const parts=[m.body],included=[];
+    for(const row of following){
+      if(row.attachment||row.purchase_group||!row.body.trim()||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim())||isGreeting(row.body)||isAcknowledgement(row.body))break;
+      const other=routeIntent(rules,row.body,opts);
+      if(other?.rule?.id&&other.rule.id!==route.rule.id||other?.plan?.sideReply||other?.reason?.kind==='conflict')break;
+      const input=[...parts,row.body].join('\n');
+      if(input.length>6000)break;
+      const combined=routeIntent(rules,input,opts);
+      if(combined?.rule?.id!==route.rule.id||!combined.reason?.quick)break;
+      parts.push(row.body);included.push(row);
+    }
+    if(included.length){
+      const group=JSON.stringify({kind:'quick',ruleId:route.rule.id,input:parts.join('\n')});
+      transaction(db,()=>{
+        statement(db,"UPDATE messages SET purchase_group=? WHERE id=? AND state='pending'").run(group,m.id);
+        for(const row of included)update.run('grouped','','','','连续需求，已合并接待',row.id);
+      });
+      m.purchase_group=group;onChange();
+    }
+    return false;
+  }
   // Delay pending work before dispatch, not inside a sender or recognition
   // slot. Existing FIFO/stop checks remain in force; no reply is marked
   // sending until actual delivery begins.
@@ -851,7 +897,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!m)break;
         let task;const started=performance.now();
         const logReception=()=>{try{if(closed)return;const state=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;if(state&&state!=='pending')utilities.task(m.id,'reception',started,state);}catch{}};
-        try{if(groupPreamble(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
+        try{if(groupPreamble(m,s)||groupQuick(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
           if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
