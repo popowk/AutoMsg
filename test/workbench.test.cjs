@@ -34,7 +34,7 @@ test('statistics preserve all six period results using two indexed UNION queries
   put.run('o1','111','reply',ranges.lastWeek[0]+100);put.run('o2','222','reply',clock);
   const expected={};
   for(const [key,[from,to]] of Object.entries(ranges)){
-   const m=raw.prepare("SELECT COUNT(*) messages,COUNT(DISTINCT phone) customers,COALESCE(SUM(state='sent'),0) automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) errors FROM messages WHERE received>=? AND received<?").get(from,to);
+   const m=raw.prepare("SELECT COUNT(*) messages,COUNT(DISTINCT phone) customers,COUNT(DISTINCT CASE WHEN CASE WHEN json_valid(referral) THEN json_extract(referral,'$.type')='ad' ELSE 0 END THEN phone END) adCustomers,COALESCE(SUM(state='sent'),0) automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) errors FROM messages WHERE received>=? AND received<?").get(from,to);
    const o=raw.prepare("SELECT COUNT(*) total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to);
    expected[key]={...m,manual:o.total};
   }
@@ -317,5 +317,20 @@ test('human takeover during AI classification suppresses automatic delivery and 
   for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
   assert.equal(s.idle(),true);assert.equal(calls.length,0);
   const result=s.conversation(phone);assert.equal(result.customer.intent,'OEM/ODM');assert.equal(result.inbound[0].state,'paused');
+ }finally{s.close();}
+});
+
+test('manual work is separate from unread; confirmed manual reply clears it and new inbound reopens it',async()=>{
+ let clock=1800000000000;const phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'manual-out'}]})})});
+ try{
+  s.enqueue([{id:'ad-in',from:phone,name:'Customer',text:'Need cameras',timestamp:clock,referral:{type:'ad'}}]);s.pause(phone,true);
+  s.markRead(phone,['ad-in']);assert.equal(s.search('', '', '',1,true).length,0);
+  assert.equal(s.search('','','',1,false,'',false,true)[0].pending_manual,1);assert.equal(s.stats().all.adCustomers,1);
+  clock+=1000;await s.manualReply(phone,'Hello','0123456789abcdef');
+  assert.equal(s.search('','','',1,false,'',false,true).length,0);
+  clock+=1000;s.enqueue([{id:'new-in',from:phone,name:'Customer',text:'New request',timestamp:clock}]);
+  assert.equal(s.search('','','',1,false,'',false,true).length,1);
+  s.pause(phone,false);assert.equal(s.search('','','',1,false,'',false,true).length,0);
  }finally{s.close();}
 });
