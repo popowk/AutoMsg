@@ -10,9 +10,11 @@ function validateTranslation(input,previous={}){
  if(region&&!/^[a-z0-9-]{2,40}$/.test(region))throw Error('Azure 区域无效');
  const key=String(input.key||previous.key||'').trim();
  if(key.length>8192||/[\r\n]/.test(key)||enabled&&!key)throw Error('请填写有效的 Azure Translator 密钥');
- return {enabled,key,region};
+ const monthlyCharacters=input.monthlyCharacters??previous.monthlyCharacters;
+ if(monthlyCharacters!==undefined&&(!Number.isSafeInteger(monthlyCharacters)||monthlyCharacters<1||monthlyCharacters>100000000))throw Error('翻译每月字符预算无效');
+ return {enabled,key,region,...(monthlyCharacters===undefined?{}:{monthlyCharacters})};
 }
-function publicTranslation(s){return {enabled:s?.enabled===true,region:s?.region||'',hasKey:!!s?.key};}
+function publicTranslation(s){return {enabled:s?.enabled===true,region:s?.region||'',hasKey:!!s?.key,...(s?.monthlyCharacters===undefined?{}:{monthlyCharacters:s.monthlyCharacters})};}
 function activateTranslation(input,previous={},now=Date.now()){
  const next=validateTranslation(input,previous);
  next.enabledAt=next.enabled?(previous.enabled===true&&Number.isSafeInteger(previous.enabledAt)&&previous.enabledAt>0&&previous.enabledAt<=now+60000?previous.enabledAt:now):0;
@@ -40,7 +42,8 @@ async function requestTranslation(settings,text,fetchImpl,allowed,recordUsage){
    if(settings.region&&settings.region!=='global')headers['Ocp-Apim-Subscription-Region']=settings.region;
    recordUsage({requests:1,characters:Array.from(text).length});
    response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
-  }catch{
+  }catch(err){
+   if(err?.budget)throw err;
    if(attempt<1){await sleep(350);continue;}
    const error=Error('翻译服务暂不可用');error.transient=true;throw error;
   }
@@ -61,7 +64,7 @@ async function requestTranslation(settings,text,fetchImpl,allowed,recordUsage){
   return {text:translated===text?'':translated.slice(0,8192),language:lang};
  }
 }
-async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false,recordUsage=delta=>cloudGuard?.recordUsage('translation',delta)}={}){
+async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false,recordUsage=delta=>cloudGuard?.reserveRequests('translation',settings,delta)}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
  return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed,recordUsage),{probe}):requestTranslation(s,input,fetchImpl,allowed,recordUsage));
