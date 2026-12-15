@@ -702,7 +702,15 @@ async function loadCloudHealth(){
  for(const [kind,label] of [['speech','语音识别'],['translation','Azure 翻译']]){
   const v=value[kind]||{},row=document.createElement('div');
   row.append(element('strong',label+' · '+(labels[v.state]||'未知')));
-  row.append(element('p','今日任务 '+(v.started||0)+' · 成功 '+(v.succeeded||0)+' · 失败 '+(v.failed||0)+' · 暂停跳过 '+(v.blocked||0),'muted'));
+  const today=v.usage?.today||v,month=v.usage?.monthly||{};
+  row.append(element('p','今日任务 '+(today.started||0)+' · 成功 '+(today.succeeded||0)+' · 失败 '+(today.failed||0)+' · 暂停跳过 '+(today.blocked||0),'muted'));
+  if(v.usage){
+   const number=n=>Number(n||0).toLocaleString('zh-CN');
+   const minutes=n=>(Number(n||0)/60000).toFixed(1);
+   row.append(element('p',kind==='translation'?'今日提交 '+number(today.characters)+' 字符 · 本月 '+number(month.characters)+' 字符':'今日已知音频 '+minutes(today.audioMs)+' 分钟 · 本月 '+minutes(month.audioMs)+' 分钟','muted'));
+   row.append(element('p','今日接口请求 '+number(today.requests)+' · 本月 '+number(month.requests)+(kind==='speech'?' · 本月未返回时长 '+number(month.unknownDuration)+' 次':''),'muted'));
+   if(!v.usage.storageHealthy)row.append(element('p','本地统计保存异常，当前数据可能不完整','muted'));
+  }
   if(v.state==='cooldown')row.append(element('p',(reasons[v.reason]||'服务异常')+' · '+beijingTime(v.retryAt)+' 后尝试恢复','muted'));
   box.append(row);
  }
