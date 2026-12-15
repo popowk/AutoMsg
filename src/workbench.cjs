@@ -114,7 +114,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  // Pending manual work is independent of unread messages. Only a confirmed
  // human/device reply clears the latest inbound request. Do not count calls.
- const pendingManual="(c.paused=1 AND c.opted_out=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND m.state NOT IN ('opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)))";
+ const pendingManual=contactColumns.has("paused")&&contactColumns.has("opted_out")&&columns(db,"messages").some(c=>c.name==="attachment")?"(c.paused=1 AND c.opted_out=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND m.state NOT IN ('opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)))":"0";
  const base="SELECT c.*,"+pendingManual+" AS pending_manual,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  const markOne=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
  let jsonEach=false;try{jsonEach=statement(db,"SELECT COUNT(*) AS n FROM json_each('[]')").get().n===0;}catch{}
