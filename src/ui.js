@@ -809,6 +809,18 @@ async function loadCloudHealth(){
   if(kind==='speech')detail.push('本月未知时长 '+(month.unknownDuration||0)+' 次');
   if(v.usage&&!v.usage.storageHealthy)detail.push('本地统计保存异常');
   if(v.state==='cooldown')detail.push((reasons[v.reason]||'服务异常')+' · '+beijingTime(v.retryAt)+' 后恢复测试');
+  const reference=v.reference;
+  if(reference&&Number.isFinite(reference.limit)&&reference.limit>0&&v.usage){
+   const period=reference.period==='month'?month:today,used=Number(period[reference.field]||0);
+   const ratio=Math.max(0,used/reference.limit),percent=(ratio*100).toFixed(ratio<0.01&&used>0?2:1)+'%';
+   const meter=element('span','','cloud-health-meter'),progress=document.createElement('progress');
+   progress.max=reference.limit;progress.value=Math.min(reference.limit,used);progress.setAttribute('aria-label',reference.label+' · 本地估算 '+percent);
+   meter.dataset.high=String(ratio>=0.8);
+   const limit=reference.field==='audioMs'?(reference.limit/60000).toFixed(0)+' 分钟':reference.limit.toLocaleString('zh-CN')+(reference.field==='requests'?' 次':' 字');
+   const amount=reference.field==='audioMs'?(used/60000).toFixed(1):used.toLocaleString('zh-CN');
+   meter.append(progress,element('span',percent),element('span','/'+limit));meter.title=reference.label+'；本地'+(reference.period==='month'?'本月':'今日')+' '+amount+'，非账户实际剩余额度';row.append(meter);
+   detail.push(meter.title);
+  }else detail.push('服务商额度未获取');
   row.title=detail.join('；');box.append(row);
  }
 }
