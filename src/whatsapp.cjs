@@ -674,7 +674,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // successful-delivery claim. Never include raw attachment locators.
         const reason=route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
-          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120)};
+          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(reason.quick?{quick:true}:{})};
           if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
@@ -702,7 +702,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(post||plan.state)saveFlow.run(m.phone,JSON.stringify(post||plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
-          if(rule.steps?.length||switching)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
+          if(rule.steps?.length||switching||rule.receptionMode==='quick')saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.done&&rule.steps?.some(step=>step.reuseKnown===true)){
             const remembered=JSON.stringify(rememberKnown(rule,plan,c.known_customer,now()));
