@@ -282,3 +282,13 @@ test('online speech presets preserve same-provider draft keys and clear keys on 
  assert.deepEqual(fn(custom,sf,'FunAudioLLM/SenseVoiceSmall'),{url:sf,model:'FunAudioLLM/SenseVoiceSmall',clearDraftKey:true});
  assert.equal(fn('',custom,'whisper-test').clearDraftKey,true);
 });
+
+
+test('receipt-only updates retain the outgoing bubble and embedded media node',()=>{
+ const code=extract('function patchChatHistory(history,scope,items,render){','async function loadConversation(older=false){');
+ const patch=new Function('const beijingTime=()=>"12:00",messageState=s=>s;'+code+';return patchChatHistory;')();
+ const children=[],history={replaceChildren(){children.splice(0);},get firstElementChild(){return children[0]||null;},insertBefore(node,cursor){node.remove();const i=cursor===null?children.length:children.indexOf(cursor);children.splice(i,0,node);}};let renders=0,read=false;
+ const status={textContent:'sent',classList:{toggle:(name,value)=>{read=value;}}};const render=()=>({querySelector:()=>status,get nextElementSibling(){return children[children.indexOf(this)+1]||null;},remove(){const i=children.indexOf(this);if(i>=0)children.splice(i,1);},sequence:++renders});
+ const item={key:'manual:one',kind:'outgoing',text:'',state:'device_sent',attachment:'media',time:1,receipt_level:0};
+ patch(history,'A',[item],render);const original=children[0];patch(history,'A',[{...item,receipt_level:1}],render);assert.match(status.textContent,/已送达/);patch(history,'A',[{...item,receipt_level:2}],render);assert.match(status.textContent,/对方已读/);assert.equal(read,true);assert.equal(renders,1);assert.equal(children[0],original);patch(history,'B',[item],render);assert.equal(renders,2);
+});

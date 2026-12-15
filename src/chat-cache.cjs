@@ -31,20 +31,30 @@ function createChatCache(root,{limit=1024*1024*1024,now=Date.now}={}){
    return {mime:meta.mime,name:meta.name,data:bytes.subarray(len+4)};
   }catch{return null;}
  }
+ let estimatedBytes=null,writes=0;
  function prune(){
   const files=[];let total=0;
   for(const name of fs.readdirSync(root)){if(!/^[a-f0-9]{64}\.cache$/.test(name))continue;try{const p=path.join(root,name),s=fs.statSync(p);files.push({p,size:s.size,time:s.mtimeMs});total+=s.size;}catch{}}
-  if(total<=limit)return;
-  files.sort((a,b)=>a.time-b.time);
-  for(const item of files){if(total<=limit)break;try{fs.unlinkSync(item.p);total-=item.size;}catch{}}
+  if(total>limit){files.sort((a,b)=>a.time-b.time);for(const item of files){if(total<=limit)break;try{fs.unlinkSync(item.p);total-=item.size;}catch{}}}
+  estimatedBytes=total;writes=0;
  }
  function put(kind,id,asset){
   if(!Buffer.isBuffer(asset?.data)||!asset.data.length||asset.data.length>MAX)return false;
   const meta=Buffer.from(JSON.stringify({kind,mime:String(asset.mime||'application/octet-stream').slice(0,100),name:String(asset.name||'attachment').slice(0,120)}));
   const head=Buffer.alloc(4);head.writeUInt32BE(meta.length);
   const target=file(kind,id),temp=target+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
-  try{fs.writeFileSync(temp,Buffer.concat([head,meta,asset.data]),{mode:0o600});fs.renameSync(temp,target);prune();return true;}
-  catch{try{fs.unlinkSync(temp);}catch{}return false;}
+  try{
+   // A service is the sole cache writer for its account. Reconcile on
+   // first use, periodically and before pruning; avoid a directory walk
+   // for each small attachment while retaining the existing size limit.
+   if(estimatedBytes===null)prune();
+   let oldSize=0;try{oldSize=fs.statSync(target).size;}catch{}
+   fs.writeFileSync(temp,Buffer.concat([head,meta,asset.data]),{mode:0o600});fs.renameSync(temp,target);
+   estimatedBytes=Math.max(0,estimatedBytes-oldSize)+head.length+meta.length+asset.data.length;
+   if(++writes>=64||estimatedBytes>limit)prune();
+   return true;
+  }
+  catch{estimatedBytes=null;try{fs.unlinkSync(temp);}catch{}return false;}
  }
  return {get,has,put};
 }

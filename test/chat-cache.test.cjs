@@ -56,3 +56,14 @@ test('linked device media is prefetched after reconnect and can be opened offlin
  s.close();online=false;s=createReception(options);assert.deepEqual(await s.downloadAttachment(id),asset);assert.equal(downloads,1);
  }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('small cache writes avoid full directory scans and replacements update byte accounting',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-scan-')),original=fs.readdirSync;let scans=0;
+ fs.readdirSync=function(...args){if(args[0]===root)scans++;return original.apply(this,args);};
+ try{const cache=createChatCache(root,{limit:1024*1024}),asset={data:Buffer.alloc(30),mime:'image/png',name:'a'};
+  for(let i=0;i<20;i++)assert.equal(cache.put('media',String(i),asset),true);
+  assert.equal(scans,1);for(let i=0;i<20;i++)assert.equal(cache.put('media',String(i),asset),true);assert.equal(scans,1);
+  assert.ok(cache.has('media','0'));assert.ok(cache.has('media','19'));
+ }finally{fs.readdirSync=original;fs.rmSync(root,{recursive:true,force:true});}
+});
