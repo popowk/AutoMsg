@@ -1,5 +1,6 @@
 'use strict';
-const {statement,transaction}=require('./sql.cjs');
+const {statement,transaction,columns}=require('./sql.cjs');
+const {languages}=require('./localization.cjs');
 const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
 const {routeIntent,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
@@ -88,6 +89,7 @@ function auditRules(input){
 }
 function createUtilities(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS quick_replies(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS diagnostic_log(id INTEGER PRIMARY KEY,source TEXT NOT NULL,event_id TEXT NOT NULL,time INTEGER NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL); CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(time); CREATE TABLE IF NOT EXISTS utility_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
+ if(!columns(db,'quick_replies').some(c=>c.name==='language'))db.exec("ALTER TABLE quick_replies ADD COLUMN language TEXT NOT NULL DEFAULT ''");
  if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
   db.exec("INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'automatic',id,received,state,error FROM messages WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'manual',id,created,state,error FROM outgoing WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'webhook',n.message_id,m.received,n.state,n.error FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted'); INSERT INTO utility_meta VALUES('logs_initialized','1')");
  }
@@ -123,8 +125,8 @@ function createUtilities(db,now=Date.now){
  function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');statement(db,"INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
  function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
-  if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096)||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
-  transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);});
+  if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096||(x.language!==undefined&&x.language!==''&&!languages.includes(x.language)))||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
+  transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies(id,title,body,language) VALUES(?,?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body,x.language||'');});
  }
  clean();
  return {retention,setRetention,clean,quick,setQuick,task,recordCorrection,corrections,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};

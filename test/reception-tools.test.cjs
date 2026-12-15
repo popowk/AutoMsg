@@ -85,3 +85,15 @@ test('rule audit detects configured alias collisions without treating exact or d
  assert.equal(aliases[0].priorityTie,true);
  assert.doesNotMatch(JSON.stringify(aliases),/Exact|Disabled/);
 });
+
+
+test('quick replies support validated language labels and retain legacy universal entries',()=>{
+ const s=createReception({file:':memory:',now:()=>1800000000000,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  const items=[{id:'a',title:'A',body:'Legacy'},{id:'b',title:'B',body:'ধন্যবাদ',language:'bn'},{id:'c',title:'C',body:'धन्यवाद',language:'ne'}];
+  s.utilities.setQuick(items);
+  assert.deepEqual(s.utilities.quick().map(r=>r.language),['','bn','ne']);
+  assert.throws(()=>s.utilities.setQuick([{...items[0],language:'invalid'}]),/快捷话术无效/);
+  assert.deepEqual(s.utilities.quick().map(r=>r.body),items.map(r=>r.body));
+ }finally{s.close();}
+});

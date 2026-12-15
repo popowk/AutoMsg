@@ -1011,10 +1011,13 @@ function localizedQuickSuggestions(rules,customer){
 function refreshQuickOptions(){
  const sel=$('quick-select'),ctx=sel.customerContext;
  const suggestions=ctx&&ctx.account===account&&ctx.customer.phone===selectedCustomer?localizedQuickSuggestions(rules,ctx.customer):[];
- const key=JSON.stringify([quickItems,suggestions]);
+ const lang=ctx&&ctx.account===account&&ctx.customer.phone===selectedCustomer?ctx.customer.language||'':'';
+ const rank=x=>lang&&x.language===lang?0:!x.language?1:2;
+ const ordered=[...quickItems].sort((a,b)=>rank(a)-rank(b));
+ const key=JSON.stringify([lang,ordered,suggestions]);
  if(sel.quickKey===key)return;
- sel.quickKey=key;sel.quickChoices=[...suggestions,...quickItems];
- sel.replaceChildren(new Option('快捷话术',''));for(const x of sel.quickChoices)sel.add(new Option(x.title,x.id));
+ sel.quickKey=key;sel.quickChoices=[...suggestions,...ordered];
+ sel.replaceChildren(new Option('快捷话术',''));for(const x of sel.quickChoices)sel.add(new Option(x.title+(x.language?' · '+(replyLanguages.find(([code])=>code===x.language)?.[1]||x.language):''),x.id));
 }
 async function loadQuick(preloaded){
  const current=snapshot(),r=preloaded??await api('quick',undefined,{},current.account);if(!isCurrent(current))return false;
@@ -1022,7 +1025,7 @@ async function loadQuick(preloaded){
 }
 $('quick-select').onchange=()=>{const x=($('quick-select').quickChoices||quickItems).find(x=>x.id===$('quick-select').value);if(x&&(!hasReplyDraft()||confirm('替换当前回复草稿？')))$('manual-text').value=x.body;$('quick-select').value='';};
 let quickDraft=null,quickScope=null,quickSaving=false;
-function renderQuick(){const root=$('quick-editor');root.replaceChildren();for(const [i,x] of (quickDraft||[]).entries()){const row=entry(root,[],'rule');field(row,'名称',x.title,v=>x.title=v,'text',false);field(row,'话术',x.body,v=>x.body=v,'textarea',false);row.append(button('删除',()=>{if(quickSaving||!quickDraft)return;quickDraft.splice(i,1);renderQuick();}));}}
+function renderQuick(){const root=$('quick-editor');root.replaceChildren();for(const [i,x] of (quickDraft||[]).entries()){const row=entry(root,[],'rule');field(row,'名称',x.title,v=>x.title=v,'text',false);const lang=options(element('select'),[['','通用'],...replyLanguages],x.language||'');lang.onchange=()=>{x.language=lang.value;};labeled(row,'适用语言',lang);field(row,'话术',x.body,v=>x.body=v,'textarea',false);row.append(button('删除',()=>{if(quickSaving||!quickDraft)return;quickDraft.splice(i,1);renderQuick();}));}}
 function closeQuick(){
  if(quickSaving)return;
  quickDraft=null;quickScope=null;$('quick-editor').replaceChildren();if($('quick-dialog').open)$('quick-dialog').close();
@@ -1031,7 +1034,7 @@ $('edit-quick').onclick=action(async()=>{
  if(!account)throw Error('请先选择账号');const control=$('edit-quick'),dialog=$('quick-dialog'),current=snapshot();if(control.disabled||dialog.open)return;
  control.disabled=true;try{if(!await loadQuick()||!isCurrent(current)||activePanel()!=='inbox')return;quickDraft=structuredClone(quickItems);quickScope=current;renderQuick();dialog.showModal();}finally{control.disabled=false;}
 });
-$('quick-add').onclick=()=>{if(!quickDraft||quickSaving)return;quickDraft.push({id:newId(),title:'',body:''});renderQuick();};
+$('quick-add').onclick=()=>{if(!quickDraft||quickSaving)return;quickDraft.push({id:newId(),title:'',body:'',language:''});renderQuick();};
 $('quick-save').onclick=action(async()=>{
  if(!quickDraft||quickSaving||!isCurrent(quickScope))return;
  const current=quickScope,items=structuredClone(quickDraft),dialog=$('quick-dialog');quickSaving=true;dialog.inert=true;
