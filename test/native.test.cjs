@@ -432,3 +432,21 @@ test('native retries failed local ingestion in order across monitor ticks and ex
   fail=false;engine.checkNetwork();assert.equal(engine.status('12345').ingest.pending,0);assert.equal(received.length,402);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('encrypted native ingestion backlog survives process recreation without plaintext or duplicate automatic work',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-ingest-persist-')),key=require('node:crypto').randomBytes(32),{keyVault}=require('../scripts/lite-host.cjs'),vault=keyVault(key),received=[];let fail=true,ev,engine;
+ const lib={BufferJSON:{replacer:(k,v)=>v,reviver:(k,v)=>v},initAuthCreds:()=>({}),default:()=>{ev=new EventEmitter();return {ev,end(){}};}};
+ const make=()=>createNative({root,vault,load:async()=>lib,now:()=>1800000000000,networkInterfaces:()=>({eth0:[{address:'192.0.2.1',family:'IPv4'}]}),onMessage:(_id,rows)=>{if(fail)throw Error('database busy');received.push(...rows.map(r=>r.id));}});
+ const msg={key:{id:'persisted',fromMe:false,remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:1800000000,message:{conversation:'secret customer text'}};
+ const file=path.join(root,'12345','.ingest-v1');
+ try{
+  engine=make();await engine.start('12345');ev.emit('connection.update',{connection:'open'});ev.emit('messages.upsert',{type:'notify',messages:[msg]});
+  assert.equal(engine.status('12345').ingest.storage,'durable');assert.equal(engine.status('12345').ingest.pending,1);
+  assert.ok(fs.existsSync(file));assert.doesNotMatch(fs.readFileSync(file,'utf8'),/secret customer text|123456789/);
+  engine.close();engine=make();await engine.start('12345');ev.emit('connection.update',{connection:'open'});
+  assert.equal(engine.receptionReady('12345'),false);assert.equal(engine.status('12345').ingest.pending,1);
+  fail=false;engine.checkNetwork();assert.deepEqual(received,['persisted']);assert.equal(engine.receptionReady('12345'),true);assert.equal(fs.existsSync(file),false);
+  engine.close();engine=make();await engine.start('12345');ev.emit('connection.update',{connection:'open'});engine.checkNetwork();assert.deepEqual(received,['persisted']);
+ }finally{engine?.close();key.fill(0);fs.rmSync(root,{recursive:true,force:true});}
+});
