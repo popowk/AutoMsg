@@ -195,3 +195,25 @@ test('Hindi and Urdu explicit intent phrases match configured local rules before
  const excluded=validateRules([{id:'purchase',intent:'purchase',keywords:['price'],exclusions:['सीसीटीवी'],mode:'contains',priority:1,reply:'Purchase'}]);
  assert.equal(matchIntent('सीसीटीवी की कीमत बताइए',excluded),null);
 });
+
+test('first native LID notification waits briefly for verified phone mapping and uses latest identity',async()=>{
+ const calls=[],clock=1800000000000,alias='lid:123456789012345';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[],getNotification:()=>({enabled:true,url:'https://example.test/hook',format:'json'}),fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true};}});
+ try{
+  const m={id:'identity',from:alias,name:alias,text:'Need a price',timestamp:clock,referral:{type:'ad'}};
+  s.enqueue([m]);assert.equal(calls.length,0);
+  s.learnNumber(alias,'9779812345678');
+  s.enqueue([{...m,name:'Customer Nepal'}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(calls.length,1);
+  assert.equal(calls[0].customer_phone,'9779812345678');assert.equal(calls[0].customer_country,'尼泊尔');assert.equal(calls[0].customer_id,alias);assert.equal(calls[0].customer_name,'Customer Nepal');assert.equal(calls[0].customer_source,'ad');
+  s.enqueue([{...m,id:'later',timestamp:clock+1}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.conversation(alias).customer.name,'Customer Nepal');assert.equal(calls[1].customer_name,'Customer Nepal');
+ }finally{s.close();}
+});
+test('unresolved LID is not interpreted as a phone or displayed as a customer name',()=>{
+ const m={id:'unknown',phone:'lid:123456789012345',name:'lid:123456789012345',body:'Hello',received:1800000000000};
+ const p=payload(m,'json');assert.equal(p.customer_name,'未命名客户');assert.equal(p.customer_phone,'');assert.equal(p.customer_id,m.phone);
+ assert.match(payload(m,'dingtalk').text.content,/号码：未知/);assert.doesNotMatch(payload(m,'dingtalk').text.content,/lid:/);
+});
