@@ -292,3 +292,10 @@ test('receipt-only updates retain the outgoing bubble and embedded media node',(
  const item={key:'manual:one',kind:'outgoing',text:'',state:'device_sent',attachment:'media',time:1,receipt_level:0};
  patch(history,'A',[item],render);const original=children[0];patch(history,'A',[{...item,receipt_level:1}],render);assert.match(status.textContent,/已送达/);patch(history,'A',[{...item,receipt_level:2}],render);assert.match(status.textContent,/对方已读/);assert.equal(read,true);assert.equal(renders,1);assert.equal(children[0],original);patch(history,'B',[item],render);assert.equal(renders,2);
 });
+
+
+test('jump-to-latest control only appears when viewing older conversation history',()=>{
+ const code=extract('function updateChatJump(history){','let searchTimer;');const control={hidden:true};const update=new Function('$',code+';return updateChatJump;')(()=>control);
+ update({scrollHeight:1000,scrollTop:100,clientHeight:300});assert.equal(control.hidden,false);
+ update({scrollHeight:1000,scrollTop:650,clientHeight:300});assert.equal(control.hidden,true);
+});
