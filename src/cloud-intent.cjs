@@ -41,9 +41,11 @@ function rank(query,reference){
  // Conservative starting thresholds, not calibrated probabilities.
  return score>=0.76&&margin>=0.10?{intent,score,margin}:null;
 }
-async function embed(key,input,fetchImpl){
- const response=await fetchImpl(URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model:MODEL,input,encoding_format:'float'}),redirect:'error',signal:AbortSignal.timeout(8000)});
- if(!response.ok||!response.body){await discardBody(response);throw Error('意向识别服务请求失败');}
+async function embed(key,input,fetchImpl,recordUsage=()=>{},deadline=Date.now()+8000){
+ const remaining=deadline-Date.now();if(remaining<=0){const e=Error('意向识别超时');e.transient=true;throw e;}
+ recordUsage({requests:1,characters:input.reduce((n,t)=>n+Array.from(t).length,0)});
+ let response;try{response=await fetchImpl(URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model:MODEL,input,encoding_format:'float'}),redirect:'error',signal:AbortSignal.timeout(Math.min(8000,remaining))});}catch{const e=Error('意向识别服务暂不可用');e.transient=true;throw e;}
+ if(!response.ok||!response.body){const e=Error('意向识别服务请求失败');e.status=response.status;const raw=String(response.headers?.get('retry-after')||'').trim(),delay=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();if(Number.isFinite(delay)&&delay>0)e.retryAfterMs=Math.min(600000,delay);await discardBody(response);throw e;}
  const data=JSON.parse((await readBounded(response.body,2*1024*1024,'意向识别响应过大')).toString('utf8')).data;
  if(!Array.isArray(data)||data.length!==input.length)throw Error('意向向量格式无效');
  const result=new Array(input.length);
@@ -53,19 +55,22 @@ async function embed(key,input,fetchImpl){
 }
 // Reuse only the public sample vectors, not customer messages or vectors.
 let cached=null,loading=null;
-async function references(key,fetchImpl){
+async function references(key,fetchImpl,recordUsage,deadline){
  if(cached&&cached.fetchImpl===fetchImpl)return cached.vectors;
- if(loading&&loading.fetchImpl===fetchImpl)return loading.promise;
- const request={fetchImpl,promise:null};request.promise=(async()=>{const vectors=[];for(let i=0;i<entries.length;i+=16)vectors.push(...await embed(key,entries.slice(i,i+16).map(x=>x.text),fetchImpl));cached={fetchImpl,vectors};return vectors;})().finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
+ if(loading&&loading.fetchImpl===fetchImpl&&loading.key===key)return loading.promise;
+ const request={fetchImpl,key,promise:null};request.promise=(async()=>{const vectors=[];for(let i=0;i<entries.length;i+=16)vectors.push(...await embed(key,entries.slice(i,i+16).map(x=>x.text),fetchImpl,recordUsage,deadline));cached={fetchImpl,vectors};return vectors;})().finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
 }
 let active=0;
-async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true}={}){
+async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard}={}){
  if(!settings?.enabled||!settings.key||active>=3||!allowed())return null;
  const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
- active++;try{const reference=await references(settings.key,fetchImpl);if(!allowed())return null;const [query]=await embed(settings.key,[clean],fetchImpl);return allowed()?rank(query,reference):null;}catch{return null;}finally{active--;}
+ const deadline=Date.now()+12000,recordUsage=delta=>cloudGuard?.recordUsage('intent',delta);
+ const task=async()=>{const reference=await references(settings.key,fetchImpl,recordUsage,deadline);if(!allowed())return null;const [query]=await embed(settings.key,[clean],fetchImpl,recordUsage,deadline);return allowed()?rank(query,reference):null;};
+ active++;try{return await (cloudGuard?cloudGuard.run('intent',settings,task):task());}catch{return null;}finally{active--;}
 }
-async function testIntent(settings,fetchImpl=globalThis.fetch){
+async function testIntent(settings,fetchImpl=globalThis.fetch,{cloudGuard}={}){
  const s=validateIntent({...settings,enabled:true}),start=Date.now();
- await embed(s.key,['Public test: product catalog'],fetchImpl);return {ok:true,elapsedMs:Date.now()-start};
+ const task=()=>embed(s.key,['Public test: product catalog'],fetchImpl,delta=>cloudGuard?.recordUsage('intent',delta));
+ await (cloudGuard?cloudGuard.run('intent',s,task,{probe:true}):task());return {ok:true,elapsedMs:Date.now()-start};
 }
 module.exports={validateIntent,publicIntent,redact,classify,testIntent,rank,vector,SAMPLES};

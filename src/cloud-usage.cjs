@@ -10,7 +10,7 @@ function createCloudUsage(file,{now=Date.now}={}){
   if(saved.version!==1||!saved.days||typeof saved.days!=='object'||Array.isArray(saved.days))throw Error('invalid usage');
   for(const [day,row] of Object.entries(saved.days)){
    if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!row||typeof row!=='object')continue;
-   for(const kind of ['speech','translation'])if(row[kind]){
+   for(const kind of ['speech','translation','intent'])if(row[kind]){
     days[day]??={};days[day][kind]=Object.fromEntries(FIELDS.map(k=>[k,Number.isSafeInteger(row[kind][k])&&row[kind][k]>=0?row[kind][k]:0]));
    }
   }
@@ -26,7 +26,7 @@ function createCloudUsage(file,{now=Date.now}={}){
   }catch{healthy=false;try{fs.unlinkSync(temp);}catch{}}
  }
  function record(kind,delta,at=now()){
-  if(!['speech','translation'].includes(kind))return;
+  if(!['speech','translation','intent'].includes(kind))return;
   const day=dayOf(at),row=(days[day]??={}),c=(row[kind]??={});
   for(const k of FIELDS){const n=delta[k];if(Number.isSafeInteger(n)&&n>0)c[k]=Math.min(Number.MAX_SAFE_INTEGER,(c[k]||0)+n);}
   persist();
