@@ -138,6 +138,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // location only if unknown, without keeping an automated collection flow.
   return dealerPlan(dealerReply(replyLang,special.place||country?2:0),null,fields,true);
  }
+ if(special&&(!current||current.receptionMode==='quick')&&['technical_parameters','special_followup'].includes(special.kind)){
+  const sales=matcher.quickFor?.('purchase',message,clock)||matcher.quickFor?.('catalog',message,clock);
+  if(sales)return choose(sales,{kind:special.kind},prefillInput||message);
+ }
  if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
  if(valid&&state.localDealer){
   const value=String(message??'').trim();
@@ -152,10 +156,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
- if(listRule?.receptionMode==='quick'&&(!current||current.receptionMode==='quick'))return choose(listRule,{kind:'product_list'},prefillInput||message);
  if(listRule&&(!current||current.id===listRule.id&&state.index<2)){
   const decision=matcher.decide(message,clock);
   if((!decision.match||decision.match.id===listRule.id)&&!decision.candidates.length){
+   if(listRule.receptionMode==='quick')return choose(listRule,{kind:'product_list'},prefillInput||message);
    let plan=startPurchaseList(listRule,clock,account,list,lang);
    if(plan){plan=reuseKnown(listRule,plan,knownCustomer,clock,message,phoneCountry);return {rule:listRule,match:{id:listRule.id,intent:listRule.intent,reply:listRule.reply},plan,reason:{kind:'product_list'}};}
   }
@@ -189,7 +193,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const projectText=String(message||'').trim();
  const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
  const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
- if(structuredProject&&purchaseRule?.receptionMode==='quick'&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent)))return choose(purchaseRule,{kind:'project'},prefillInput||message);
+ if(structuredProject&&purchaseRule?.receptionMode==='quick'&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent)))return choose(purchaseRule,{kind:'project'},prefillInput||message);
  if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:purchaseRule.completionMediaId||'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
