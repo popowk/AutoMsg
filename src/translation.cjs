@@ -39,7 +39,7 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
    const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':settings.key};
    if(settings.region&&settings.region!=='global')headers['Ocp-Apim-Subscription-Region']=settings.region;
    response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
-  }catch(error){
+  }catch{
    if(attempt<1){await sleep(350);continue;}
    const error=Error('翻译服务暂不可用');error.transient=true;throw error;
   }
