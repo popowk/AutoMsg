@@ -72,3 +72,29 @@ test('unreadable ledger does not silently reset usage or permit provider calls',
   assert.equal(guard.summary('translation',{enabled:true}).state,'budget_unavailable');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('malformed counters in valid JSON fail closed and preserve the original budget file',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-usage-values-')),file=path.join(dir,'usage.json');
+ const now=()=>Date.UTC(2026,11,15,4),day='2026-12-15';
+ try{
+  for(const [date,row] of [[day,{translation:{characters:-1}}],[day,{translation:{characters:'1800000'}}],[day,{speech:{requests:null}}],[day,{intent:{requests:1.5}}],[day,{translation:[]}],[day,{translation:null}],['2026-02-30',{speech:{requests:12}}],[day,[]]]){
+   const original=JSON.stringify({version:1,days:{[date]:row}});
+   fs.writeFileSync(file,original);
+   const ledger=createCloudUsage(file,{now}),guard=createCloudGuard({ledger,now});
+   assert.equal(ledger.summary('translation').storageHealthy,false);
+   let calls=0;await assert.rejects(translate({enabled:true,key:'test'},'hello',async()=>{calls++;},{cloudGuard:guard}),/用量/);
+   assert.equal(calls,0);assert.equal(fs.readFileSync(file,'utf8'),original);
+   for(const kind of ['speech','intent'])assert.throws(()=>guard.reserveRequests(kind,{enabled:true},{requests:1}),/用量/);
+  }
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('sparse legacy usage counters remain valid and monthly aggregates saturate safely',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-usage-sparse-')),file=path.join(dir,'usage.json');
+ try{
+  fs.writeFileSync(file,JSON.stringify({version:1,days:{'2026-12-14':{translation:{characters:Number.MAX_SAFE_INTEGER}},'2026-12-15':{translation:{characters:7},speech:{requests:2}}}}));
+  const ledger=createCloudUsage(file,{now:()=>Date.UTC(2026,11,15,4)});
+  assert.equal(ledger.summary('translation').storageHealthy,true);assert.equal(ledger.summary('translation').monthly.characters,Number.MAX_SAFE_INTEGER);
+  assert.equal(ledger.summary('speech').today.requests,2);assert.equal(ledger.summary('speech').today.audioMs,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

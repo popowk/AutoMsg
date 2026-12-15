@@ -14,7 +14,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
  function open(){
   if(db)return db;
   db=new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS incidents(account TEXT PRIMARY KEY,target TEXT NOT NULL,first INTEGER NOT NULL,last INTEGER NOT NULL,announced INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS alerts(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,account TEXT NOT NULL,target TEXT NOT NULL,body TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL,created INTEGER NOT NULL,error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS alerts_due ON alerts(due,seq) WHERE state='pending'; UPDATE alerts SET state='pending' WHERE state='sending';");
+  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS incidents(account TEXT PRIMARY KEY,target TEXT NOT NULL,first INTEGER NOT NULL,last INTEGER NOT NULL,announced INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS alerts(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,account TEXT NOT NULL,target TEXT NOT NULL,body TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL,created INTEGER NOT NULL,error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS alerts_due ON alerts(due,seq) WHERE state='pending'; CREATE INDEX IF NOT EXISTS alerts_pending_account ON alerts(target,account,seq) WHERE state IN ('pending','sending'); UPDATE alerts SET state='pending' WHERE state='sending';");
   return db;
  }
  function syncTarget(s){
@@ -34,8 +34,9 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
   const d=open(),clock=now();
   transaction(d,()=>{
    if(Array.isArray(activeAccounts)){
-    for(const {account} of statement(d,'SELECT account FROM incidents').all())if(!activeAccounts.includes(account))statement(d,'DELETE FROM incidents WHERE account=?').run(account);
-    for(const {account} of statement(d,"SELECT DISTINCT account FROM alerts WHERE state='pending'").all())if(!activeAccounts.includes(account))statement(d,"UPDATE alerts SET state='cancelled',error='账号已停止监控' WHERE account=? AND state='pending'").run(account);
+    const active=new Set(activeAccounts);
+    for(const {account} of statement(d,'SELECT account FROM incidents').all())if(!active.has(account))statement(d,'DELETE FROM incidents WHERE account=?').run(account);
+    for(const {account} of statement(d,"SELECT DISTINCT account FROM alerts WHERE state='pending'").all())if(!active.has(account))statement(d,"UPDATE alerts SET state='cancelled',error='账号已停止监控' WHERE account=? AND state='pending'").run(account);
    }
    for(const sample of samples){
     if(!sample||typeof sample.account!=='string'||!sample.account||!Number.isFinite(sample.checked))continue;
