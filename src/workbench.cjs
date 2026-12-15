@@ -23,9 +23,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE outgoing ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
  db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
+ db.exec("CREATE TABLE IF NOT EXISTS outbound_receipts(phone TEXT NOT NULL,remote_id TEXT NOT NULL,level INTEGER NOT NULL,PRIMARY KEY(phone,remote_id))");
+ const receiptSql=table=>"COALESCE((SELECT r.level FROM outbound_receipts r WHERE r.phone="+table+".phone AND r.remote_id="+table+".remote_id),0) AS receipt_level";
  let active=0,compactSql;
  // Never return the native download envelope in conversation responses.
- const outgoingSql="SELECT id,phone,body,created,state,remote_id,error,media_id,CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',substr(json_extract(attachment,'$.name'),1,120),'caption',substr(json_extract(attachment,'$.caption'),1,4096),'kind',substr(json_extract(attachment,'$.kind'),1,32),'mime',substr(json_extract(attachment,'$.mime'),1,100)) ELSE '' END AS attachment FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200";
+ const outgoingSql="SELECT id,phone,body,created,state,remote_id,error,media_id,"+receiptSql('outgoing')+",CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',substr(json_extract(attachment,'$.name'),1,120),'caption',substr(json_extract(attachment,'$.caption'),1,4096),'kind',substr(json_extract(attachment,'$.kind'),1,32),'mime',substr(json_extract(attachment,'$.mime'),1,100)) ELSE '' END AS attachment FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200";
  function compactConversationSql(){
   if(compactSql)return compactSql;
   // Build after reception migrations finish. The SQLite result must not
@@ -34,14 +36,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const field=(name,max)=>"CASE WHEN json_type(attachment,'$."+name+"')='text' THEN substr(json_extract(attachment,'$."+name+"'),1,"+max+") ELSE NULL END";
   const vision="CASE WHEN json_type(attachment,'$.vision')='object' THEN json_object('category',"+field('vision.category',40)+",'status',"+field('vision.status',20)+",'model',"+field('vision.model',120)+",'description',"+field('vision.description',400)+") ELSE NULL END";
   const metadata="CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',"+field('name',120)+",'caption',"+field('caption',4096)+",'kind',"+field('kind',32)+",'mime',"+field('mime',100)+",'speech',"+field('speech',20)+",'vision',json("+vision+")) ELSE '' END AS attachment";
-  compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group','ingested_at'].includes(name)).join(',')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
+  compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group','ingested_at'].includes(name)).join(',')+','+receiptSql('messages')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
   return compactSql;
  }
  function readConversation(phone,compact,limit){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   const outgoing=statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
-  const inbound=statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,* FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
+  const inbound=statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,*,'+receiptSql('messages')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
   const moreHistory=outgoing.length>limit||inbound.length>limit;
   return {customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.speechRecognition&&typeof a.speechRecognition==='object'?{speechRecognition:{language:String(a.speechRecognition.language||'').slice(0,12),confidence:typeof a.speechRecognition.confidence==='number'?Math.max(0,Math.min(1,a.speechRecognition.confidence)):null}}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit};
  }
