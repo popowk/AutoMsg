@@ -325,7 +325,7 @@ test('avatar retry backoff continues after transient failures without rapid retr
 });
 
 test('notification deep link removes the fragment before exchanging its capability',async()=>{
- const code=extract('async function consumeNotificationLink(){','action(async()=>{try{\n const target=await consumeNotificationLink();');
+ const code=extract('async function consumeNotificationLink(){','action(async()=>{try{');
  const events=[],location={hash:'#chat='+'a'.repeat(64),pathname:'/',search:''},history={replaceState:()=>events.push('clear')};
  const globalApi=async(name,body)=>{events.push(name);assert.equal(body.token,'a'.repeat(64));return {ok:true,account:'a',phone:'123456789'};};
  const consume=new Function('location','history','globalApi',code+';return consumeNotificationLink;')(location,history,globalApi);
