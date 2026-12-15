@@ -31,13 +31,14 @@ function retryDelay(response,attempt){
  return Math.max(150,delay);
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function requestTranslation(settings,text,fetchImpl,allowed){
+async function requestTranslation(settings,text,fetchImpl,allowed,recordUsage){
  for(let attempt=0;;attempt++){
   if(!allowed())throw Error('翻译任务已取消');
   let response;
   try{
    const headers={'Content-Type':'application/json','Ocp-Apim-Subscription-Key':settings.key};
    if(settings.region&&settings.region!=='global')headers['Ocp-Apim-Subscription-Region']=settings.region;
+   recordUsage({requests:1,characters:Array.from(text).length});
    response=await fetchImpl(ENDPOINT,{method:'POST',headers,body:JSON.stringify([{Text:text}]),redirect:'error',signal:AbortSignal.timeout(6500)});
   }catch{
    if(attempt<1){await sleep(350);continue;}
@@ -56,13 +57,13 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
   return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
  }
 }
-async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false}={}){
+async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false,recordUsage=delta=>cloudGuard?.recordUsage('translation',delta)}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed),{probe}):requestTranslation(s,input,fetchImpl,allowed));
+ return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed,recordUsage),{probe}):requestTranslation(s,input,fetchImpl,allowed,recordUsage));
 }
-async function testTranslation(settings,fetchImpl=globalThis.fetch){
- const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl);
+async function testTranslation(settings,fetchImpl=globalThis.fetch,options={}){
+ const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl,options);
  if(!result.text)throw Error('翻译测试未返回中文译文');
  return {ok:true,elapsedMs:Date.now()-start};
 }

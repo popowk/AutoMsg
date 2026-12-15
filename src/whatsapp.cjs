@@ -400,7 +400,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed});
+      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta)});
     },{probe}));
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
