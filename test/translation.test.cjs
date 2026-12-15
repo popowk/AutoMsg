@@ -203,3 +203,30 @@ test('explicit single-message translation permits old text and transcribed voice
   s.recover();assert.deepEqual(calls,['Old voice transcript']);
  }finally{s.close();}
 });
+
+
+test('disabling and re-enabling translation clears stale pending voice messages without backfilling old history',async()=>{
+ let clock=1800000000000,config={...cfg,enabledAt:clock-1000};
+ const phone='254700000025',calls=[];
+ const settings={kind:'native',enabled:false,phone:'12345'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,translationFetchImpl:async(url,opts)=>{
+  calls.push(JSON.parse(opts.body)[0].Text);return Response.json([{translations:[{to:'zh-Hans',text:'中文'}]}]);
+ }});
+ const row=id=>s.conversation(phone).inbound.find(m=>m.id===id);
+ try{
+  s.enqueue([{id:'old-voice',from:phone,name:'Customer',text:'',timestamp:clock,history:true,attachment:{kind:'audio',mime:'audio/ogg',name:'voice.ogg',provider:'native'}}]);
+  assert.equal(row('old-voice').translation_state,'pending');
+  config={...config,enabled:false,enabledAt:0};s.resumeTranslations();
+  assert.equal(row('old-voice').translation_state,'disabled');
+  clock+=2000;config={...config,enabled:true,enabledAt:clock};s.resumeTranslations();
+  assert.equal(row('old-voice').translation_state,'disabled');
+  assert.deepEqual(calls,[]);
+  s.enqueue([{id:'fresh',from:phone,name:'Customer',text:'Fresh request',timestamp:clock,history:true}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(row('fresh').translation_state,'translated');assert.deepEqual(calls,['Fresh request']);
+  s.enqueue([{id:'queued-voice',from:phone,name:'Customer',text:'',timestamp:clock,history:true,attachment:{kind:'audio',mime:'audio/ogg',name:'voice.ogg',provider:'native'}}]);
+  assert.equal(row('queued-voice').translation_state,'pending');
+  clock+=2000;config={...config,enabledAt:clock};s.resumeTranslations();
+  assert.equal(row('queued-voice').translation_state,'disabled');assert.deepEqual(calls,['Fresh request']);
+ }finally{s.close();}
+});
