@@ -14,7 +14,7 @@ const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
-const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot,voiceLanguage}=require('./speech.cjs');
+const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot,voiceLanguage,createSpeechLimiter}=require('./speech.cjs');
 const {classify:classifyIntent}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {number,lid}=require('./message-address.cjs');
@@ -48,7 +48,7 @@ function validateSettings(input,previous={}){
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
 function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getIntentRecognition=()=>null,intentFetchImpl=globalThis.fetch,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
-  const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map();let prefetchRunning=false,avatarTail=Promise.resolve();
+  const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map(),avatarLimiter=createSpeechLimiter({limit:3,maxQueue:61,waitMs:45000});let prefetchRunning=false;
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
   const notificationColumns=new Set(statement(db,'PRAGMA table_info(notifications)').all().map(c=>c.name));
@@ -429,21 +429,24 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }finally{prefetchRunning=false;finish();}
   }
   async function customerAvatar(phone){
-    if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
-    const saved=chatCache.get('avatar',phone);if(saved)return saved;
-    const s=getSettings();if(closed||isDraining()||s?.archived||typeof s?.nativeAvatar!=='function'||!cacheRoot||avatarMiss.get(phone)>now())throw Error('头像不可用');
-    if(avatarFlight.has(phone))return avatarFlight.get(phone);
-    if(avatarFlight.size>=12)throw Error('头像请求过多');
-    const job=avatarTail.then(async()=>{
-      if(closed||isDraining()||getSettings()?.archived)throw Error('头像不可用');
-      const url=new URL(await s.nativeAvatar(phone));
+    if(closed)throw Error('头像不可用');
+    const contact=statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone);if(!contact)throw Error('客户不存在');
+    const verified=digits(contact.phone_number),key=verified||phone;
+    const saved=chatCache.get('avatar',key)||chatCache.get('avatar',phone);if(saved)return saved;
+    const s=getSettings();if(isDraining()||s?.archived||typeof s?.nativeAvatar!=='function'||!cacheRoot||s.nativeReady?.()===false||avatarMiss.get(key)>now())throw Error('头像不可用');
+    if(avatarFlight.has(key))return avatarFlight.get(key);
+    if(avatarFlight.size>=64)throw Error('头像请求过多');
+    let attempted=false;
+    const job=avatarLimiter.run(async()=>{
+      const current=getSettings();if(closed||isDraining()||current?.archived||current?.nativeReady?.()===false||typeof current?.nativeAvatar!=='function')throw Error('头像不可用');
+      attempted=true;const url=new URL(await current.nativeAvatar(phone,verified));
       if(url.protocol!=='https:'||!['pps.whatsapp.net','mmg.whatsapp.net','media.whatsapp.net'].includes(url.hostname)||url.username||url.password||url.port)throw Error('头像地址无效');
       const response=await fetchImpl(url.href,{redirect:'error',signal:AbortSignal.timeout(10000)});
       const mime=String(response.headers.get('content-type')||'').split(';')[0].toLowerCase();
       if(!response.ok||!response.body||!['image/jpeg','image/png','image/webp'].includes(mime)||Number(response.headers.get('content-length'))>512*1024){await discardBody(response);throw Error('头像不可用');}
-      const value=await readAttachment(response.body,mime,'avatar',512*1024);chatCache.put('avatar',phone,value);return value;
-    }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
-    avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
+      const value=await readAttachment(response.body,mime,'avatar',512*1024);chatCache.put('avatar',key,value);avatarMiss.delete(key);return value;
+    }).catch(e=>{if(attempted&&!closed&&getSettings()?.nativeReady?.()!==false){if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(key,now()+5*60000);}throw e;}).finally(()=>{avatarFlight.delete(key);finish();});
+    avatarFlight.set(key,job);return job;
   }
   async function recognizeVoice(asset,s,speech,phone,id,{probe=false,languageOverride=''}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
