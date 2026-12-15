@@ -264,3 +264,17 @@ test('offline reconnect defers socket and proxy creation until a usable network 
   engine.stop('12345');address='10.0.0.3';engine.checkNetwork();assert.equal(timers.size,0);assert.equal(sockets.length,2);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('outgoing delivery and read receipts exclude incoming, group, unrelated reader and stale sockets',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-receipts-')),ev=new EventEmitter(),receipts=[],reads=[];
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{},onRead:(...args)=>reads.push(args),onReceipt:(...args)=>receipts.push(args)});
+ const key={id:'out',remoteJid:'123456789@s.whatsapp.net',fromMe:true};
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});
+ ev.emit('messages.update',[{key,update:{status:2}},{key,update:{status:3}},{key,update:{status:4}},{key:{...key,fromMe:false},update:{status:4}},{key:{...key,remoteJid:'123456@g.us'},update:{status:4}}]);
+ ev.emit('message-receipt.update',[{key,receipt:{userJid:'987654321@s.whatsapp.net',readTimestamp:100}},{key,receipt:{userJid:key.remoteJid,readTimestamp:100}}]);
+ assert.deepEqual(receipts,[['12345','123456789','out',1],['12345','123456789','out',2],['12345','123456789','out',2]]);assert.equal(reads.length,1);
+ engine.stop('12345');ev.emit('messages.update',[{key,update:{status:4}}]);assert.equal(receipts.length,3);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});
