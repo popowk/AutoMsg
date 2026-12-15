@@ -240,3 +240,13 @@ test('customer list keeps metadata left aligned and separates advertising and un
  assert.match(css,/\.contact-button>\.contact-ad\{position:absolute;right:8px;bottom:7px;color:var\(--danger,#dc2626\)/);
  assert.match(css,/\.contact-button>\.contact-meta\{grid-row:3;justify-content:flex-start/);
 });
+
+test('speech provider choice replaces editable model and endpoint fields',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['speech-url','speech-model','speech-language'])assert.match(html,new RegExp('<input id="'+id+'" type="hidden"'));
+ for(const id of ['speech-cloudflare','speech-siliconflow'])assert.ok(html.includes('id="'+id+'" aria-pressed="false"'));
+ assert.ok(html.includes('id="speech-provider-note"'));
+ assert.match(html,/<details><summary>云端服务状态与用量<\/summary>/);
+ assert.match(js,/chooseSpeechPreset\(siliconflowSpeechURL,siliconflowSpeechModel\)/);
+ assert.match(css,/\.recognition-provider button\[aria-pressed=true\]/);
+});
