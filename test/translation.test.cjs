@@ -180,3 +180,26 @@ test('queued Azure tasks recheck shared cooldown after the first authentication 
  assert.equal(cloudGuard.summary('translation',cfg).started,3);
  assert.equal(cloudGuard.summary('translation',cfg).blocked,5);
 });
+
+test('explicit single-message translation permits old text and transcribed voice without backfill or duplicate notifications',async()=>{
+ const clock=1800000000000,phone='254712345678',calls=[],notices=[],replies=[];
+ const config={...cfg,enabledAt:clock-1000};
+ const settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async(to,text)=>{replies.push(text);return {ok:true,id:'out'};}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,getNotification:()=>({enabled:true,url:'https://notify.example/hook',format:'json'}),translationFetchImpl:async(url,opts)=>{
+  calls.push(JSON.parse(opts.body)[0].Text);return Response.json([{translations:[{to:'zh-Hans',text:'中文译文'}]}]);
+ },fetchImpl:async(url,opts)=>{notices.push(JSON.parse(opts.body));return Response.json({ok:true});}});
+ try{
+  s.enqueue([{id:'old-text',from:phone,name:'Customer',text:'Old request',timestamp:clock-5000,history:true},{id:'old-voice',from:phone,name:'Customer',text:'Old voice transcript',timestamp:clock-4000,history:true,attachment:{kind:'audio',mime:'audio/ogg',name:'voice.ogg',provider:'native'}}]);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(s.translateMessage('254712345679','old-text'),/没有可翻译/);
+  await s.translateMessage(phone,'old-voice');
+  assert.deepEqual(calls,['Old voice transcript']);
+  const rows=s.conversation(phone).inbound;
+  assert.equal(rows.find(m=>m.id==='old-voice').body,'Old voice transcript');
+  assert.equal(rows.find(m=>m.id==='old-voice').translation,'中文译文');
+  assert.equal(rows.find(m=>m.id==='old-text').translation,'');
+  await assert.rejects(s.translateMessage(phone,'old-voice'),/不能重新翻译/);
+  assert.deepEqual(notices,[]);assert.deepEqual(replies,[]);
+  s.recover();assert.deepEqual(calls,['Old voice transcript']);
+ }finally{s.close();}
+});
