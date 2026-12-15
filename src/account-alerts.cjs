@@ -1,10 +1,11 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite');
+const fs=require('node:fs');
 const {createHash,randomUUID}=require('node:crypto');
 const {sendNotification}=require('./notifications.cjs');
 const {statement,transaction}=require('./sql.cjs');
-const terminal=new Set(['LOGGED_OUT','AUTH_REQUIRED','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','SCAN_QR_CODE','cloud_auth']);
-const transient=new Set(['FAILED','RECONNECTING','STARTING','unavailable','cloud_unavailable']);
+const terminal=new Set(['LOGGED_OUT','AUTH_REQUIRED','AUTH_SAVE_FAILED','CONNECTION_REPLACED','ACCESS_DENIED','cloud_auth']);
+const transient=new Set(['FAILED','RECONNECTING','STARTING','SCAN_QR_CODE','STOPPED','unavailable','cloud_unavailable']);
 const targetOf=s=>createHash('sha256').update(JSON.stringify([s.format,s.url,s.secret||''])).digest('hex');
 const configOn=s=>!!(s?.enabled&&s.url&&s.accountHealth!==false);
 // Isolated, persistent outbox; no customer content or credentials are stored.
@@ -17,7 +18,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
   return db;
  }
  function syncTarget(s){
-  if(!db&&!configOn(s))return '';
+  if(!db&&!configOn(s)&&file!==':memory:'&&!fs.existsSync(file))return '';
   const d=open(),target=configOn(s)?targetOf(s):'';
   statement(d,"DELETE FROM incidents WHERE target<>?").run(target);
   statement(d,"UPDATE alerts SET state='cancelled',error='通知配置已变更' WHERE state='pending' AND target<>?").run(target);
@@ -87,7 +88,7 @@ function createAccountAlerts({file,getSettings,fetchImpl=globalThis.fetch,now=Da
   if(!flight)flight=deliver().finally(()=>{flight=null;if(closed&&db){db.close();db=null;}});
   return flight;
  }
- function rows(){if(closed||!db&&!configOn(getSettings()))return [];return statement(open(),"SELECT id,account,state,attempts,created,error FROM alerts ORDER BY seq DESC LIMIT 100").all();}
+ function rows(){if(closed||!db&&!configOn(getSettings()))return [];return statement(open(),"SELECT id,account,state,attempts,created,error,json_extract(body,'$.event') AS event,json_extract(body,'$.state') AS account_state FROM alerts ORDER BY seq DESC LIMIT 100").all();}
  return {observe,flush,rows,idle:()=>!flight,close(){closed=true;if(!flight&&db){db.close();db=null;}}};
 }
 module.exports={createAccountAlerts};
