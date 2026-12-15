@@ -97,3 +97,19 @@ test('quick replies support validated language labels and retain legacy universa
   assert.deepEqual(s.utilities.quick().map(r=>r.body),items.map(r=>r.body));
  }finally{s.close();}
 });
+
+
+test('simulation uses the same phone-country attribution as live reception without guessing shared calling codes',()=>{
+ const message='Do you have a local distributor?';
+ const known=simulate([],[message],{phone:'+8801700000000'})[0];
+ assert.equal(known.state,'handoff');
+ assert.ok(known.fields.some(f=>f.field==='Phone country (unconfirmed)'&&f.value==='Bangladesh'));
+ assert.match(known.reply,/check for a suitable distributor/);
+ for(const phone of ['', '+12025550100']){
+  const unknown=simulate([],[message],{phone})[0];
+  assert.equal(unknown.state,'handoff');
+  assert.match(unknown.reply,/country and city/);
+  assert.ok(!unknown.fields.some(f=>f.field==='Phone country (unconfirmed)'));
+ }
+ assert.throws(()=>simulate([],[message],{phone:'bad'}),/模拟号码/);
+});

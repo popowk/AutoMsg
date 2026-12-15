@@ -435,7 +435,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
       if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard}));}
-      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true})});}
+      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??''})});}
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});
         try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, max-age=3600'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
