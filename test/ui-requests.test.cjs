@@ -95,7 +95,7 @@ test('failed read acknowledgement keeps a recovered conversation usable',async()
   let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
   const controls=new Map(),reads=[],recovered=[];
   const $=id=>{if(!controls.has(id))controls.set(id,{hidden:true,textContent:'',querySelectorAll:()=>[],classList:{add(){}},replaceChildren(){}});return controls.get(id);};
-  const avatarElement=()=>({}),document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
+  const refreshQuickOptions=()=>{},avatarElement=()=>({}),document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
   const recoverManualResults=(scope,phone,rows)=>{recovered.push({scope,phone,rows});return rows;};
   const api=async(name,body,query,scope)=>{if(name==='conversation')return data;if(name==='read'){reads.push({body,scope,formHidden:$('manual-form').hidden,recovery:$('reply-hint').textContent});throw Error('network');}throw Error(name);};
   ${code}
