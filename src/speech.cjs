@@ -2,7 +2,7 @@
 // OpenAI-compatible multipart transcription; explicitly configured by the owner.
 // Audio is sent only to the configured endpoint, never to a fallback provider.
 const {mediaKind}=require('./inbound-media.cjs');
-const {validateRecognition,publicRecognition,cloudflareSpeechUrl}=require('./recognition-config.cjs');
+const {validateRecognition,publicRecognition,cloudflareSpeechUrl,SPEECH_LANGUAGES}=require('./recognition-config.cjs');
 const {readBounded,discardBody}=require('./bounded-body.cjs');
 const MAX_AUDIO=16*1024*1024,MAX_RESPONSE=128*1024;
 // One shared budget for all accounts and connection tests. Reserve before
@@ -30,6 +30,15 @@ const speechLimiter=createSpeechLimiter();
 const withSpeechSlot=task=>speechLimiter.run(task);
 const validateSpeech=(input,previous)=>validateRecognition(input,previous,'speech');
 const publicSpeech=publicRecognition;
+// Calling-code region is a hint, not proof of spoken language. Avoid
+// forcing a language in India or ambiguous shared-code regions.
+const countryHints=Object.freeze({BD:'bn',NP:'ne',PK:'ur'});
+function voiceLanguage(settings,region,override=''){
+ if(override!==''&&!SPEECH_LANGUAGES.has(override))throw Error('语音识别语言设置无效');
+ if(override)return override;
+ if(settings?.language&&settings.language!=='auto')return settings.language;
+ return Object.hasOwn(countryHints,region)?countryHints[region]:'auto';
+}
 function audioAsset(raw){
  try{const a=JSON.parse(raw||'null');if(a&&(mediaKind(a)==='audio'||/^audio\//i.test(a.mime||'')))return a;}catch{}
  return null;
@@ -92,4 +101,4 @@ async function testSpeech(settings,fetchImpl=globalThis.fetch,{recordUsage=()=>{
  const start=Date.now();await withSpeechSlot(()=>transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true,recordUsage}));
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateSpeech,publicSpeech,audioAsset,videoAsset,speechAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
+module.exports={voiceLanguage,validateSpeech,publicSpeech,audioAsset,videoAsset,speechAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
