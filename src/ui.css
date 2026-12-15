@@ -150,3 +150,17 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 
 /* Compact conversation actions and verified outgoing receipt state. */
 .conversation-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}.conversation-category{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}.conversation-category select{min-width:96px;max-width:180px;font-size:12px;min-height:32px;padding:4px 8px}.conversation-actions button{min-height:32px;padding:4px 10px;font-size:12px}.bubble{padding:8px 11px;margin:6px 8px}.bubble .message-time{margin-top:4px}.receipt-read{color:var(--accent);font-weight:600}@media(max-width:760px){.conversation-actions{margin-left:0;width:100%;justify-content:flex-end}.conversation-category select{max-width:140px}}
+
+/* Compact customer conversation: keep source details available without repeating long ad IDs. */
+#customer-attribution{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.conversation-heading{gap:8px;margin-bottom:8px}.conversation-identity{min-width:0}
+.bubble{font-size:13px;line-height:1.55;max-width:min(86%,760px);padding:8px 11px}
+.bubble .ad-source{font-size:11px;color:var(--muted);font-weight:500;margin-bottom:3px}
+.voice-bubble{min-width:min(280px,90%)}.voice-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.voice-actions button,.voice-actions select{font-size:11px;min-height:28px;padding:3px 7px;margin:0}
+.voice-language{max-width:175px}.voice-meta{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.voice-transcript{font-size:12px;margin-top:4px;color:var(--muted)}.voice-transcript summary{cursor:pointer;font-size:11px}
+.voice-transcript>div{white-space:pre-wrap;padding:5px 0;overflow-wrap:anywhere}
+.message-translation{border-top:1px solid var(--border);opacity:1;margin-top:5px;padding-top:5px;font-size:13px}
+.translation-label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+@media(max-width:760px){.bubble{max-width:94%}.conversation-heading{gap:5px}.voice-actions{gap:4px}}
