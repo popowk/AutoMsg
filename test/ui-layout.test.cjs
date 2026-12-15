@@ -268,3 +268,17 @@ test('cloud service status remains expanded and search controls have consistent 
  assert.match(css,/\.media-filter\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.ok(html.includes('id="notify-login-link"'));
 });
+
+test('recognition settings use two equal-width card rows, with no floating save column',()=>{
+ const html=read('index.html'),css=read('ui.css'),js=read('ui.js');
+ assert.equal((html.match(/class="settings-card recognition-section"/g)||[]).length,2);
+ assert.doesNotMatch(html,/class="recognition-footer"/);
+ assert.match(css,/#recognition-form\{grid-column:1\/-1;display:block/);
+ assert.match(css,/#recognition-form>\.recognition-grid\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.ok(html.includes('id="intent-recognition-priority"'));
+ assert.ok(js.includes('普通客户 · 明确需求回复'));
+ assert.ok(js.includes('广告客户 · 结束回复'));
+ assert.ok(js.includes('r.locales[lang]=quickDefaultLocale(r,lang)'));
+ assert.match(js,/progress\.max=reference\.limit/);
+ assert.ok(js.includes('本地提醒'));assert.ok(js.includes('免费参考'));
+});
