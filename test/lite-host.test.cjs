@@ -270,3 +270,18 @@ test('full-package ABI migration discards legacy staged code, preserves encrypte
   assert.equal(downloads,3);
  }finally{try{await host?.close();}finally{key.fill(0);fs.rmSync(temp,{recursive:true,force:true});}}
 });
+
+
+test('runtime health export is authenticated and contains bounded numeric process diagnostics',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-health-export-')),key=crypto.randomBytes(32);let host;
+ try{
+  host=await start({root,key,port:0});
+  const url=host.url+'/api/system-diagnostics';assert.equal((await fetch(url)).status,401);
+  const post=(route,data)=>fetch(host.url+route,{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json'},body:JSON.stringify(data)});
+  assert.equal((await post('/api/setup',{password:'health-test-secret'})).status,200);
+  const login=await post('/api/login',{password:'health-test-secret'}),cookie=login.headers.get('set-cookie').split(';')[0];
+  const result=await fetch(url,{headers:{Cookie:cookie}});assert.equal(result.status,200);const d=await result.json();
+  assert.ok(d.runtime.rssBytes>0);assert.ok(d.runtime.uptimeSeconds>=0);assert.equal(d.reception.loadedServices,0);assert.deepEqual(d.reception.accounts,[]);
+  assert.ok(d.cloud.translation.budget);assert.doesNotMatch(JSON.stringify(d),/health-test-secret/);
+ }finally{try{await host?.close();}finally{key.fill(0);fs.rmSync(root,{recursive:true,force:true});}}
+});

@@ -894,6 +894,7 @@ function settingsTab(name){
  for(const p of document.querySelectorAll('[data-settings-page]'))p.hidden=p.dataset.settingsPage!==name;
  for(const b of document.querySelectorAll('[data-settings-tab]'))b.setAttribute('aria-pressed',String(b.dataset.settingsTab===name));
  if(name==='recognition'&&!$('dashboard').hidden)void loadCloudHealth().catch(()=>{});
+ if(name==='maintenance'&&!$('dashboard').hidden)void loadRuntimeHealth().catch(()=>{});
 }
 for(const b of document.querySelectorAll('[data-settings-tab]'))b.onclick=()=>settingsTab(b.dataset.settingsTab);
 function tab(name){
@@ -903,6 +904,7 @@ function tab(name){
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));
  const active=document.querySelector('[data-tab][aria-pressed="true"]');if(active)$('page-title').textContent=active.textContent.trim();
  if(!$('dashboard').hidden){if(['inbox','overview'].includes(name))scheduleRefresh();for(const fn of ({settings:[loadLogSettings,loadDiagnostics,loadLan,loadCloudHealth],media:[loadMedia]}[name]||[]))fn().catch(()=>{});}
+ if(name==='settings'&&!$('dashboard').hidden&&!document.querySelector('[data-settings-page="maintenance"]').hidden)void loadRuntimeHealth().catch(()=>{});
  armPoll(name==='accounts'||name==='settings');
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
@@ -1189,6 +1191,32 @@ $('lan-form').onsubmit=action(async()=>{
  const form=$('lan-form');if(form.inert)return;form.inert=true;try{renderLan(await api('lan-settings',{enabled,name,address},{},''));configSaved('lan');$('error').textContent='已保存';}finally{form.inert=false;}
 });
 async function loadUpdateSettings(){const auth=authRevision;if(configDrafts.has('update'))return;const r=await globalApi('update-settings');if(auth!==authRevision||configDrafts.has('update'))return;$('update-channel').value=r.channel;$('update-proxy').value=r.proxy||'';$('update-automatic').checked=r.automatic===true;configSaved('update');$('vault-status').textContent=r.secureStorage?'系统加密存储已启用':'系统加密存储未启用';}
+let runtimeHealthRequest=0;
+async function loadRuntimeHealth(){
+ const auth=authRevision,request=++runtimeHealthRequest,control=$('runtime-health-refresh');control.disabled=true;
+ try{
+  const d=await globalApi('system-diagnostics');if(auth!==authRevision||request!==runtimeHealthRequest)return;
+  const box=$('runtime-health'),r=d.runtime||{},h=d.reception||{},bytes=n=>Number.isFinite(n)?(n/1048576).toFixed(1)+' MB':'未知',count=n=>n===1001?'1000+':String(n??'—');
+  const duration=n=>Number.isFinite(n)?Math.floor(n/3600)+' 小时 '+Math.floor(n%3600/60)+' 分钟':'未知';
+  const metrics=element('div','','runtime-health-metrics');
+  for(const [name,value] of [['运行时长',duration(r.uptimeSeconds)],['进程内存',bytes(r.rssBytes)],['JS 堆',bytes(r.heapUsedBytes)+' / '+bytes(r.heapTotalBytes)],['累计 CPU 时间',Number.isFinite(r.cpuSeconds)?r.cpuSeconds+' 秒':'未知'],['可用磁盘',bytes(r.freeDiskBytes)],['已加载账号',h.loadedServices??'—']]){
+   const item=element('div','','runtime-health-metric');item.append(element('small',name,'muted'),element('strong',String(value)));metrics.append(item);
+  }
+  const rows=element('div','','runtime-health-accounts');
+  for(const a of h.accounts||[]){
+   const q=a.queue,row=element('div','','runtime-health-account'),title=element('strong',a.label||'账号 '+a.index);
+   row.append(title,element('span',[a.kind,a.state,a.expected?'监控中':'未启用监控','数据库 '+bytes(a.databaseBytes),'WAL '+bytes(a.walBytes)].join(' · '),'muted'));
+   if(q){row.append(element('span','接待待处理 '+count(q.pending)+' · 翻译待处理 '+count(q.translations)+' · Webhook 1 '+count(q.webhook.primary.pending)+' 待发送 / '+count(q.webhook.primary.retry)+' 待重试 · Webhook 2 '+count(q.webhook.secondary.pending)+' / '+count(q.webhook.secondary.retry)));if(q.oldestPendingAgeMs!==null)row.append(element('small','最早积压 '+Math.floor(q.oldestPendingAgeMs/60000)+' 分钟'+(q.lastError?' · 最近异常 '+beijingTime(q.lastError):''),'muted'));}
+   else row.append(element('small',a.diagnosticError?'队列读取异常':'未加载，队列未知','muted'));
+   rows.append(row);
+  }
+  if(!rows.childElementCount)rows.textContent='暂无账号';
+  const clouds=Object.entries(d.cloud||{}).map(([k,v])=>({speech:'语音',translation:'翻译',intent:'意向'}[k]||k)+'：'+({available:'可用',unverified:'未验证',disabled:'未启用',cooldown:'暂停',recovering:'待恢复',checking:'检查中',budget_exhausted:'预算用尽',budget_unavailable:'用量文件异常'}[v.state]||v.state)+(v.budget?' '+v.budget.used+' / '+v.budget.limit:''));
+  const alerts=h.accountAlerts||{};
+  box.replaceChildren(metrics,element('p','账号异常通知：Webhook 1 '+count(alerts.primary?.pending)+' · Webhook 2 '+count(alerts.secondary?.pending),'muted'),element('p',clouds.join(' · '),'muted'),rows,element('small','采样时间 '+beijingTime(d.checkedAt),'muted'));
+ }finally{if(request===runtimeHealthRequest)control.disabled=false;}
+}
+$('runtime-health-refresh').onclick=action(loadRuntimeHealth);
 $('system-diagnostics').onclick=action(async()=>downloadJson('automsg-diagnostics.json',await globalApi('system-diagnostics')));
 async function saveUpdateSettings(){const channel=$('update-channel'),proxy=$('update-proxy'),automatic=$('update-automatic'),control=$('save-update-channel');if(control.disabled)throw Error('正在保存更新设置');channel.disabled=true;proxy.disabled=true;automatic.disabled=true;control.disabled=true;try{await globalApi('update-settings',{channel:channel.value,proxy:proxy.value.trim(),automatic:automatic.checked});configSaved('update');}finally{channel.disabled=false;proxy.disabled=false;automatic.disabled=false;control.disabled=false;}}
 $('save-update-channel').onclick=action(async()=>{await saveUpdateSettings();$('error').textContent='已保存';});
