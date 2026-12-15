@@ -700,7 +700,7 @@ async function testSecondaryNotification(accountTest){
 }
 $('notify-secondary-test').onclick=action(()=>testSecondaryNotification(false));
 $('notify-secondary-account-test').onclick=action(()=>testSecondaryNotification(true));
-$('notify-secondary-clear').onclick=action(async()=>{if(!confirm('清除第二个 Webhook 配置？'))return;await globalApi('notification',{...getFields(noticeFields),secondary:{clear:true,enabled:false,format:$('notify-secondary-format').value}});await loadNotification(true);});
+$('notify-secondary-clear').onclick=action(async()=>{if(!confirm('清除第二个 Webhook 配置？未保存的通知设置将丢失。'))return;await globalApi('notification',{clearSecondary:true});await loadNotification(true);});
 $('notify-test').onclick=action(async()=>{const button=$('notify-test');button.disabled=true;try{await globalApi('notification-test',getFields(noticeFields));$('notify-status').textContent='测试发送成功（未保存修改）';}finally{button.disabled=false;}});
 $('notification-form').onsubmit=action(async()=>{const form=$('notification-form');if(form.inert)return;const payload={...getFields(noticeFields),secondary:getFields(secondaryNoticeFields)};form.inert=true;try{await globalApi('notification',payload);await loadNotification(true);$('error').textContent='已保存';}finally{form.inert=false;}});
 $('notify-clear').onclick=action(async()=>{if(!confirm('清除通知配置？'))return;await globalApi('notification',{clear:true,enabled:false,format:$('notify-format').value});await loadNotification(true);});
