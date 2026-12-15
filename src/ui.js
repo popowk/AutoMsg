@@ -135,15 +135,15 @@ function render(){
       const current=()=>r.locales?.[lang]||{};
       const put=(key,value)=>{r.locales??={};r.locales[lang]??={};r.locales[lang][key]=value;};
       field(form,'目录名称',current().label||'',v=>put('label',v)).placeholder=r.intent;
-      const translated=field(form,r.receptionMode==='quick'?'实际回复':'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
-      if(r.receptionMode==='quick'&&['Purchase','Distributor'].includes(r.intent)||r.receptionMode!=='quick'&&r.steps.length){const completion=field(form,r.receptionMode==='quick'?'广告客户结束语':'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
+      const translated=field(form,r.receptionMode==='quick'?'普通客户 · 明确需求回复':'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder=r.receptionMode==='quick'?quickDefaultLocale(r,lang).reply||r.reply:'留空使用原话术';translated.parentElement.classList.add('wide');
+      if(r.receptionMode==='quick'&&['Purchase','Distributor'].includes(r.intent)||r.receptionMode!=='quick'&&r.steps.length){const completion=field(form,r.receptionMode==='quick'?'广告客户 · 结束回复':'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
       for(const step of (r.receptionMode==='quick'?[]:r.steps.filter(s=>s.field))){
         const read=()=>current().steps?.find(s=>s.field===step.field)||{};
         const update=(key,value)=>{r.locales??={};const l=r.locales[lang]??={};l.steps??=[];let entry=l.steps.find(s=>s.field===step.field);if(!entry){entry={field:step.field};l.steps.push(entry);}entry[key]=value;};
         const q=field(form,step.field+' · 提问',read().question||'',v=>update('question',v),'textarea');q.rows=2;q.placeholder=step.question;q.parentElement.classList.add('wide');
         if(step.type==='choice'){const c=field(form,step.field+' · 选项（每行一个，顺序不变）',(read().choices||[]).join('\n'),v=>update('choices',v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)),'textarea');c.rows=3;c.placeholder=(step.choices||[]).join('\n');c.parentElement.classList.add('wide');}
       }
-      form.append(button('恢复默认话术',()=>{if(r.locales?.[lang]){delete r.locales[lang];markRulesDirty();localizedEditor();}}));
+      form.append(button('恢复默认话术',()=>{if(r.receptionMode==='quick'){r.locales??={};r.locales[lang]=quickDefaultLocale(r,lang);markRulesDirty();localizedEditor();}else if(r.locales?.[lang]){delete r.locales[lang];markRulesDirty();localizedEditor();}}));
     }
 
     localizedEditor();panel.append(editor);$('rules').append(panel);return;
@@ -163,9 +163,9 @@ function render(){
     }
     if(r.receptionMode==='quick'){
       const response=ruleGroup(editor,'实际执行话术');
-      const reply=field(response,'明确需求回复',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');
+      const reply=field(response,'普通客户 · 明确需求回复',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');
       if(['Purchase','Distributor'].includes(r.intent)){
-        const ending=field(response,'广告客户结束语',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
+        const ending=field(response,'广告客户 · 结束回复',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
       }
       if(r.intent!=='Support'){
         mediaField(response,'发送产品 PDF',r.completionMediaId||r.mediaId||'',v=>{r.completionMediaId=v;r.mediaId='';},true);
@@ -271,7 +271,8 @@ $('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(s
 $('logout').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await globalApi('logout',{});clearManualRequests();account='';dirty=false;await init();});
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
 $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))renderRuleList();else render();};
-const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules,updateQuickSales,supportReplies}=globalThis.AutoMsgSalesTemplates;
+const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules,updateQuickSales,supportReplies,quickSalesReply}=globalThis.AutoMsgSalesTemplates;
+function quickDefaultLocale(rule,lang){const label=templateLocaleCopy[rule.intent]?.[lang]?.label||rule.locales?.[lang]?.label||'';return {...(label?{label}:{}),reply:rule.intent==='Support'?(supportReplies[lang]||rule.reply):quickSalesReply(lang),...(['Purchase','Distributor'].includes(rule.intent)?{completion:quickSalesReply(lang,true)}:{})};}
 
 const customizationCopy={"en":"What products would you like to customize, and what is your estimated order quantity?","zh":"请问您需要定制什么产品？预计采购数量是多少？","ms":"Apakah produk yang anda ingin sesuaikan, dan berapakah anggaran kuantiti pesanan anda?","id":"Produk apa yang ingin Anda kustomisasi, dan berapa perkiraan jumlah pesanan Anda?","vi":"Bạn muốn tùy chỉnh sản phẩm nào và số lượng đặt hàng dự kiến là bao nhiêu?","es":"¿Qué productos desea personalizar y cuál es la cantidad estimada de su pedido?","fr":"Quels produits souhaitez-vous personnaliser et quelle quantité prévoyez-vous de commander ?","pt":"Quais produtos você deseja personalizar e qual é a quantidade estimada do seu pedido?","ar":"ما المنتجات التي ترغب في تخصيصها، وما الكمية المتوقعة للطلب؟","bn":"আপনি কোন পণ্য কাস্টমাইজ করতে চান এবং আপনার আনুমানিক অর্ডারের পরিমাণ কত?","ne":"तपाईं कुन उत्पादन अनुकूलन गर्न चाहनुहुन्छ र अनुमानित अर्डर परिमाण कति हो?"};
 function customizationTemplate(id){return {id,intent:'OEM/ODM',keywords:['OEM','ODM','private label','customization','custom logo','custom brand'],level:'high',priority:20,mode:'contains',enabled:true,menu:true,adRole:'none',reply:'',steps:[{field:'Customization request',type:'text',question:customizationCopy.en}],completion:'Thank you. Our team will follow up.',handoff:true,locales:Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:'OEM/ODM',completion:c[5],steps:[{field:'Customization request',question:customizationCopy[lang]}]}]))};}
@@ -814,15 +815,16 @@ async function loadCloudHealth(){
 $('cloud-health-refresh').onclick=action(loadCloudHealth);
 function renderIntentRecognition(value){
  $('intent-recognition-enabled').checked=value.enabled===true;
+ $('intent-recognition-priority').value=value.priority||'ai';
  $('intent-recognition-key').value='';
- $('intent-recognition-status').textContent=value.enabled?'已启用 · BGE-M3':value.hasKey?'已配置 · 未启用':'未配置';
+ $('intent-recognition-status').textContent=value.enabled?'已启用 · BGE-M3 · '+(value.priority==='local'?'本地优先':'AI 优先'):value.hasKey?'已配置 · 未启用':'未配置';
  configSaved('intent');
 }
 async function loadIntentRecognition(){
  const auth=authRevision,value=await globalApi('intent-recognition');
  if(auth===authRevision&&!configDrafts.has('intent'))renderIntentRecognition(value);
 }
-function intentRecognitionPayload(){return {enabled:$('intent-recognition-enabled').checked,key:$('intent-recognition-key').value};}
+function intentRecognitionPayload(){return {enabled:$('intent-recognition-enabled').checked,priority:$('intent-recognition-priority').value,key:$('intent-recognition-key').value};}
 $('intent-recognition-form').onsubmit=action(async()=>{
  const form=$('intent-recognition-form');if(form.inert)return;const auth=authRevision;form.inert=true;
  try{const value=await globalApi('intent-recognition',intentRecognitionPayload());if(auth===authRevision)renderIntentRecognition(value);}finally{form.inert=false;}
