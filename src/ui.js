@@ -249,7 +249,7 @@ $('rules').addEventListener('input',renderRuleList);
 $('rules').addEventListener('change',renderRuleList);
 let authRevision=0;
 async function init(){
-  const revision=++authRevision,auth=await api('auth');if(revision!==authRevision)return;setup=!auth.configured;bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
+  const revision=++authRevision;resetFollowupOverview();const auth=await api('auth');if(revision!==authRevision)return;setup=!auth.configured;bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
   $('login').hidden=auth.authenticated;$('dashboard').hidden=!auth.authenticated;$('logout').hidden=!auth.authenticated;$('header-account').hidden=!auth.authenticated;
   $('auth-title').textContent=setup?'设置访问密码':'登录';$('auth-button').textContent=setup?'设置密码':'登录';
   $('password').autocomplete=setup?'new-password':'current-password';
@@ -395,6 +395,32 @@ async function readStats(currentAccount){
  }box.renderKey=periodKey;
 }
 let followupRequest=0,followupLastRead=0;
+function resetFollowupOverview(){
+ followupRequest++;followupLastRead=0;
+ $('followup-refresh').disabled=false;$('followup-list').replaceChildren();
+ $('followup-summary').textContent='点击刷新，查看所有未归档账号中等待人工回复最久的客户（最多50位）。';
+}
+function patchFollowupRows(root,rows,checkedAt,threshold,unavailable){
+ const previous=new Map([...root.children].map(row=>[row.followupKey,row])),next=[];
+ if(!rows.length){root.textContent=unavailable?'已读取账号暂无待人工客户，部分账号状态未知。':'暂无待人工客户';return;}
+ if(!root.childElementCount)root.replaceChildren();
+ for(const c of rows){
+  const key=JSON.stringify([c.account,c.phone]);
+  let row=previous.get(key);
+  if(!row){
+   row=button('',action(async()=>{if(await choose(c.account)){tab('inbox');await openConversation(c.phone);}}),{cls:'account-row overview-account'});
+   row.followupKey=key;row.append(element('strong'),element('span','','muted'),element('small'));
+  }
+  const label=c.name||c.number||'未命名客户',age=Math.max(0,Math.floor((checkedAt-c.pendingSince)/60000)),overdue=age>=threshold;
+  const values=[label,[c.accountLabel,c.intent,c.level==='high'?'高意向':c.level==='medium'?'中意向':''].filter(Boolean).join(' · '),(overdue?'超时 · ':'等待 ')+(age>=60?Math.floor(age/60)+' 小时 '+age%60+' 分钟':age+' 分钟')];
+  for(let i=0;i<values.length;i++)if(row.children[i].textContent!==values[i])row.children[i].textContent=values[i];
+  row.children[2].classList.toggle('followup-overdue',overdue);next.push(row);
+ }
+ const keep=new Set(next);for(const row of [...root.children])if(!keep.has(row))row.remove();
+ const focused=document.activeElement,hadFocus=next.includes(focused),scroll=root.scrollTop;
+ let cursor=root.firstElementChild;for(const row of next){if(row!==cursor)root.insertBefore(row,cursor);cursor=row.nextElementSibling;}
+ if(hadFocus&&document.activeElement!==focused)focused.focus({preventScroll:true});root.scrollTop=scroll;
+}
 async function loadFollowupOverview(){
  if($('followup-refresh').disabled)return;
  const auth=authRevision,request=++followupRequest,control=$('followup-refresh');control.disabled=true;
@@ -404,14 +430,7 @@ async function loadFollowupOverview(){
   const rows=Array.isArray(data.items)?data.items:[],threshold=Number($('followup-threshold').value)||30,overdue=rows.filter(c=>data.checkedAt-c.pendingSince>=threshold*60000).length;
   followupLastRead=Date.now();
   summary.textContent='已检查 '+data.accountsChecked+' / '+data.activeAccounts+' 个未归档账号 · '+rows.length+' 位待人工'+(overdue?' · '+overdue+(data.truncated?'+':'')+' 位超时（≥ '+threshold+' 分钟）':' · 当前列表无超时')+(data.truncated?'（仅显示最早50位）':'')+(data.unavailable?.length?' · '+data.unavailable.length+' 个账号读取失败':'')+' · '+beijingTime(data.checkedAt);
-  root.replaceChildren();
-  for(const c of rows){
-   const row=button('',action(async()=>{if(await choose(c.account)){tab('inbox');await openConversation(c.phone);}}),{cls:'account-row overview-account'});
-   const label=c.name||c.number||'未命名客户',age=Math.max(0,Math.floor((data.checkedAt-c.pendingSince)/60000));
-   row.append(element('strong',label),element('span',[c.accountLabel,c.intent,c.level==='high'?'高意向':c.level==='medium'?'中意向':''].filter(Boolean).join(' · '),'muted'),element('small',(age>=threshold?'超时 · ':'等待 ')+(age>=60?Math.floor(age/60)+' 小时 '+age%60+' 分钟':age+' 分钟'),age>=threshold?'followup-overdue':''));
-   root.append(row);
-  }
-  if(!rows.length)root.textContent=data.unavailable?.length?'已读取账号暂无待人工客户，部分账号状态未知。':'暂无待人工客户';
+  patchFollowupRows(root,rows,data.checkedAt,threshold,!!data.unavailable?.length);
  }finally{if(request===followupRequest)control.disabled=false;}
 }
 $('followup-refresh').onclick=action(loadFollowupOverview);
@@ -419,7 +438,7 @@ function maybeRefreshFollowup(){
  if(activePanel()!=='overview'||$('dashboard').hidden||document.visibilityState==='hidden'||!$('followup-auto').checked||Date.now()-followupLastRead<60000)return;
  return loadFollowupOverview();
 }
-$('followup-auto').onchange=action(async()=>{if($('followup-auto').checked)await loadFollowupOverview();armPoll();});
+$('followup-auto').onchange=action(async()=>{try{if($('followup-auto').checked)await loadFollowupOverview();}finally{armPoll();}});
 $('followup-threshold').onchange=action(loadFollowupOverview);
 const messageState=s=>({sent:'已发送',pending:'待处理',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}

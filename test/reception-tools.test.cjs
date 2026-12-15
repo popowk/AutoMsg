@@ -149,7 +149,7 @@ test('repeated intent correction suggestions aggregate retained metadata without
   s.utilities.recordCorrection('Purchase','OEM/ODM',{kind:'match',language:'bn'});
   s.utilities.recordCorrection('Purchase','OEM/ODM',{kind:'cloud_intent',language:'en'});
   s.utilities.recordCorrection('Support','Purchase',{kind:'match',language:'en'});
-  const value=s.utilities.corrections();assert.deepEqual(value.suggestions,[{predicted:'Purchase',corrected:'OEM/ODM',source:'ai',language:'bn',count:3,lastAt:1800000000000}]);
+  const value=s.utilities.corrections();assert.deepEqual(value.suggestions.map(row=>({...row})),[{predicted:'Purchase',corrected:'OEM/ODM',source:'ai',language:'bn',count:3,lastAt:1800000000000}]);
   assert.doesNotMatch(JSON.stringify(value.suggestions),/private message|123456789/);
   s.utilities.clean(true);assert.deepEqual(s.utilities.corrections().suggestions,[]);
  }finally{s.close();}
