@@ -334,3 +334,15 @@ test('notification deep link removes the fragment before exchanging its capabili
  assert.deepEqual(await consume(),{ok:true,account:'a',phone:'123456789'});assert.deepEqual(events,['clear','notification-login']);
  location.hash='#chat=bad';assert.equal(await consume(),null);
 });
+
+test('localized quick suggestions use configured text, respect advertising, and never insert unresolved placeholders',()=>{
+ const code=extract('function localizedQuickSuggestions(rules,customer){','function refreshQuickOptions(){');
+ const suggest=new Function(code+';return localizedQuickSuggestions;')();
+ const rules=[{intent:'Purchase',receptionMode:'quick',enabled:true,reply:'English',completion:'English ad',locales:{bn:{reply:'বাংলা',completion:'বাংলা বিজ্ঞাপন'},zh:{reply:'{{name}} 您好'}}}];
+ assert.deepEqual(suggest(rules,{intent:'Purchase',language:'bn',source:'ad'}).map(x=>x.body),['বাংলা','বাংলা বিজ্ঞাপন']);
+ assert.deepEqual(suggest(rules,{intent:'Purchase',language:'bn',source:'unknown'}).map(x=>x.body),['বাংলা']);
+ assert.equal(suggest(rules,{intent:'Purchase',language:'ne'}).length,0);
+ assert.equal(suggest(rules,{intent:'Purchase',language:'zh'}).length,0);
+ assert.equal(suggest(rules,{intent:'Purchase',language:'en',opted_out:1}).length,0);
+ assert.equal(suggest([...rules,...rules],{intent:'Purchase',language:'en'}).length,0);
+});
