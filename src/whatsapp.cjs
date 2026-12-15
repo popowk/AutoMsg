@@ -152,7 +152,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     const task=(async()=>{
       let value=null;
       const allowed=()=>!closed&&!isDraining()&&getTranslation()===cfg&&cfg.enabled===true&&!getSettings()?.archived;
-      try{value=await cloudGuard.run('translation',cfg,()=>translate(cfg,row.body,translationFetchImpl,{allowed}),{probe});}catch{}
+      try{value=await translate(cfg,row.body,translationFetchImpl,{allowed,cloudGuard,probe});}catch{}
       if(closed||isDraining())return;
       const current=getTranslation(),stillCurrent=current===cfg&&current?.enabled===true&&!getSettings()?.archived;
       if(!stillCurrent)value=null;
