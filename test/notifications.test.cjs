@@ -168,3 +168,30 @@ test('notification worker distinguishes platform timestamp from local ingestion'
   assert.equal(calls.length,1);assert.equal(calls[0].ingested_at,calls[0].dispatch_at);assert.notEqual(calls[0].received_at,calls[0].ingested_at);assert.equal(calls[0].queue_delay_ms,0);
  }finally{s.close();}
 });
+
+test('Hindi and Urdu explicit intent phrases match configured local rules before optional cloud classification',()=>{
+ const rules=validateRules([
+  {id:'purchase',intent:'purchase',keywords:['buy','price','quote'],mode:'contains',priority:1,reply:'Purchase'},
+  {id:'dealer',intent:'distributor',keywords:['distributor'],mode:'contains',priority:1,reply:'Dealer'},
+  {id:'catalog',intent:'catalog',keywords:['catalog'],mode:'contains',priority:1,reply:'Catalog'},
+  {id:'support',intent:'support',keywords:['support','repair','broken'],mode:'contains',priority:1,reply:'Support'},
+  {id:'oem',intent:'OEM/ODM',keywords:['oem'],mode:'contains',priority:1,reply:'OEM'}
+ ]);
+ for(const [message,id] of [
+  ['मुझे सीसीटीवी कैमरे खरीदने हैं, कीमत बताइए','purchase'],
+  ['مجھے سی سی ٹی وی کیمرے خریدنے ہیں، قیمت بتائیں','purchase'],
+  ['मैं आपके उत्पादों का अधिकृत वितरक बनना चाहता हूँ','dealer'],
+  ['میں آپ کی مصنوعات کا مجاز تقسیم کار بننا چاہتا ہوں','dealer'],
+  ['कृपया अपना उत्पाद कैटलॉग भेजें','catalog'],
+  ['براہ کرم مصنوعات کی فہرست بھیجیں','catalog'],
+  ['मेरा कैमरा खराब है, मरम्मत में मदद चाहिए','support'],
+  ['میرا کیمرا خراب ہے، مرمت میں مدد چاہیے','support'],
+  ['क्या आप हमारे ब्रांड के नाम से कैमरे बना सकते हैं?','oem'],
+  ['کیا آپ ہمارے اپنے برانڈ کے نام سے کیمرے بنا سکتے ہیں؟','oem']
+ ])assert.equal(matchIntent(message,rules)?.id,id,message);
+ for(const message of ['नमस्ते','شکریہ','खरीदने नहीं हैं','تقسیم کار نہیں بننا','कीमत मत बताइए'])assert.equal(matchIntent(message,rules),null,message);
+ const exact=validateRules([{id:'exact',intent:'purchase',keywords:['price'],mode:'exact',priority:1,reply:'Exact'}]);
+ assert.equal(matchIntent('कीमत बताइए',exact),null);
+ const excluded=validateRules([{id:'purchase',intent:'purchase',keywords:['price'],exclusions:['सीसीटीवी'],mode:'contains',priority:1,reply:'Purchase'}]);
+ assert.equal(matchIntent('सीसीटीवी की कीमत बताइए',excluded),null);
+});
