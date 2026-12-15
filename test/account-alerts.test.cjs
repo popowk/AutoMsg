@@ -47,3 +47,16 @@ test('account health payloads have dedicated event schema and support existing r
  const cfg=validateNotification({enabled:true,format:'json',url:'https://example.test/hook',accountHealth:false});
  assert.equal(publicNotification(cfg).accountHealth,false);assert.equal(publicNotification(cfg).url,undefined);
 });
+
+
+test('account alert retry delays only its own recovery while other accounts continue independently',async()=>{
+ const f=fixture();
+ try{
+  f.fail(true);f.alerts.observe([f.sample('LOGGED_OUT','12345')]);await f.alerts.flush();
+  const id=f.calls[0].event_id;f.fail(false);f.advance(1);
+  f.alerts.observe([f.sample('WORKING','12345'),f.sample('AUTH_REQUIRED','67890')],{activeAccounts:['12345','67890']});
+  await f.alerts.flush();assert.equal(f.calls.length,2);assert.equal(f.calls[1].account_id,'67890');
+  f.advance(30000);await f.alerts.flush();
+  assert.equal(f.calls.length,4);assert.equal(f.calls[2].event_id,id);assert.equal(f.calls[3].event,'whatsapp.account.recovered');
+ }finally{f.close();}
+});
