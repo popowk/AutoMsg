@@ -19,10 +19,10 @@ test('trusted merge workflow cannot execute PR content and requires the exact ow
  for(const s of ['.actor.login == $owner','.user.login == $owner','.head.repo.full_name == $repo','.head.sha == $head','.base.ref == "main"','--match-head-commit "$head"','Both native builds must succeed','Main advanced since the tested merge base'])assert.ok(y.includes(s),s);
  assert.doesNotMatch(y,/actions\/checkout|actions\/download-artifact|--admin/);
 });
-test('release reconciliation dispatches only missing main builds, not a loop on prior failures',()=>{
+test('release reconciliation dispatches missing main builds or retries current terminal builds once',()=>{
  const y=read('reconcile-release.yml');
  assert.match(y,/head_sha=\$head/);assert.match(y,/\.head_branch == "main"/);assert.match(y,/\.event == "push" or \.event == "workflow_dispatch"/);
- assert.match(y,/do not duplicate or endlessly retry a failed build/);assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
+ assert.ok(y.includes('.status != "completed" or .conclusion == "success"'));assert.ok(y.includes('"$attempt" == 1'));assert.ok(y.includes('"$conclusion" == failure || "$conclusion" == cancelled'));assert.ok(y.includes('gh run rerun "$id" --repo "$REPO"'));assert.ok(y.includes('bounded retry exhausted'));assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
  assert.doesNotMatch(y,/contents: write|git push|gh pr merge/);
 });
 
@@ -34,4 +34,17 @@ test('only the strict verified merge workflow handles successful PR builds',()=>
  assert.match(y,/secrets\.AUTOMSG_RELEASE_TOKEN \|\| github\.token/);
  assert.match(y,/if \[\[ "\$USE_PAT" != true \]\]; then/);
  assert.match(y,/gh workflow run build\.yml --repo "\$REPO" --ref main/);
+});
+
+
+test('publication permits verified ancestors but rejects rewritten history and older channel releases',()=>{
+ const y=read('build.yml'),publish=y.slice(y.indexOf('  publish:'));
+ const pin=publish.slice(publish.indexOf('id: pin_lock'),publish.indexOf('      - run: node scripts/build-version.cjs'));
+ assert.ok(pin.indexOf('git cat-file -e HEAD:package-lock.json')<pin.indexOf('Main advanced before lockfile pin'));
+ assert.ok(publish.includes('compare/$GITHUB_SHA...$main'));
+ assert.ok(publish.includes('"$relation" != ahead && "$relation" != identical'));
+ assert.ok(publish.includes('node scripts/release-guard.cjs "$tag"'));
+ assert.ok(publish.includes('A newer release already exists in this channel'));
+ assert.ok(publish.includes('verify_main_ancestry\n          gh release edit "$tag" --draft=false'));
+ assert.doesNotMatch(publish,/Superseded main commit; skip publication/);
 });

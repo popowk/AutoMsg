@@ -177,13 +177,15 @@ jobs:
         run: |
           set -euo pipefail
           echo "publish=false" >> "$GITHUB_OUTPUT"
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
-            echo "Main advanced; skip outdated publication."
-            exit 0
-          fi
           if git cat-file -e HEAD:package-lock.json 2>/dev/null; then
             git diff --exit-code -- package-lock.json
+            # A tested main commit remains releasable if main merely advances.
+            # The publish step verifies ancestry and channel version ordering.
             echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
+            echo "Main advanced before lockfile pin; skip mutation."
             exit 0
           fi
           node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
@@ -213,10 +215,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
-            echo "Superseded main commit; skip publication."
-            exit 0
-          fi
+          verify_main_ancestry() {
+            local main relation
+            main="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)"
+            [[ "$main" =~ ^[a-f0-9]{40}$ ]]
+            if [[ "$main" == "$GITHUB_SHA" ]]; then return 0; fi
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main" --jq .status)"
+            if [[ "$relation" != ahead && "$relation" != identical ]]; then
+              echo "Tested commit is no longer in main history; refusing publication." >&2
+              return 1
+            fi
+          }
+          verify_main_ancestry
           version="$(node -p "require('./package.json').version")"
           channel=preview
           tag="v$version-preview"
@@ -226,6 +236,14 @@ jobs:
             tag="v$version"
             args=(--latest)
           fi
+          # Main may have advanced during the slow native builds. Publish
+          # the verified immutable commit without allowing channel downgrades.
+          decision="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node scripts/release-guard.cjs "$tag")"
+          if [[ "$decision" == skip ]]; then
+            echo "A newer release already exists in this channel; skip older publication."
+            exit 0
+          fi
+          [[ "$decision" == publish ]]
           node scripts/hot-package.cjs bundle "$channel" lite
           files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
           for f in "${files[@]}"; do test -s "$f"; done
@@ -244,6 +262,7 @@ jobs:
           else
             gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "AutoMsg $version" --notes "$notes" "${args[@]}" --draft
           fi
+          verify_main_ancestry
           gh release edit "$tag" --draft=false
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           ls -lh "${files[@]}"
