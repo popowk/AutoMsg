@@ -686,8 +686,8 @@ async function loadAccountAlerts(){
  const auth=authRevision,result=await globalApi('account-alerts');if(auth!==authRevision)return;
  const box=$('account-alert-list');box.replaceChildren();
  for(const row of result.items||[]){
-  const name=accountChoices.find(a=>a.phone===row.account)?.label||row.account;
-  box.append(element('p',[beijingTime(row.created),name,messageState(row.state),row.attempts?'重试 '+row.attempts+' 次':'',row.error].filter(Boolean).join(' · '),'muted'));
+  const name=row.account_name||accountChoices.find(a=>a.phone===row.account)?.label||row.account;
+  box.append(element('p',[beijingTime(row.created),name,row.event==='whatsapp.account.recovered'?'恢复连接':'账号异常',connectionState(row.account_state),row.state==='cancelled'?'已取消':messageState(row.state),row.attempts?'重试 '+row.attempts+' 次':'',row.error].filter(Boolean).join(' · '),'muted'));
  }
  if(!box.childElementCount)box.textContent='暂无账号异常通知';
 }
