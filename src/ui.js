@@ -834,6 +834,12 @@ async function loadCloudHealth(){
    meter.append(progress,element('span',percent),element('span',(kind==='intent'?' / 本地预算 ':' / 免费参考 ')+limit));meter.title=reference.label+'；本地'+(reference.period==='month'?'本月':'今日')+' '+amount+'，非账户实际剩余额度';row.append(meter);
    detail.push(meter.title);
   }else detail.push('服务商额度未获取');
+  if(v.budget&&kind!=='intent'){
+   const cap=v.budget,used=Number(cap.used)||0,limit=Number(cap.limit)||1,ratio=used/limit;
+   const meter=element('span','','cloud-health-meter'),progress=document.createElement('progress');progress.max=limit;progress.value=Math.min(used,limit);
+   const percent=(ratio*100).toFixed(ratio<0.01&&used>0?2:1)+'%';
+   meter.dataset.high=String(ratio>=0.8);meter.title='本地'+(cap.period==='month'?'每月':'每日')+'调用预算：'+used.toLocaleString('zh-CN')+' / '+limit.toLocaleString('zh-CN')+(cap.field==='characters'?' 字符':' 次');progress.setAttribute('aria-label',meter.title);meter.append(progress,element('span','预算 '+percent));row.append(meter);detail.push(meter.title);
+  }
   row.title=detail.join('；');box.append(row);
  }
 }
