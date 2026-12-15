@@ -37,10 +37,15 @@ function nativeReferral(content){
  }
  return null;
 }
+function displayCustomerName(row){
+ const name=typeof row.name==='string'?row.name.trim():'';
+ if(name&&name!==row.phone&&!/^lid:\d+$/i.test(name)&&!(digits(name)&&digits(name)===digits(row.phone_number||row.phone)))return name;
+ return '未命名客户';
+}
 function attribution(row){
  const info=country(row.phone_number||row.phone);
  let source=null;try{const x=JSON.parse(row.referral||'null');source=referral(x);}catch{}
- return {...row,...info,source:source?.type||'unknown',ad:source};
+ return {...row,...info,display_name:displayCustomerName(row),source:source?.type||'unknown',ad:source};
 }
 function ensureAttributionColumns(db){
  for(const [table,column] of [['contacts','phone_number'],['contacts','referral'],['messages','referral']]){
@@ -48,7 +53,7 @@ function ensureAttributionColumns(db){
   if(columns.length&&!columns.some(c=>c.name===column))db.exec("ALTER TABLE "+table+" ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
  }
 }
-module.exports={digits,phoneFromJid,country,referral,nativeReferral,attribution,ensureAttributionColumns};
+module.exports={digits,phoneFromJid,country,referral,nativeReferral,displayCustomerName,attribution,ensureAttributionColumns};
 
 /* Included for distribution in business-only hot updates:
 Calling-code mapping derived from Google libphonenumber. Copyright (C) 2010 The Libphonenumber Authors.
