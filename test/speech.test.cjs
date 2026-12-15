@@ -32,7 +32,7 @@ function setup({speech=()=>cfg,transcript='Price list',download=async()=>audio,n
  const calls={recognition:0,replies:[],notifications:[]};
  const settings={kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeDownload:download,nativeSend:async(to,text)=>{calls.replies.push({to,text});return {ok:true,id:'out-'+calls.replies.length};}};
  const s=createReception({file:':memory:',now:()=>clock,isDraining,getSettings:()=>settings,getSpeech:speech,getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'How many?'}],getNotification:()=>notify?{enabled:true,url:'https://notify.example/hook',format:'json'}:null,fetchImpl:async(url,opts)=>{
-  if(url===endpoint){calls.recognition++;if(recognitionResponse)return recognitionResponse();if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
+  if(url===endpoint){calls.recognition++;if(recognitionResponse)return recognitionResponse(opts);if(transcript===null)throw Error('offline');return Response.json({text:transcript});}
   if(url==='https://notify.example/hook'){calls.notifications.push(JSON.parse(opts.body));return Response.json({ok:true});}
   throw Error('unexpected fetch');
  }});
@@ -231,8 +231,8 @@ test('language settings default to auto, validate supported hints and pass langu
 });
 test('manual re-transcription updates only the selected voice transcript and never replays replies or webhooks',async()=>{
  let requests=0;const speech={...cfg,language:'gu'};
- const {s,calls}=setup({speech:()=>speech,notify:true,recognitionResponse:()=>{
-  requests++;return Response.json({text:requests===1?'Price list':'Corrected Gujarati transcript'});
+ const {s,calls}=setup({speech:()=>speech,notify:true,recognitionResponse:opts=>{
+  requests++;assert.equal(opts.body.get('language'),'gu');return Response.json({text:requests===1?'Price list':'Corrected Gujarati transcript'});
  }});
  try{
   s.enqueue([message]);await settle(s);
