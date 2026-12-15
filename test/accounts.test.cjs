@@ -300,3 +300,21 @@ test('runtime health snapshots do not open cold databases or expose account cred
   assert.doesNotMatch(JSON.stringify(snapshot),/private-token|private-secret|private-verify|Private Customer|private message|123456789/);assert.equal(network,0);
  }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('cross-account followup is oldest first, excludes archived accounts, and never creates empty databases',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-followup-overview-'));
+ let clock=1800000000000,config={rules:[],accounts:[]};
+ const accounts=createAccounts({dataDir:dir,getConfig:()=>config,save:v=>config=v,now:()=>clock});
+ try{
+  for(const phone of ['12345','67890','33333','44444'])accounts.put({phone,version:'v25.0',token:'token',secret:'secret',verifyToken:'verify',enabled:false,label:'Sales '+phone});
+  function add(account,id,customer){const s=accounts.service(account);s.enqueue([{id,from:customer,name:customer,text:'private body',timestamp:clock}]);s.pause(customer,true);}
+  add('67890','first','123456789');clock+=1000;add('12345','second','123456789');clock+=1000;add('33333','archived','987654321');
+  accounts.archive('33333',true);
+  const view=accounts.followupOverview();
+  assert.deepEqual(view.items.map(x=>x.account),['67890','12345']);assert.equal(view.items[0].phone,view.items[1].phone);assert.equal(view.items[0].pendingSince,clock-2000);
+  assert.equal(view.activeAccounts,3);assert.equal(view.accountsChecked,2);assert.equal(view.truncated,false);
+  assert.equal(fs.existsSync(path.join(dir,'messages-44444.sqlite')),false);
+  assert.doesNotMatch(JSON.stringify(view),/private body|verifyToken/);
+ }finally{accounts.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

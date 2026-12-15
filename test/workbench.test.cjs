@@ -373,3 +373,23 @@ test('reception statistics count confirmed same-period manual replies and distin
   assert.equal(wb.receptionStats().all.manualCustomers,3);
  }finally{db.close();}
 });
+
+
+test('oldest pending and lead-priority sorts distinguish live requests from historical imports and confirmed replies',async()=>{
+ let clock=1800000000000;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'reply'}]})})});
+ const add=(id,from,history=false)=>s.enqueue([{id,from,name:from,text:'inquiry',timestamp:clock,history}]);
+ const search=sort=>s.search('','','',1,false,'',false,false,sort);
+ try{
+  add('history','111111111',true);s.pause('111111111',true);
+  clock+=1000;add('old','222222222');s.pause('222222222',true);const first=clock;
+  clock+=1000;add('new','333333333');s.pause('333333333',true);
+  clock+=1000;add('second','222222222');
+  const pending=search('waiting').filter(x=>x.pending_manual);
+  assert.deepEqual(pending.map(x=>x.phone),['222222222','333333333']);assert.equal(pending[0].pending_since,first);
+  assert.equal(search('priority')[0].pending_manual,1);
+  assert.equal(s.contactRow('111111111').pending_manual,0);
+  clock+=1000;await s.manualReply('222222222','Hello','0123456789abcdef');
+  assert.equal(s.contactRow('222222222').pending_since,null);assert.equal(search('waiting')[0].phone,'333333333');
+ }finally{s.close();}
+});
