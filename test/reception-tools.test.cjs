@@ -8,7 +8,7 @@ test('simulate conversation without sending',()=>{
 test('quick replies and log cleanup retain message history',async()=>{
  const clock=Date.now(),s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'x'}),getRules:()=>[{id:'r',intent:'x',keywords:['hi'],priority:1,mode:'contains',reply:'hello'}],fetchImpl:async()=>({ok:false,status:403,json:async()=>({})})});
  s.utilities.setQuick([{id:'a',title:'Hello',body:'Hi'}]);assert.equal(s.utilities.quick()[0].body,'Hi');assert.equal(s.utilities.retention(),7);
- s.enqueue([{id:'m1',from:'123456789',name:'A',text:'hi',timestamp:clock}]);await new Promise(r=>setImmediate(r));assert.equal(s.utilities.logs().length,1);s.utilities.clean(true);assert.equal(s.utilities.logs().length,0);assert.equal(s.summary().messages.length,1);s.close();
+ s.enqueue([{id:'m1',from:'123456789',name:'A',text:'hi',timestamp:clock}]);await new Promise(r=>setImmediate(r));assert.equal(s.utilities.logs().length,1);assert.ok(s.utilities.tasks().some(row=>row.stage==='delivery'&&row.state==='failed'&&row.duration_ms>=0));assert.ok(s.utilities.tasks().some(row=>row.stage==='reception'&&row.state==='failed'));s.utilities.clean(true);assert.equal(s.utilities.tasks().length,0);assert.equal(s.utilities.logs().length,0);assert.equal(s.summary().messages.length,1);s.close();
 });
 test('media metadata and trusted download only',async()=>{
  const payload={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'12345'},messages:[{id:'m1',from:'123456789',type:'document',timestamp:'1800000000',document:{id:'123456',filename:'file.pdf',mime_type:'application/pdf'}}]}}]}]};
