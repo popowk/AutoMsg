@@ -199,7 +199,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const {token}=await body(req);
         if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
         const key=linkHash(token),row=notificationLinks.get(key),origin='http://'+host;
-        if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin)return json(res,401,{error:'通知链接无效或已过期'});
+        if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin||(host.startsWith('localhost:')&&!local))return json(res,401,{error:'通知链接无效或已过期'});
         notificationLinks.delete(key);
         const target=accounts.find(row.account);
         if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
