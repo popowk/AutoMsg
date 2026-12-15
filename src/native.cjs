@@ -219,10 +219,21 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
   const s=get(id),remoteJid=jid(phone);if(!remoteJid||!status(id).ok||typeof s.socket?.readMessages!=='function'||!Array.isArray(ids)||!ids.length)return false;
   const socket=s.socket;s.busy++;try{await socket.readMessages([...new Set(ids)].slice(0,200).map(id=>({remoteJid,id,fromMe:false})));return true;}catch{return false;}finally{s.busy--;}
  }
- async function avatar(id,customer){
+ async function avatar(id,customer,verifiedPhone=''){
   const s=get(id),to=jid(customer);
   if(!to||!s.socket||s.state!=='WORKING'||s.networkLost||s.transport?.closed||typeof s.socket.profilePictureUrl!=='function')throw Error('头像不可用');
-  s.busy++;try{let pn;try{if(customer.startsWith('lid:'))pn=await s.socket.signalRepository?.lidMapping?.getPNForLID(to);}catch{}for(const address of [...new Set([to,pn].filter(Boolean))]){for(const kind of ['image','preview'])try{const url=await s.socket.profilePictureUrl(address,kind,5000);if(url)return url;}catch{}}throw Error('头像不可用');}finally{s.busy--;}
+  const socket=s.socket,current=()=>s.socket===socket&&s.state==='WORKING'&&!s.networkLost&&!s.transport?.closed;
+  s.busy++;try{
+   let pn='';try{if(customer.startsWith('lid:'))pn=phoneFromJid(await socket.signalRepository?.lidMapping?.getPNForLID(to));}catch{}
+   const verified=typeof verifiedPhone==='string'&&/^\d{7,15}$/.test(verifiedPhone)?verifiedPhone:'';
+   // A current socket mapping wins over a persisted mapping. Never guess a number from the LID.
+   const alternate=customer.startsWith('lid:')?jid(pn||verified):'';
+   for(const address of [...new Set([to,alternate].filter(Boolean))])for(const kind of ['preview','image']){
+    if(!current())throw Error('头像连接已变化');
+    try{const url=await socket.profilePictureUrl(address,kind,5000);if(url&&current())return url;}catch{}
+   }
+   throw Error('头像不可用');
+  }finally{s.busy--;}
  }
  async function download(id,asset,maxBytes=MAX){
   const limit=mediaLimit(maxBytes);if(Number(asset?.size)>limit)throw Error('附件过大');
