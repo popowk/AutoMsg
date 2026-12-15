@@ -349,3 +349,13 @@ test('greeting then explicit product and separate quantity produce one purchase 
   const c=s.conversation(phone,true);assert.deepEqual(JSON.parse(c.customer.fields),[{field:'Product',value:'Solar CCTV'},{field:'Quantity',value:'12'}]);assert.equal(c.inbound.find(m=>m.id==='hello').state,'grouped');assert.equal(c.inbound.find(m=>m.id==='quantity').state,'grouped');
  }finally{s.close();}
 });
+
+
+test('OEM semantics use only configured eligible customization rules and preserve explicit local choices',()=>{
+ const oem={id:'custom',intent:'OEM/ODM',mode:'contains',priority:20,keywords:['oem'],reply:'Customization?',exclusions:['blocked']};
+ const m=compileRules(validateRules([...rules,oem]));const opts={first:true,clock,account,semanticIntent:'oem'};
+ assert.equal(routeIntent(m,'আমাদের কিছু বিশেষ দরকার',opts).rule.id,'custom');
+ assert.notEqual(routeIntent(m,'blocked request',opts)?.reason?.kind,'cloud_intent');
+ assert.equal(routeIntent(m,'buy',opts).rule.id,'purchase');
+ assert.notEqual(routeIntent(compileRules(rules),'unresolved request',opts)?.reason?.kind,'cloud_intent');
+});

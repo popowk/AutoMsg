@@ -1,7 +1,7 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
-const {routeIntent,language,isGreeting,postAttachmentState}=require('./intent-menu.cjs');
+const {routeIntent,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
@@ -36,7 +36,7 @@ function simulate(rules,messages,{advertisement=false,semantic=null,clock=Date.n
 }
 async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now()}={}){
  const turns=simulate(rules,[message],{clock}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
- const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind))&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!/^\s*(?:thanks|thank you|okay|ok|merci|gracias|obrigad[oa]|谢谢|好的)[!?.。！\s]*$/iu.test(message)&&!decision.match&&!decision.candidates.length;
+ const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind))&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&!decision.match&&!decision.candidates.length;
  if(!eligible)return {turn:local,semanticState:'local'};
  if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
  const semantic=await classify(settings,message,fetchImpl,{cloudGuard});
