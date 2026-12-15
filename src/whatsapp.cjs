@@ -46,7 +46,7 @@ function validateSettings(input,previous={}){
   return next;
 }
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
-function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getIntentRecognition=()=>null,intentFetchImpl=globalThis.fetch,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
+function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getIntentRecognition=()=>null,intentFetchImpl=globalThis.fetch,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,issueNotificationLink=()=>'',backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
   const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map(),avatarLimiter=createSpeechLimiter({limit:3,maxQueue:61,waitMs:45000});let prefetchRunning=false;
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
@@ -283,7 +283,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         mark('sending');const started=performance.now();
-        try{await sendNotification(settings,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now()},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
+        try{await sendNotification(settings,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),chatUrl:settings.loginLink?issueNotificationLink(m.phone):''},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
