@@ -164,3 +164,27 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .message-translation{border-top:1px solid var(--border);opacity:1;margin-top:5px;padding-top:5px;font-size:13px}
 .translation-label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 @media(max-width:760px){.bubble{max-width:94%}.conversation-heading{gap:5px}.voice-actions{gap:4px}}
+
+/* Customer workspace owns its scrolling areas, not the entire page. */
+.inbox-view-switch{display:none}.inbox-layout{grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:10px;align-items:stretch;height:clamp(380px,calc(100dvh - 155px),1100px)}
+.customer-pane,.chat-pane{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:10px}
+.customer-pane>.filters{flex:none;gap:5px}.customer-pane>.filters select{min-width:0;max-width:100%;font-size:12px}
+#contacts,#messages{flex:1;min-height:0;max-height:none;overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
+.customer-pagination,.recent-pagination{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;border-top:1px solid var(--border);padding:7px 0 0;margin:6px 0 0!important}
+.customer-pagination button,.recent-pagination button{min-height:29px;font-size:12px;padding:3px 7px;min-width:28px}
+#page-number,#recent-page-number{font-size:12px;color:var(--muted);white-space:nowrap}
+#conversation{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+#chat-history{flex:1;min-height:90px;max-height:none;overscroll-behavior:contain}
+#reply-tools,#manual-form,.conversation-heading,#load-older-chat,#reply-hint,#ack-manual-results{flex:none}
+#manual-form{margin-top:6px}#manual-text{min-height:48px;max-height:120px}
+.recent-heading{flex:none}.recent-message{padding:9px 6px;gap:3px;min-height:0}.recent-message-head strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-body{font-size:13px}.recent-meta{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-unread{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+#inbox-workspace.has-conversation #messages{display:none}
+@media(max-width:1100px){.inbox-layout{grid-template-columns:minmax(215px,260px) minmax(0,1fr)}}
+@media(max-width:1000px){.inbox-view-switch{display:flex;gap:5px;margin-bottom:6px}.inbox-view-switch button{flex:1;min-height:32px;font-size:12px}.inbox-view-switch button[aria-pressed=true]{color:var(--accent);background:var(--selected);border-color:var(--accent)}
+.inbox-layout{grid-template-columns:minmax(0,1fr);height:clamp(340px,calc(100dvh - 195px),1000px);gap:0}
+#inbox-workspace:not(.has-conversation).show-recent .chat-pane{display:flex}#inbox-workspace:not(.has-conversation).show-recent .customer-pane{display:none}
+[data-panel=inbox]:has(.has-conversation) .inbox-view-switch{display:none}}
+@media(max-width:760px){.inbox-layout{height:clamp(320px,calc(100dvh - 232px),1000px)}.customer-pane,.chat-pane{padding:8px}.customer-pagination #export-customers{margin-left:auto}.conversation-heading{flex-wrap:wrap}#manual-text{max-height:100px}}
+@media(max-height:540px){.inbox-layout{height:420px}}
