@@ -114,3 +114,35 @@ test('translation activation starts a new window only on enable and legacy setti
  assert.equal(migrateTranslationConfig({enabled:false,key:'secret'},4000).enabledAt,undefined);
  assert.equal(migrateTranslationConfig({enabled:true,key:'secret',enabledAt:2000},4000).enabledAt,2000);
 });
+
+test('manual translation retry is scoped to failed post-enable messages and does not replay a webhook or reply',async()=>{
+ const clock=1800000000000,phone='254712345678',notices=[],calls=[];
+ let fail=true,config={...cfg,enabledAt:clock-1000};
+ const settings={kind:'native',enabled:false,phone:'12345'},notice={enabled:true,url:'https://notify.example/hook',format:'json'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>config,getNotification:()=>notice,translationFetchImpl:async(url,opts)=>{
+  calls.push(JSON.parse(opts.body)[0].Text);
+  return fail?Response.json({}, {status:401}):Response.json([{translations:[{to:'zh-Hans',text:'你好'}]}]);
+ },fetchImpl:async(url,opts)=>{notices.push(JSON.parse(opts.body));return Response.json({ok:true});}});
+ try{
+  s.enqueue([{id:'new',from:phone,name:'Customer',text:'Hello',timestamp:clock},{id:'old',from:phone,name:'Customer',text:'Old',timestamp:clock-2000,history:true}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);
+  assert.equal(s.conversation(phone).inbound.find(m=>m.id==='new').translation_state,'failed');
+  assert.deepEqual(calls,['Hello']);assert.equal(notices.length,1);
+  await assert.rejects(s.retryTranslation('254712345679','new'),/仅支持/);
+  await assert.rejects(s.retryTranslation(phone,'old'),/仅支持/);
+  fail=false;assert.deepEqual(await s.retryTranslation(phone,'new'),{ok:true});
+  const row=s.conversation(phone).inbound.find(m=>m.id==='new');
+  assert.equal(row.body,'Hello');assert.equal(row.translation,'你好');assert.equal(row.reply,'');
+  assert.deepEqual(calls,['Hello','Hello']);assert.equal(notices.length,1);
+  await assert.rejects(s.retryTranslation(phone,'new'),/不能重新翻译/);
+  config={...config,enabled:false};await assert.rejects(s.retryTranslation(phone,'new'),/请先启用/);
+ }finally{s.close();}
+});
+test('queued translation checks authorization before upload and before network retry',async()=>{
+ let allowed=true,attempts=0;
+ await assert.rejects(translate(cfg,'Hello',async()=>{attempts++;allowed=false;return Response.json({}, {status:503});},{allowed:()=>allowed}),/取消/);
+ assert.equal(attempts,1);
+ await assert.rejects(translate(cfg,'Hello',async()=>{attempts++;throw Error('must not upload');},{allowed:()=>false}),/取消/);
+ assert.equal(attempts,1);
+});
