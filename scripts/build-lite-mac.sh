@@ -5,8 +5,8 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
   echo 'Lite macOS build requires an Apple Silicon macOS host' >&2
   exit 1
 fi
-if [[ "$(node -p 'process.versions.node.split(".")[0]')" != 24 || "$(node -p 'process.arch')" != arm64 ]]; then
-  echo 'Lite requires Node.js 24 arm64' >&2
+if [[ "$(node -p 'process.versions.node.split(".")[0]')" != 26 || "$(node -p 'process.arch')" != arm64 ]]; then
+  echo 'Lite requires Node.js 26 arm64' >&2
   exit 1
 fi
 root="$PWD"
@@ -102,6 +102,7 @@ ditto -x -k "$archive" "$work/unpacked"
 unpacked="$work/unpacked/AutoMsg Lite.app"
 codesign --verify --deep --strict --verbose=2 "$unpacked"
 test ! -e "$unpacked/Contents/Resources/node"
+"$unpacked/Contents/MacOS/AutoMsgLite" --node-version | grep -E '^v26\.'
 "$unpacked/Contents/MacOS/AutoMsgLite" --self-test
 test ! -e "$unpacked/Contents/Resources/xray"
 if [[ "$identity" != "-" ]]; then

@@ -8,6 +8,7 @@ const {createXrayRuntime}=require('../src/xray-runtime.cjs');
 const {createHot}=require('../src/hot-update.cjs');
 const {createReleaseReader}=require('../src/releases.cjs');
 const installed=require('../package.json').version;
+function requireNode26(version=process.versions.node){if(!/^26\.\d+\.\d+(?:[-+].*)?$/.test(String(version)))throw Error('AutoMsg 仅支持 Node.js 26.x，请安装 Node.js 26 后重试');}
 function keyVault(key){
  if(!Buffer.isBuffer(key)||key.length!==32)throw Error('需要 32 字节加密密钥');
  return {available:()=>true,encrypt(value){
@@ -44,6 +45,7 @@ function claim(root){
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
 }
 async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{},loadNative=nativeLoader}){
+ requireNode26();
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
  if(trust&&trust.target!=='lite')throw Error('无效 AutoMsg 更新配置');
@@ -167,6 +169,7 @@ function pipeKey(input){
  });
 }
 async function main(){
+ requireNode26();
  const args=process.argv.slice(2);
  if(args.length===1&&args[0]==='--self-test')return selfTest();
  const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--managed','--control-stdin'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'||name==='--managed'||name==='--control-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
@@ -181,4 +184,4 @@ async function main(){
  if(quitting)quit();else host.startUpdates();
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={keyVault,claim,start};
+module.exports={keyVault,claim,start,requireNode26};

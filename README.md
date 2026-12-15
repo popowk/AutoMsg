@@ -1,6 +1,6 @@
 # AutoMsg
 
-WhatsApp 多账号自动接待与客户管理工具，支持 macOS Apple Silicon 和 Windows x64。安装包使用系统 Node.js 24 或 26（对应平台架构），不内置 Node.js。
+WhatsApp 多账号自动接待与客户管理工具，支持 macOS Apple Silicon 和 Windows x64。安装包使用系统 Node.js 26（对应平台架构），不内置 Node.js。仅支持 26.x；macOS 可使用 `brew install node@26`，Windows 安装官方 x64 Node.js 26。旧版用户首次升级到 Node.js 26 专用版本需下载完整安装包，后续同兼容版本继续热更新。
 
 ## 功能
 

@@ -5,6 +5,9 @@
   "description": "Local WhatsApp rule-based reception",
   "author": "AutoMsg contributors",
   "private": true,
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
     "start": "node scripts/lite-host.cjs",
     "test": "node scripts/check-syntax.cjs && node --test test/*.test.cjs",

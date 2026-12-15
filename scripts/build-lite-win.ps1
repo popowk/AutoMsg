@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-if ((node -p 'process.arch') -ne 'x64' -or (node -p 'process.versions.node.split(".")[0]') -ne '24') { throw 'Lite requires Node.js 24 x64' }
+if ((node -p 'process.arch') -ne 'x64' -or (node -p 'process.versions.node.split(".")[0]') -ne '26') { throw 'Lite requires Node.js 26 x64' }
 $root = (Get-Location).Path
 $out = Join-Path $root 'dist-lite'
 $app = Join-Path $out 'AutoMsg Lite'
@@ -74,6 +74,8 @@ try {
   if (Test-Path (Join-Path $temp 'AutoMsg Lite/resources/node.exe')) { throw 'Unexpected bundled Node.js in ZIP' }
   if (Test-Path (Join-Path $temp 'AutoMsg Lite/resources/xray.exe')) { throw 'Unexpected bundled Xray in ZIP' }
   if ($signed -and (Get-AuthenticodeSignature $unpacked).Status -ne 'Valid') { throw 'Extracted Windows signature invalid' }
+  $p = Start-Process -FilePath $unpacked -ArgumentList '--verify-node-major 26' -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw 'Launcher did not select Node.js 26' }
   $p = Start-Process -FilePath $unpacked -ArgumentList '--self-test' -Wait -PassThru
   if ($p.ExitCode -ne 0) { throw 'Extracted Windows ZIP startup failed' }
 } finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
