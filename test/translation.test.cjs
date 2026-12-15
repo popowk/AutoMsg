@@ -146,3 +146,23 @@ test('queued translation checks authorization before upload and before network r
  await assert.rejects(translate(cfg,'Hello',async()=>{attempts++;throw Error('must not upload');},{allowed:()=>false}),/取消/);
  assert.equal(attempts,1);
 });
+
+test('slow Azure translations cannot block the webhook burst or cause duplicate notifications',async()=>{
+ const clock=1800000000000,phone='254712345678',notices=[],pending=new Map();
+ const settings={kind:'native',enabled:false,phone:'12345'},notice={enabled:true,url:'https://notify.example/hook',format:'json'};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>[],getTranslation:()=>cfg,getNotification:()=>notice,translationNotificationWaitMs:30,
+ translationFetchImpl:async(url,opts)=>new Promise(resolve=>{pending.set(JSON.parse(opts.body)[0].Text,resolve);}),
+ fetchImpl:async(url,opts)=>{notices.push(JSON.parse(opts.body));return Response.json({ok:true});}});
+ try{
+  s.enqueue([{id:'slow1',from:phone,name:'Customer',text:'Hello one',timestamp:clock},{id:'slow2',from:phone,name:'Customer',text:'Hello two',timestamp:clock}]);
+  for(let i=0;i<200&&notices.length<2;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(notices.length,2);assert.deepEqual(notices.map(n=>n.message),['Hello one','Hello two']);
+  assert.ok(notices.every(n=>n.translation_status==='pending'&&!n.translation));
+  assert.equal(pending.size,2);
+  for(const resolve of pending.values())resolve(Response.json([{translations:[{to:'zh-Hans',text:'你好'}]}]));
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(notices.length,2);
+  assert.ok(s.conversation(phone).inbound.every(m=>m.translation==='你好'&&m.translation_state==='translated'));
+  assert.match(payload({body:'Hello',translation_state:'pending'},'dingtalk').text.content,/正在处理/);
+ }finally{for(const resolve of pending.values())resolve(Response.json([{translations:[{to:'zh-Hans',text:'你好'}]}]));s.close();}
+});
