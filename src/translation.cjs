@@ -56,10 +56,10 @@ async function requestTranslation(settings,text,fetchImpl,allowed){
   return {text:lang==='zh-Hans'||output.trim()===text?'':output.trim().slice(0,8192),language:lang};
  }
 }
-async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true}={}){
+async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- return limiter.run(()=>requestTranslation(s,input,fetchImpl,allowed));
+ return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed),{probe}):requestTranslation(s,input,fetchImpl,allowed));
 }
 async function testTranslation(settings,fetchImpl=globalThis.fetch){
  const start=Date.now(),result=await translate({...settings,enabled:true},'Hello, this is a translation test.',fetchImpl);
