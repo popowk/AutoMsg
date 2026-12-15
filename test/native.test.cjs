@@ -293,3 +293,21 @@ test('avatar lookup can fall back from phone number to verified LID',async()=>{
  const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
  try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.avatar('12345','8801712345678'),'https://pps.whatsapp.net/photo');assert.deepEqual(calls,[['8801712345678@s.whatsapp.net','preview'],['8801712345678@s.whatsapp.net','image'],['123456789@lid','preview']]);}finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('repeated simulated offline and address recovery cycles retain only one live connection and no orphan timers',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-network-cycle-')),timers=new Map(),sockets=[];
+ let seq=0,clock=1800000000000,address='192.168.1.1',opened=0,ended=0,transportClosed=0;
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>{const ev=new EventEmitter();sockets.push(ev);opened++;return {ev,end(){ended++;}};}};
+ const engine=createNative({root,load:async()=>lib,networkInterfaces:()=>address?{eth:[{family:4,address,internal:false}]}:{},network:async()=>({agent:{},dispatcher:{},close(){transportClosed++;}}),onMessage:()=>{},now:()=>clock,schedule:(fn,delay)=>{const id=++seq;timers.set(id,{fn,delay});return id;},cancel:id=>timers.delete(id)});
+ try{
+  await engine.start('12345');sockets.at(-1).emit('connection.update',{connection:'open'});
+  for(let i=0;i<20;i++){
+   address='';engine.checkNetwork();assert.equal(engine.status('12345').ok,false);
+   address='192.168.1.'+(i+2);engine.checkNetwork();assert.equal(timers.size,1);
+   const [id,t]=timers.entries().next().value;timers.delete(id);clock+=t.delay;t.fn();await new Promise(r=>setImmediate(r));
+   sockets.at(-1).emit('connection.update',{connection:'open'});assert.equal(engine.status('12345').ok,true);assert.equal(timers.size,0);
+   assert.equal(opened-ended,1);assert.equal(transportClosed,ended);
+  }
+  engine.stop('12345');assert.equal(opened,ended);assert.equal(transportClosed,opened);assert.equal(timers.size,0);
+ }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});

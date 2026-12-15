@@ -79,8 +79,15 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   function classifyCustomer(phone,intent,manual=true){
     if(closed||getSettings()?.archived)throw Error('账号不可修改');
     if(typeof phone!=='string'||typeof manual!=='boolean'||typeof intent!=='string'||intent.length>200)throw Error('分类无效');
-    if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
-    if(manual)statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
+    const previous=statement(db,'SELECT intent,intent_manual FROM contacts WHERE phone=?').get(phone);
+    if(!previous)throw Error('客户不存在');
+    if(manual){
+      statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(intent.trim(),phone);
+      if(previous.intent&&previous.intent!==intent.trim()){
+        const latest=statement(db,"SELECT id FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 1").get(phone);
+        if(latest)utilities.task(latest.id,'intent',performance.now(),'corrected','manual_category');
+      }
+    }
     else statement(db,'UPDATE contacts SET intent_manual=0 WHERE phone=?').run(phone);
     onChange();return {ok:true};
   }
@@ -282,21 +289,32 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const latest=getNotification();if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
-        mark('sending');const started=performance.now();
+        statement(db,'UPDATE notifications SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now();
         try{await sendNotification(settings,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),chatUrl:settings.loginLink?issueNotificationLink(m.phone):''},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
-          utilities.task(m.id,'webhook',started,'failed',Number.isInteger(e.status)&&e.status>=100&&e.status<=599?'HTTP '+e.status:'');
+          utilities.task(m.id,'webhook',started,e.rejected===true?'failed':'uncertain',Number.isInteger(e.status)&&e.status>=100&&e.status<=599?'HTTP '+e.status:'');
           const attempt=m.notification_attempts;
           const delay=Math.max([5000,15000,45000][attempt]||0,e.retryAfterMs||0);
           if(e.status===429&&attempt<3&&delay<=900000){
             statement(db,"UPDATE notifications SET state='retry_wait',error='HTTP 429',attempts=?,next_at=?,target=? WHERE message_id=?").run(attempt+1,now()+delay,target,m.id);
             onChange();
-          }else mark('failed',/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知发送失败');
+          }else mark(e.rejected===true?'failed':'uncertain',e.rejected===true&&/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知结果未确认，请核对接收端');
         }
       }
     }finally{notifying=false;try{armNotification();}finally{finish();}}
+  }
+  function notificationFailures(){
+    const cfg=getNotification(),target=cfg?.enabled&&cfg.url?notificationTarget(cfg):'';
+    return statement(db,"SELECT n.message_id,m.name,m.phone,m.received,n.state,n.error,n.target FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','uncertain','interrupted') ORDER BY m.received DESC,m.rowid DESC LIMIT 100").all().map(({target:stored,...row})=>({...row,canRetry:row.state==='failed'&&!!target&&stored===target&&/^(?:HTTP (?:400|401|403|404|410|413|415|422|429)|飞书返回错误|钉钉返回错误)$/.test(row.error)}));
+  }
+  function retryNotification(id){
+    if(closed||isDraining()||getSettings()?.archived||typeof id!=='string'||id.length>512)throw Error('通知不可补发');
+    const cfg=getNotification();if(!cfg?.enabled||!cfg.url)throw Error('请启用通知');
+    const target=notificationTarget(cfg),row=statement(db,'SELECT state,error,target FROM notifications WHERE message_id=?').get(id);
+    if(!row||row.state!=='failed'||row.target!==target||!/^(?:HTTP (?:400|401|403|404|410|413|415|422|429)|飞书返回错误|钉钉返回错误)$/.test(row.error))throw Error('通知结果未知、已处理或配置变更，请先核对接收端');
+    statement(db,"UPDATE notifications SET state='pending',error='',attempts=0,next_at=0 WHERE message_id=?").run(id);onChange();void notify().catch(()=>{});return {ok:true};
   }
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=CASE WHEN excluded.name='' OR excluded.name=excluded.phone OR excluded.name=excluded.phone_number OR excluded.name=contacts.phone_number THEN contacts.name WHEN excluded.updated>=contacts.updated OR contacts.name='' OR contacts.name=contacts.phone OR contacts.name=contacts.phone_number THEN excluded.name ELSE contacts.name END,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
   const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
@@ -635,7 +653,17 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
         if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         let prefillInput;
-        if(m.purchase_group){
+        if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='quick'){
+          const group=JSON.parse(m.purchase_group),rule=rules.find(group.ruleId);
+          if(!s?.enabled||s.archived||c.paused||state||!rule||rule.receptionMode!=='quick'){
+            set(c.paused?'paused':'failed','','','','连续接待配置已变更，请人工查看');return;
+          }
+          const check=routeIntent(rules,group.input,{first,clock:now(),account:s.phone,previousLanguage:lang});
+          if(check?.rule?.id!==group.ruleId||!check.reason?.quick){
+            set('failed','','','','连续消息意向已变更，请人工查看');return;
+          }
+          m={...m,body:group.input};prefillInput=group.input;
+        }else if(m.purchase_group){
           const group=JSON.parse(m.purchase_group);
           if(!s?.enabled||s.archived||c.paused||(rules.decide(m.body,now()).match?.id||(()=>{const route=routeIntent(rules,m.body,{first,clock:now(),account:s.phone,previousLanguage:lang});return route?.reason?.kind==='product'?route.rule.id:null;})())!==group.ruleId){set(c.paused?'paused':'failed','','','','合并接待规则或账号状态已变更，请人工查看');return;}
           const rule=rules.find(group.ruleId),details=purchasePrefill(group.input),check=startFromMessage(rule,now(),s.phone,group.input,lang);
@@ -658,6 +686,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
             const started=performance.now(),result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard});
             if(!closed)utilities.task(m.id,'intent',started,result?'matched':'unresolved',result?.intent||'');
             if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
+            const latest=statement(db,'SELECT paused,opted_out,intent,intent_manual,automation_resumed_at,takeover_at FROM contacts WHERE phone=?').get(m.phone);
+            // Do not deliver an old AI result if a human changed the classification
+            // or took over and resumed while the network request was in flight.
+            if(latest&&!latest.paused&&!latest.opted_out&&
+              (latest.intent_manual&&(latest.intent!==c.intent||!c.intent_manual)||latest.automation_resumed_at!==c.automation_resumed_at||latest.takeover_at!==c.takeover_at)){
+              set('paused','','','','识别期间人工操作，已取消本次自动回复');return;
+            }
             return processMessage(m,getSettings(),{config:intentConfig,rules,result});
           })();
           if(cloud.config===intentConfig&&cloud.rules===rules&&cloud.result){
@@ -828,6 +863,42 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }
     return false;
   }
+  // Quick sales must also see the rest of the first customer burst, not
+  // just the initial fragment. Preserve individual messages/notifications.
+  function groupQuick(m,s){
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||!m.body.trim()||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!m.received||Math.abs(now()-m.received)>3000)return false;
+    const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
+    if(!customer||customer.paused||customer.opted_out)return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    const rules=matcher(),opts={first:true,clock:now(),account:s.phone,previousLanguage:customer.language};
+    const route=routeIntent(rules,m.body,opts);
+    if(!route?.reason?.quick||route.rule.intent==='Support'||!route.plan.handoff)return false;
+    if(!burstWaits.has(m.phone)&&burstWaits.size<1000){
+      burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
+    }
+    const following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 5").all(m.phone,m.received,m.received,m.seq,m.received+3000);
+    const parts=[m.body],included=[];
+    for(const row of following){
+      if(row.attachment||row.purchase_group||!row.body.trim()||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim())||isGreeting(row.body)||isAcknowledgement(row.body))break;
+      const other=routeIntent(rules,row.body,opts);
+      if(other?.rule?.id&&other.rule.id!==route.rule.id||other?.plan?.sideReply||other?.reason?.kind==='conflict')break;
+      const input=[...parts,row.body].join('\n');
+      if(input.length>6000)break;
+      const combined=routeIntent(rules,input,opts);
+      if(combined?.rule?.id!==route.rule.id||!combined.reason?.quick)break;
+      parts.push(row.body);included.push(row);
+    }
+    if(included.length){
+      const group=JSON.stringify({kind:'quick',ruleId:route.rule.id,input:parts.join('\n')});
+      transaction(db,()=>{
+        statement(db,"UPDATE messages SET purchase_group=? WHERE id=? AND state='pending'").run(group,m.id);
+        for(const row of included)update.run('grouped','','','','连续需求，已合并接待',row.id);
+      });
+      m.purchase_group=group;onChange();
+    }
+    return false;
+  }
   // Delay pending work before dispatch, not inside a sender or recognition
   // slot. Existing FIFO/stop checks remain in force; no reply is marked
   // sending until actual delivery begins.
@@ -851,7 +922,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!m)break;
         let task;const started=performance.now();
         const logReception=()=>{try{if(closed)return;const state=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;if(state&&state!=='pending')utilities.task(m.id,'reception',started,state);}catch{}};
-        try{if(groupPreamble(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
+        try{if(groupPreamble(m,s)||groupQuick(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
           if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
@@ -888,6 +959,6 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     finally{downloads--;finish();}
   }
   resumeTranslations();
-  return {inboxCounts,recentMessages,recentPreviews,enqueue,drain,recordReceipt,classifyCustomer,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed){wakeIdentity(from);onChange();}},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;wakeIdentity();clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
+  return {inboxCounts,recentMessages,recentPreviews,notificationFailures,retryNotification,enqueue,drain,recordReceipt,classifyCustomer,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed){wakeIdentity(from);onChange();}},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,markRead,stats:workbench.stats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;wakeIdentity();clearTimeout(notificationTimer);clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
 }
 module.exports={verifySignature,extract,validateSettings,publicSettings,createReception,equal};

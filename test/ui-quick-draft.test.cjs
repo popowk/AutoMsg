@@ -2,9 +2,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
 function setup(){
- const a=source.indexOf('async function loadQuick(preloaded){'),b=source.indexOf('async function loadLogSettings(){',a);assert.ok(a>=0&&b>a);
+ const a=source.indexOf('function localizedQuickSuggestions(rules,customer){'),b=source.indexOf('async function loadLogSettings(){',a);assert.ok(a>=0&&b>a);
  return new Function('structuredClone',`
- let account='A',revision=0,quickItems=[],panel='inbox',calls=[],saveError=false,loadDeferred=null;
+ let account='A',revision=0,quickItems=[],rules=[],selectedCustomer='',panel='inbox',calls=[],saveError=false,loadDeferred=null;
  const stored={A:[{id:'a',title:'Hello',body:'Original'}],B:[{id:'b',title:'Other',body:'Other'}]};
  const controls=new Map(),$=id=>{if(!controls.has(id))controls.set(id,{value:'',children:[],open:false,disabled:false,inert:false,replaceChildren(...c){this.children=c;},add(c){this.children.push(c);},showModal(){if(this.open)throw Error('duplicate modal');this.open=true;},close(){this.open=false;}});return controls.get(id);};
  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel,action=fn=>fn;

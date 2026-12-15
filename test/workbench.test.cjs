@@ -34,7 +34,7 @@ test('statistics preserve all six period results using two indexed UNION queries
   put.run('o1','111','reply',ranges.lastWeek[0]+100);put.run('o2','222','reply',clock);
   const expected={};
   for(const [key,[from,to]] of Object.entries(ranges)){
-   const m=raw.prepare("SELECT COUNT(*) messages,COUNT(DISTINCT phone) customers,COALESCE(SUM(state='sent'),0) automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) errors FROM messages WHERE received>=? AND received<?").get(from,to);
+   const m=raw.prepare("SELECT COUNT(*) messages,COUNT(DISTINCT phone) customers,COUNT(DISTINCT CASE WHEN CASE WHEN json_valid(referral) THEN json_extract(referral,'$.type')='ad' ELSE 0 END THEN phone END) adCustomers,COALESCE(SUM(state='sent'),0) automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) errors FROM messages WHERE received>=? AND received<?").get(from,to);
    const o=raw.prepare("SELECT COUNT(*) total FROM outgoing WHERE created>=? AND created<? AND state='sent'").get(from,to);
    expected[key]={...m,manual:o.total};
   }
@@ -287,5 +287,50 @@ test('timeline cursor pages more than one thousand mixed records without gaps or
   assert.equal(seen.size,1106);assert.ok(seen.has('cursor-0'));assert.ok(!seen.has('outside'));
   const found=s.conversation(phone,true,[],200,{cursor:'',q:'NEEDLE'});assert.deepEqual(found.inbound.map(x=>x.id),['cursor-3']);assert.equal(found.outgoing.length,1);assert.equal(found.nextCursor,'');
   assert.throws(()=>s.conversation(phone,true,[],200,{cursor:'invalid!',q:''}),/游标无效/);
+ }finally{s.close();}
+});
+
+test('first quick sales burst combines compatible details once and preserves original messages',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[];
+ const rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['buy','price'],priority:1,reply:'Sales will contact you',receptionMode:'quick',handoff:true}];
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:10,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ try{
+  s.enqueue([{id:'first-quick',from:phone,name:'Customer',text:'I want to buy',timestamp:clock},{id:'detail-quick',from:phone,name:'Customer',text:'50 PoE cameras',timestamp:clock}]);
+  for(let i=0;i<100;i++){if(s.conversation(phone).inbound.every(m=>m.state!=='pending'&&m.state!=='sending'))break;await new Promise(r=>setTimeout(r,5));}
+  const result=s.conversation(phone),rows=result.inbound;
+  assert.equal(calls.length,1);assert.equal(rows.find(m=>m.id==='first-quick').state,'sent');
+  assert.equal(rows.find(m=>m.id==='detail-quick').state,'grouped');
+  assert.equal(rows.find(m=>m.id==='detail-quick').body,'50 PoE cameras');
+  assert.ok(JSON.parse(result.customer.fields).some(f=>f.value.includes('50 PoE cameras')));
+  assert.equal(result.customer.paused,1);
+ }finally{s.close();}
+});
+test('human takeover during AI classification suppresses automatic delivery and preserves manually selected category',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[],cfg={enabled:true,key:'test',priority:'ai'};
+ const rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['price'],priority:1,reply:'Sales',receptionMode:'quick',handoff:true}];
+ let release,entered;const first=new Promise(resolve=>{entered=resolve;});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,getIntentRecognition:()=>cfg,intentFetchImpl:async()=>{entered();return new Promise(resolve=>{release=resolve;});},fetchImpl:async()=>{calls.push('sent');return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ try{
+  s.enqueue([{id:'ai-race',from:phone,name:'Customer',text:'What is the price for this arrangement?',timestamp:clock}]);
+  await first;s.pause(phone,true);s.classifyCustomer(phone,'OEM/ODM');
+  release(new Response('{}',{status:503}));
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.equal(s.idle(),true);assert.equal(calls.length,0);
+  const result=s.conversation(phone);assert.equal(result.customer.intent,'OEM/ODM');assert.equal(result.inbound[0].state,'paused');
+ }finally{s.close();}
+});
+
+test('manual work is separate from unread; confirmed manual reply clears it and new inbound reopens it',async()=>{
+ let clock=1800000000000;const phone='123456789';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'manual-out'}]})})});
+ try{
+  s.enqueue([{id:'ad-in',from:phone,name:'Customer',text:'Need cameras',timestamp:clock,referral:{type:'ad'}}]);s.pause(phone,true);
+  s.markRead(phone,['ad-in']);assert.equal(s.search('', '', '',1,true).length,0);
+  assert.equal(s.search('','','',1,false,'',false,true)[0].pending_manual,1);assert.equal(s.stats().all.adCustomers,1);
+  clock+=1000;await s.manualReply(phone,'Hello','0123456789abcdef');
+  assert.equal(s.search('','','',1,false,'',false,true).length,0);
+  clock+=1000;s.enqueue([{id:'new-in',from:phone,name:'Customer',text:'New request',timestamp:clock}]);
+  assert.equal(s.search('','','',1,false,'',false,true).length,1);
+  s.pause(phone,false);assert.equal(s.search('','','',1,false,'',false,true).length,0);
  }finally{s.close();}
 });

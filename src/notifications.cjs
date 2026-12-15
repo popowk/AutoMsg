@@ -19,9 +19,9 @@ function validateNotification(input,previous={}){
  if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
  const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
- return {enabled,url,format,secret,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
+ return {enabled,url,format,secret,accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }
-function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',loginLink:s?.loginLink===true,desktop:s?.desktop===true,silent:s?.silent!==false};}
+function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,desktop:s?.desktop===true,silent:s?.silent!==false};}
 function sourceType(raw){
  try{return referral(typeof raw==='string'?JSON.parse(raw):raw)?.type||'unknown';}catch{return 'unknown';}
 }
@@ -45,7 +45,15 @@ function beijingTimestamp(value){
  if(!Number.isSafeInteger(value)||value<=0||value>8640000000000000-8*3600000)return null;
  return new Date(value+8*3600000).toISOString().replace('Z','+08:00');
 }
+const accountStates={LOGGED_OUT:'登录已失效',AUTH_REQUIRED:'需要重新登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'连接被其他会话替换',ACCESS_DENIED:'访问被拒绝',SCAN_QR_CODE:'等待重新扫码',FAILED:'连接失败',RECONNECTING:'持续断线 / 重连中',STARTING:'持续启动未连接',STOPPED:'账号意外停止',unavailable:'网关不可用',cloud_auth:'API 凭据或权限异常',cloud_unavailable:'API 连接异常',WORKING:'已恢复连接'};
+function accountPayload(message,format){
+ const recovered=message.event==='whatsapp.account.recovered',state=accountStates[message.state]||'账号异常';
+ const data={event:message.event,event_id:message.id,account_id:message.account,account_name:message.accountName,account_type:message.accountKind,account_number:message.accountNumber||'',state:message.state,description:state,proxy_configured:message.proxyConfigured===true,occurred_at:beijingTimestamp(message.received),since:beijingTimestamp(message.since),duration_ms:Math.max(0,message.received-message.since)};
+ const text=['AutoMsg · '+(message.test?'账号异常通知测试':recovered?'账号连接恢复':'账号异常提醒'),'账号：'+data.account_name,...(data.account_number?['号码：'+data.account_number]:[]),'接入方式：'+({native:'内置扫码',gateway:'外部网关',cloud:'Cloud API'}[data.account_type]||'未知'),'状态：'+state,'时间：'+(data.occurred_at||'').slice(0,19).replace('T',' ')+'（北京时间）','持续：'+Math.floor(data.duration_ms/1000)+' 秒',...(data.proxy_configured?['网络：已配置代理，请同时检查代理连接']:[]),recovered?'账号连接已恢复。':'请在 AutoMsg 账号管理中检查连接状态。','事件 ID：'+data.event_id].join('\n');
+ return format==='dingtalk'?{msgtype:'text',text:{content:text},at:{isAtAll:false}}:format==='feishu'?{msg_type:'text',content:{text}}:data;
+}
 function payload(message,format){
+ if(['whatsapp.account.abnormal','whatsapp.account.recovered'].includes(message.event))return accountPayload(message,format);
  const routing=String(message.phone||''),phone=digits(message.phone_number)||digits(routing)||(/^\d{5,30}$/.test(routing)?routing:''),info=country(phone),kind=messageType(message);
  let transcript=false;try{transcript=(typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment)?.speech==='recognized';}catch{}
  const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:displayCustomerName(message),customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:beijingTimestamp(message.received)};
@@ -84,7 +92,7 @@ function signedURL(settings,now=Date.now()){
 async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
  const response=await fetchImpl(signedURL(settings),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload(message,settings.format)),redirect:'error',signal:AbortSignal.timeout(8000)});
  if(!response.ok){
-  const err=Error('HTTP '+response.status);err.status=response.status;
+  const err=Error('HTTP '+response.status);err.status=response.status;err.rejected=[400,401,403,404,410,413,415,422,429].includes(response.status);
   if(response.status===429){
    const raw=String(response.headers?.get('retry-after')||'').trim();
    const value=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-Date.now():0;
@@ -92,8 +100,8 @@ async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
   }
   try{await response.body?.cancel?.();}catch{}throw err;
  }
- if(settings.format==='feishu'){const value=await response.json();if((value.code??value.StatusCode)!==0)throw Error('飞书返回错误');}
- else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0')throw Error('钉钉返回错误');}
+ if(settings.format==='feishu'){const value=await response.json();const code=value?.code??value?.StatusCode;if(code!==0){const e=Error('飞书返回错误');e.rejected=Number.isInteger(code)&&code!==0;throw e;}}
+ else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0'){const e=Error('钉钉返回错误');e.rejected=/^-?\d+$/.test(String(value?.errcode??''));throw e;}}
  else try{await response.body?.cancel?.();}catch{}
 }
 module.exports={validateNotification,publicNotification,payload,sendNotification,signedURL};

@@ -9,7 +9,7 @@ const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
 const {routeIntent}=require('./intent-menu.cjs');
 const {publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
-const {simulate,previewIntent}=require('./reception-tools.cjs');
+const {simulate,previewIntent,auditRules}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
 const {createLan,interfaces}=require('./lan.cjs');
@@ -244,9 +244,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});
           if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
-          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead);
+          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1');
           if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(),selectedContact:selected&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount()});}
-          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
+          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
         }
@@ -345,7 +345,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         // Public reference allocations only: local usage does not include other apps or provider billing/reset boundaries.
         if(config.speech?.model==='@cf/openai/whisper-large-v3-turbo'&&/^https:\/\/api\.cloudflare\.com\//i.test(config.speech?.url||''))speech.reference={period:'day',field:'audioMs',limit:Math.floor(10000/46.63*60000),label:'Cloudflare 免费参考（日共享 10,000 Neurons）',estimated:true};
         translation.reference={period:'month',field:'characters',limit:2000000,label:'Azure F0 免费参考（月 200 万字符）',estimated:true};
-        intent.reference={period:'day',field:'requests',limit:1000,label:'本地每日请求提醒线（非硅基流动额度）',estimated:true};
+        intent.reference={period:'day',field:'requests',limit:intent.budget.limit,label:'本地每日请求预算（非硅基流动额度）',estimated:true};
         return ok({speech,translation,intent});
       }
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
@@ -392,9 +392,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/speech'){
         const next=validateSpeech(await body(req),config.speech||{});save({...config,speech:next});return ok(publicSpeech(next));
       }
+      if(method==='GET'&&route==='/api/account-alerts')return ok({items:accounts.accountAlertRows()});
       if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
       if(method==='POST'&&route==='/api/notification-test'){
-        const notification=validateNotification({...await body(req),enabled:true},config.notification);try{await sendNotification(notification,{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:Date.now()});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
+        const input=await body(req),notification=validateNotification({...input,enabled:true},config.notification),clock=Date.now();try{await sendNotification(notification,input.accountTest===true?{test:true,event:'whatsapp.account.abnormal',id:crypto.randomUUID(),account:'test',accountName:'测试账号',accountKind:'native',state:'RECONNECTING',received:clock,since:clock-90000}:{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:clock});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
       }
       if(method==='POST'&&route==='/api/notification'){
         const notification=validateNotification(await body(req),config.notification);save({...config,notification});notificationLinks.clear();return ok({ok:true});
@@ -431,6 +432,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/proxy-check'){const {id}=await body(req);return ok(await accounts.proxyCheck(id));}
       if(method==='POST'&&route==='/api/network-check')return account?json(res,200,await accounts.networkCheck(accountId)):json(res,400,{error:'请先保存账号'});
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
+      if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
       if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard}));}
       if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true})});}
       if(method==='GET'&&route==='/api/avatar'){
@@ -481,6 +483,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         // Include stopped/archived accounts without opening reception workers.
         const files=config.accounts.map(a=>path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite'));
         return ok(manualRecovery.cancelMissing(files,ids));
+      }
+      if(method==='POST'&&route==='/api/notification-retry'){
+        if(!account)return json(res,400,{error:'请先选择账号'});
+        const {id}=await body(req);return ok(service().retryNotification(id));
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});

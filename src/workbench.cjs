@@ -22,7 +22,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1');
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE outgoing ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
- db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
+ db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); CREATE INDEX IF NOT EXISTS outgoing_confirmed_phone ON outgoing(phone,created DESC) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='remote_id'))db.exec("ALTER TABLE messages ADD COLUMN remote_id TEXT NOT NULL DEFAULT ''");
  db.exec("CREATE TABLE IF NOT EXISTS outbound_receipts(phone TEXT NOT NULL,remote_id TEXT NOT NULL,level INTEGER NOT NULL,PRIMARY KEY(phone,remote_id))");
  const receiptSql=table=>"COALESCE((SELECT r.level FROM outbound_receipts r WHERE r.phone="+table+".phone AND r.remote_id="+table+".remote_id),0) AS receipt_level";
@@ -112,7 +112,10 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const tags=[...new Set(input.tags.map(t=>t.trim()))];
   statement(db,'INSERT INTO profiles(phone,tags,note,stage,owner) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET tags=excluded.tags,note=excluded.note,stage=excluded.stage,owner=excluded.owner').run(phone,JSON.stringify(tags),input.note,input.stage,owner.trim());
  }
- const base="SELECT c.*,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ // Pending manual work is independent of unread messages. Only a confirmed
+ // human/device reply clears the latest inbound request. Do not count calls.
+ const pendingManual=contactColumns.has("paused")&&contactColumns.has("opted_out")?"(c.paused=1 AND c.opted_out=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.phone=c.phone AND m.state NOT IN ('opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)))":"0";
+ const base="SELECT c.*,"+pendingManual+" AS pending_manual,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  const markOne=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
  let jsonEach=false;try{jsonEach=statement(db,"SELECT COUNT(*) AS n FROM json_each('[]')").get().n===0;}catch{}
  const markMany=jsonEach?statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN (SELECT value FROM json_each(?))'):null;
@@ -126,9 +129,9 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // Cache just the most recent query for this connection. Never reuse results
  // after a write, a different search, or an uncommitted transaction.
  let searchKey='',searchRows=null;
- function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false){
+ function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false){
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
-  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead]);
+  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending]);
   if(key!==searchKey||!searchRows){
    const clauses=[],args=[];
    if(t){
@@ -143,6 +146,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
    else if(category){clauses.push('c.intent=?');args.push(String(category).slice(0,200));}
    if(stage){clauses.push("COALESCE(p.stage,'new')=?");args.push(stage);}
    if(level){clauses.push("COALESCE(l.level,'normal')=?");args.push(level);}
+   if(pending)clauses.push(pendingManual);
    if(unread)clauses.push('EXISTS(SELECT 1 FROM messages u WHERE u.phone=c.phone AND u.unread=1)');
    const sql=base+(clauses.length?' WHERE '+clauses.join(' AND '):'')+' ORDER BY unread DESC,c.updated DESC,c.phone LIMIT ? OFFSET ?';
    args.push(lookahead?51:50,offset);searchKey=key;
@@ -159,13 +163,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  function readStats(clock){
   const ranges=periods(clock),entries=Object.entries(ranges);
-  const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
+  const adSource="CASE WHEN json_valid(referral) THEN json_extract(referral,'$.type')='ad' ELSE 0 END";
+  const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COUNT(DISTINCT CASE WHEN "+adSource+" THEN phone END) AS adCustomers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
   const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state IN ('sent','device_sent','device_history')").join(' UNION ALL ');
   const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
   const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
   const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
   const value=Object.fromEntries(messages.map(row=>[row.period,{
-   messages:row.messages,customers:row.customers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
+   messages:row.messages,customers:row.customers,adCustomers:row.adCustomers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
   }]));
   // Incoming timestamps may be slightly ahead of the local clock. Invalidate
   // exactly when the next stored future message becomes eligible, or at the

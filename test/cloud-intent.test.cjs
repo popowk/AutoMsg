@@ -52,3 +52,21 @@ test('balanced Hindi and Urdu references and OEM classification remain distinct 
  assert.ok(Object.values(SAMPLES).every(a=>a.some(x=>/\p{Script=Devanagari}/u.test(x))&&a.some(x=>/[ٹڈڑںےھ]/u.test(x))));
  assert.equal(rank(vector(unit(5)),refs).intent,'oem');const mixed=unit(0);mixed[5]=1;assert.equal(rank(vector(mixed),refs),null);
 });
+
+test('long requests preserve their concluding intent and redact labeled identifiers',()=>{
+ const message='Need cameras\nSerial number: AB123XYZ\nCloudSEE ID: ABCXYZ\nUsername: abc\nError Code: FFAA\nPassword: very-secret\n'+'details '.repeat(350)+'\nWe require OEM cooperation.';
+ const clean=redact(message);
+ assert.ok(Array.from(clean).length<=1800);
+ assert.match(clean,/Need cameras/);assert.match(clean,/OEM cooperation\.$/);
+ assert.doesNotMatch(clean,/AB123XYZ|ABCXYZ|very-secret|FFAA|Username: abc/);
+ assert.throws(()=>validateIntent({enabled:true,key:'x',dailyRequests:0}),/预算/);
+ assert.equal(publicIntent(validateIntent({enabled:true,key:'x',dailyRequests:25})).dailyRequests,25);
+});
+test('configured budget stops cold reference batch requests and returns to local fallback',async()=>{
+ const {createCloudGuard}=require('../src/cloud-guard.cjs');
+ let requests=0;const guard=createCloudGuard(),config={enabled:true,key:'budget-test',dailyRequests:1};
+ const fetchImpl=async(url,opts)=>{requests++;const {input}=JSON.parse(opts.body);return Response.json({data:input.map((t,index)=>({index,embedding:unit(0)}))});};
+ assert.equal(await classify(config,'I need to buy cameras',fetchImpl,{cloudGuard:guard}),null);
+ assert.equal(requests,1);assert.equal(guard.summary('intent',config).budget.used,1);
+ assert.equal(await classify(config,'I need more cameras',fetchImpl,{cloudGuard:guard}),null);assert.equal(requests,1);
+});

@@ -2,7 +2,7 @@
 const {createHash}=require('node:crypto');
 // In-memory, keyed by endpoint/model/credential; never expose or log credentials.
 function createCloudGuard({now=Date.now,ledger=null}={}){
- const entries=new Map(),usage=new Map();
+ const entries=new Map(),usage=new Map(),requestCounts=new Map();
  const fingerprint=(kind,s)=>createHash('sha256').update(JSON.stringify([kind,s?.url||'',s?.model||'',s?.region||'',s?.key||''])).digest('hex');
  function clear(kind,s){entries.delete(fingerprint(kind,s));}
  function status(kind,s){
@@ -14,7 +14,20 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
   if(!c||c.day!==day){c={day,started:0,succeeded:0,failed:0,blocked:0};usage.set(kind,c);}
   return c;
  }
- function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,state:!s?.enabled?'disabled':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
+ function requestsToday(kind){
+  const day=new Date(now()+8*3600000).toISOString().slice(0,10),local=requestCounts.get(kind);
+  return Math.max(ledger?.summary(kind)?.today?.requests||0,local?.day===day?local.count:0);
+ }
+ function reserveRequests(kind,s,delta){
+  const n=delta.requests||0,limit=s?.dailyRequests??(kind==='intent'?1000:Infinity),used=requestsToday(kind);
+  if(n>0&&used+n>limit){
+   counters(kind).blocked++;recordUsage(kind,{blocked:1});
+   const error=Error('已达到本地每日调用预算');error.budget=true;throw error;
+  }
+  if(n>0)requestCounts.set(kind,{day:new Date(now()+8*3600000).toISOString().slice(0,10),count:used+n});
+  recordUsage(kind,delta);
+ }
+ function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,...(kind==='intent'?{budget:{used:requestsToday(kind),limit:s?.dailyRequests??1000}}:{}),state:!s?.enabled?'disabled':kind==='intent'&&requestsToday(kind)>=(s?.dailyRequests??1000)?'budget_exhausted':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
  function recordUsage(kind,delta,at=now()){try{ledger?.record(kind,delta,at);}catch{}}
  async function run(kind,s,task,{probe=false}={}){
   const key=fingerprint(kind,s);
@@ -39,6 +52,7 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
    if(entries.get(key)===e&&(recovery||!e.until)){e.until=0;e.reason='';e.failures=0;}
    return result;
   }catch(error){
+   if(error?.budget)throw error;
    c.failed++;recordUsage(kind,{failed:1},startedAt);
    if(entries.get(key)===e){
     const code=error?.status,transient=error?.transient===true||[500,502,503,504].includes(code);
@@ -53,7 +67,7 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
    throw error;
   }finally{if(recovery)e.probing=false;}
  }
- return {run,clear,status,summary,recordUsage};
+ return {run,clear,status,summary,recordUsage,reserveRequests};
 }
 const sharedCloudGuard=createCloudGuard();
 module.exports={createCloudGuard,sharedCloudGuard};

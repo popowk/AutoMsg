@@ -5,6 +5,7 @@ const {sharedCloudGuard}=require('./cloud-guard.cjs');
 const {validateDelay,publicDelay}=require('./reply-delay.cjs');
 const {discardBody}=require('./inbound-media.cjs');
 const {createMonitor}=require('./gateway-monitor.cjs');
+const {createAccountAlerts}=require('./account-alerts.cjs');
 const {mediaIds}=require('./rules.cjs');
 const {createNative}=require('./native.cjs');
 const {validateProxy,detectExit,publicProxy}=require('./network-proxy.cjs');
@@ -72,7 +73,9 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     const url=a.networkProxy;
     return {...await probe(url),mode:url?'proxy':'system'};
   }
-  const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,emit:onChange});
+  const monitor=createMonitor({list:()=>list().filter(a=>!a.archived),fetchImpl,now,emit:onChange});
+  const accountAlerts=createAccountAlerts({file:path.join(dataDir,'account-alerts.sqlite'),getSettings:()=>getConfig().notification,fetchImpl,now});
+  let monitorFlight=null,cloudOffset=0;const cloudChecked=new Map();
   const readyAccounts=new Set();
   const native=createNative({root:path.join(dataDir,'native-sessions'),load:nativeLoader,vault,historyGraceMs:5000,network:phone=>{const value=find(phone)?.networkProxy;if(!value)return null;if(!transportFactory)throw Error('当前基础版本不支持网络代理');return transportFactory(value);},onChange:phone=>{onChange(phone);const a=find(phone);if(!a||a.archived||!native.receptionReady(phone)){readyAccounts.delete(phone);return;}if(!readyAccounts.has(phone)){readyAccounts.add(phone);service(phone).recover();}},onPhoneMapping:(phone,from,number)=>{const a=find(phone);if(a&&!a.archived)service(phone).learnNumber(from,number);},shouldRejectCall:(phone,customer)=>{const a=find(phone);if(!a?.enabled||a.archived)return false;const c=service(phone).contactRow(customer);return !c?.paused&&!c?.opted_out;},unknownPhones:phone=>{const a=find(phone);return a&&!a.archived?service(phone).unknownPhones():[];},onReceipt:(phone,customer,id,level)=>{const a=find(phone);if(a&&!a.archived)service(phone).recordReceipt(customer,id,level);},onRead:(phone,customer,ids)=>{const a=find(phone);if(a&&!a.archived)service(phone).markRead(customer,ids);},onMessage:(phone,items)=>{const a=find(phone);if(a&&!a.archived)service(phone).enqueue(items);}});
   function service(phone){
@@ -109,7 +112,7 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.port===g.port&&a.gateway.session===g.session))throw Error('网关会话已存在');
       if(list().some(a=>a.phone!==selected&&a.kind==='gateway'&&a.gateway.secret===g.secret))throw Error('每个网关账号需使用独立回调密钥');
       const phone=newPhone('99');
-      const a={phone,kind:'gateway',gateway:g,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||g.session).slice(0,100),...shared,legacy:false};
+      const a={phone,kind:'gateway',gateway:g,gatewayExpected:previous?.gatewayExpected,enabled:!previous?.archived&&input.enabled===true,label:String(input.label||g.session).slice(0,100),...shared,legacy:false};
       const result=persist(a);monitor.reset(phone);monitor.activate(phone);return result;
     }
     const settings=validateSettings(input,previous);
@@ -248,10 +251,12 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     gatewayActions.add(phone);
     try{
     if(command==='stop'||command==='logout'){
-      updateAccount(phone,{gateway:{...a.gateway,autoReconnect:false}});
+      updateAccount(phone,{gateway:{...a.gateway,autoReconnect:false},gatewayExpected:false});
       monitor.reset(phone);
     }
-    return await gateway.action(a.gateway,command,callback,fetchImpl);
+    const result=await gateway.action(a.gateway,command,callback,fetchImpl);
+    if(result.ok&&!['stop','logout'].includes(command)&&find(phone)&&!find(phone).archived)updateAccount(phone,{gatewayExpected:true});
+    return result;
     }finally{gatewayActions.delete(phone);if(find(phone)&&!find(phone).archived)monitor.activate(phone);}
   }
   function gatewayCompose(phone){const a=find(phone);if(a?.kind!=='gateway')throw Error('非扫码账号');return gateway.compose(a.gateway);}
@@ -268,6 +273,45 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
       return {ok:String(d.id)===a.phone,name:d.verified_name||'',number:d.display_phone_number||''};
     }catch{return {ok:false,status:0};}
   }
+  function expected(a){
+    if(a.archived||gatewayActions.has(a.phone))return false;
+    if(a.kind==='native')return a.nativeRunning===true;
+    if(a.kind==='gateway')return a.gatewayExpected!==false&&(a.gatewayExpected===true||a.enabled===true||a.gateway?.autoReconnect===true);
+    return a.enabled===true;
+  }
+  async function inspectAccounts(){
+    if(draining)return;
+    native.checkNetwork();await monitor.tick();
+    const notification=getConfig().notification,active=list().filter(expected);
+    const samples=[];
+    if(notification?.enabled&&notification.url&&notification.accountHealth!==false){
+      const clock=now(),cloud=active.filter(a=>!['native','gateway'].includes(a.kind));
+      // Use the normal connection check and configured proxy. Limit Cloud API
+      // probes to four per tick and at most once per account per five minutes.
+      const due=cloud.filter(a=>!cloudChecked.has(a.phone)||clock-cloudChecked.get(a.phone)>=300000);
+      const batch=due.length?Array.from({length:Math.min(4,due.length)},(_,i)=>due[(cloudOffset+i)%due.length]):[];
+      cloudOffset+=batch.length;
+      await Promise.all(batch.map(async a=>{
+        cloudChecked.set(a.phone,clock);const result=await check(a.phone);
+        if(find(a.phone)!==a||!expected(a))return;
+        samples.push({account:a.phone,label:a.label,kind:'cloud',number:result.number,state:result.ok?'WORKING':[401,403].includes(result.status)?'cloud_auth':'cloud_unavailable',checked:now(),proxyConfigured:!!a.networkProxy});
+      }));
+      for(const a of list().filter(expected)){
+        if(a.kind!=='native'&&a.kind!=='gateway')continue;
+        const result=a.kind==='native'?native.status(a.phone):monitor.get(a.phone);
+        if(a.kind==='gateway'&&!result.checked)continue;
+        samples.push({account:a.phone,label:a.label,kind:a.kind,number:result.number,state:result.state,checked:a.kind==='native'?now():result.checked,proxyConfigured:!!a.networkProxy});
+      }
+    }
+    const current=list().filter(expected).map(a=>a.phone);
+    for(const phone of cloudChecked.keys())if(!current.includes(phone))cloudChecked.delete(phone);
+    if(!draining){accountAlerts.observe(samples.filter(s=>current.includes(s.account)),{activeAccounts:current});void accountAlerts.flush().catch(()=>console.error('AutoMsg account alert queue failed'));}
+  }
+  function monitorTick(){
+    if(draining)return Promise.resolve();
+    if(!monitorFlight)monitorFlight=inspectAccounts().finally(()=>{monitorFlight=null;});
+    return monitorFlight;
+  }
   function overview(){
    const rows=list().filter(a=>!a.archived).map(a=>{
     const status=a.kind==='native'?native.status(a.phone):a.kind==='gateway'?monitor.get(a.phone):{state:'CONFIGURED'};
@@ -278,6 +322,6 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};
   }
   function publicAccount(a){return {...publicSettings(a),replyDelay:publicDelay(a.replyDelay),label:a.label,archived:!!a.archived,kind:a.kind||'cloud',...(a.kind==='native'?{configured:true}:{}),...(a.kind==='gateway'?{configured:true,port:a.gateway.port,session:a.gateway.session}: {})};}
-  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick:()=>{if(draining)return Promise.resolve();native.checkNetwork();return monitor.tick();},check,idle:()=>native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
+  return {list:()=>list().map(publicAccount),find,service,put,setRules,archive,deleteAccount,backup,restore,portableExport,portableImport,portableNewNative,recover,refreshTranslations:()=>{for(const s of services.values())try{s.resumeTranslations();}catch{console.error('AutoMsg translation recovery failed');}},cleanup,challenge,receive,receiveGateway,gatewayAction,gatewayQR,gatewayCompose,gatewayMonitor,networkCheck,proxyList,proxyAdd,proxyDelete,proxyCheck,overview,setDraining,monitorTick,accountAlertRows:accountAlerts.rows,check,idle:()=>!monitorFlight&&accountAlerts.idle()&&native.idle()&&monitor.idle()&&!gatewayActions.size&&[...services.values()].every(s=>s.idle()),close:()=>{draining=true;accountAlerts.close();native.close();monitor.close();for(const phone of transports.keys())releaseTransport(phone);for(const s of services.values())s.close();services.clear();lastUsed.clear();readyAccounts.clear();}};
 }
 module.exports={migrate,createAccounts};

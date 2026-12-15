@@ -45,3 +45,11 @@ test('daily task summary resets on Beijing midnight and does not claim provider 
  clock+=1000;assert.equal(g.summary('translation',cfg).day,'2026-12-16');assert.equal(g.summary('translation',cfg).started,0);
  assert.equal(g.summary('speech',{}).state,'disabled');
 });
+
+test('request budget accounts for persisted usage, reserves atomically, and resets at Beijing midnight',()=>{
+ let clock=Date.UTC(2026,11,15,15,59,59),day='2026-12-15',requests=2;
+ const g=createCloudGuard({now:()=>clock,ledger:{record(kind,delta){requests+=delta.requests||0;},summary(){return {today:{requests}};}}}),cfg={enabled:true,dailyRequests:3};
+ g.reserveRequests('intent',cfg,{requests:1,characters:10});assert.equal(requests,3);
+ assert.throws(()=>g.reserveRequests('intent',cfg,{requests:1}),/预算/);assert.equal(requests,3);
+ clock+=1000;requests=0;g.reserveRequests('intent',cfg,{requests:1});assert.equal(g.summary('intent',cfg).budget.used,1);
+});

@@ -18,15 +18,20 @@ function validateIntent(input,previous={}){
  if(input.clear===true)return {enabled:false,key:''};
  const key=input.clearKey===true?'':String(input.key||previous.key||'').trim();
  if(key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
+ const budget=input.dailyRequests??previous.dailyRequests;
+ if(budget!==undefined&&(!Number.isSafeInteger(budget)||budget<1||budget>100000))throw Error('每日调用预算无效');
  const enabled=input.enabled===true;if(enabled&&!key)throw Error('启用前请填写识别接口及模型');
- return {enabled,key,...(input.priority!==undefined||previous.priority!==undefined?{priority:(input.priority??previous.priority)==='local'?'local':'ai'}:{})};
+ return {enabled,key,...(budget!==undefined?{dailyRequests:budget}:{}),...(input.priority!==undefined||previous.priority!==undefined?{priority:(input.priority??previous.priority)==='local'?'local':'ai'}:{})};
 }
-function publicIntent(s){return {enabled:s?.enabled===true,hasKey:!!s?.key,model:MODEL,...(s?.priority?{priority:s.priority}:{})};}
+function publicIntent(s){return {enabled:s?.enabled===true,hasKey:!!s?.key,model:MODEL,...(s?.dailyRequests!==undefined?{dailyRequests:s.dailyRequests}:{}),...(s?.priority?{priority:s.priority}:{})};}
 function redact(text){
- return String(text??'').normalize('NFKC').trim().slice(0,1000)
+ const clean=String(text??'').normalize('NFKC').trim().slice(0,32000)
  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email]')
  .replace(/https?:\/\/[^\s]+/gi,'[url]')
- .replace(/(?:\+|00)?\d(?:[\s().-]*\d){6,}/g,'[number]');
+ .replace(/(?:\+|00)?\d(?:[\s().-]*\d){6,}/g,'[number]')
+ .replace(/(?:^|\n)(\s*(?:serial(?: number)?|cloudsee id|username|error code|password|passcode|api key)\s*[:：])\s*[^\n]+/gi,'$1 [redacted]');
+ const chars=Array.from(clean);
+ return chars.length<=1800?clean:chars.slice(0,1200).join('')+'\n…\n'+chars.slice(-597).join('');
 }
 function vector(v){
  if(!Array.isArray(v)||v.length!==1024||v.some(n=>typeof n!=='number'||!Number.isFinite(n)))throw Error('意向向量格式无效');
@@ -66,13 +71,13 @@ let active=0;
 async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard}={}){
  if(!settings?.enabled||!settings.key||active>=3||!allowed())return null;
  const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
- const deadline=Date.now()+12000,recordUsage=delta=>cloudGuard?.recordUsage('intent',delta);
+ const deadline=Date.now()+12000,recordUsage=delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',settings,delta):cloudGuard?.recordUsage('intent',delta);
  const task=async()=>{const reference=await references(settings.key,fetchImpl,recordUsage,deadline);if(!allowed())return null;const [query]=await embed(settings.key,[clean],fetchImpl,recordUsage,deadline);return allowed()?rank(query,reference):null;};
  active++;try{return await (cloudGuard?cloudGuard.run('intent',settings,task):task());}catch{return null;}finally{active--;}
 }
 async function testIntent(settings,fetchImpl=globalThis.fetch,{cloudGuard}={}){
  const s=validateIntent({...settings,enabled:true}),start=Date.now();
- const task=()=>embed(s.key,['Public test: product catalog'],fetchImpl,delta=>cloudGuard?.recordUsage('intent',delta));
+ const task=()=>embed(s.key,['Public test: product catalog'],fetchImpl,delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',s,delta):cloudGuard?.recordUsage('intent',delta));
  await (cloudGuard?cloudGuard.run('intent',s,task,{probe:true}):task());return {ok:true,elapsedMs:Date.now()-start};
 }
 module.exports={validateIntent,publicIntent,redact,classify,testIntent,rank,vector,SAMPLES};
