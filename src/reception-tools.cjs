@@ -1,21 +1,25 @@
 'use strict';
-const {statement,transaction}=require('./sql.cjs');
-const {compileRules,validateRules}=require('./rules.cjs');
+const {statement,transaction,columns}=require('./sql.cjs');
+const {languages}=require('./localization.cjs');
+const {country}=require('./customer-attribution.cjs');
+const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
 const {routeIntent,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now()}={}){
+function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now(),phone=''}={}){
  rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
+ if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
+ const phoneInfo=country(phone);
  let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={};const result=[];
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
   previousLanguage=language(message,previousLanguage);
-  const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0};
+  const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
   let route=routeIntent(matcher,message,options);
   const decision=matcher.decide(message,clock+i),safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
   if(i===0&&semantic&&!advertisement&&(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)){
@@ -31,7 +35,7 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   const post=postAttachmentState(rule,plan,'simulation',previousLanguage,clock+i);
   state=post||plan.state;paused=plan.handoff&&!post;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
-  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:post?'awaiting_followup':paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
+  result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:phoneInfo.number||'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:post?'awaiting_followup':paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
 }
@@ -49,7 +53,7 @@ async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,
 // A bounded static audit reports possible conflicts, not a guarantee that
 // arbitrary future natural-language messages will match a given rule.
 function auditRules(input){
- const rules=validateRules(input).filter(r=>r.enabled!==false),issues=[],terms=new Map();
+ const rules=validateRules(input).filter(r=>r.enabled!==false),issues=[],terms=new Map(),aliasTerms=new Map(),aliasPairs=new Set();
  const add=issue=>{if(issues.length<200)issues.push(issue);};
  for(const r of rules){
   if(['welcome','fallback'].includes(r.mode))continue;
@@ -60,6 +64,23 @@ function auditRules(input){
     if(other.intent!==r.intent)add({kind:'keyword_overlap',keyword:normalized,rule:r.intent,other:other.intent,priorityTie:r.priority===other.priority});
    }
    if(!prior.some(x=>x.id===r.id)){prior.push(r);terms.set(normalized,prior);}
+   // Only contains rules expand aliases. Exact and all-mode rules are not
+   // treated as alias-expanding candidates. One report per rule pair/group.
+   if(r.mode==='contains'){
+    const key=keywordAliasKey(normalized);
+    if(key){
+     const aliases=aliasTerms.get(key)||[];
+     for(const entry of aliases){
+      if(issues.length>=200)break;
+      if(entry.rule.id===r.id||entry.rule.intent===r.intent||entry.keyword===normalized)continue;
+      const pair=JSON.stringify([key,...[entry.rule.id,r.id].sort()]);
+      if(aliasPairs.has(pair))continue;
+      aliasPairs.add(pair);
+      add({kind:'keyword_overlap',keyword:entry.keyword+' / '+normalized,rule:r.intent,other:entry.rule.intent,priorityTie:r.priority===entry.rule.priority,alias:true});
+     }
+     if(!aliases.some(x=>x.rule.id===r.id&&x.keyword===normalized)){aliases.push({rule:r,keyword:normalized});aliasTerms.set(key,aliases);}
+    }
+   }
   }
   if(r.receptionMode==='quick'){
    const missing=require('./localization.cjs').languages.filter(lang=>lang!=='en'&&(!r.locales?.[lang]?.reply||['Purchase','Distributor'].includes(r.intent)&&!r.locales?.[lang]?.completion));
@@ -71,10 +92,24 @@ function auditRules(input){
 }
 function createUtilities(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS quick_replies(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS diagnostic_log(id INTEGER PRIMARY KEY,source TEXT NOT NULL,event_id TEXT NOT NULL,time INTEGER NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL); CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(time); CREATE TABLE IF NOT EXISTS utility_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
+ if(!columns(db,'quick_replies').some(c=>c.name==='language'))db.exec("ALTER TABLE quick_replies ADD COLUMN language TEXT NOT NULL DEFAULT ''");
  if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='logs_initialized'").get()){
   db.exec("INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'automatic',id,received,state,error FROM messages WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'manual',id,created,state,error FROM outgoing WHERE state IN ('failed','uncertain','interrupted'); INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'webhook',n.message_id,m.received,n.state,n.error FROM notifications n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','interrupted'); INSERT INTO utility_meta VALUES('logs_initialized','1')");
  }
  db.exec("CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY,event_id TEXT NOT NULL,stage TEXT NOT NULL,time INTEGER NOT NULL,duration_ms INTEGER NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS task_log_time ON task_log(time);");
+ db.exec("CREATE TABLE IF NOT EXISTS intent_corrections(id INTEGER PRIMARY KEY,time INTEGER NOT NULL,predicted TEXT NOT NULL,corrected TEXT NOT NULL,source TEXT NOT NULL,language TEXT NOT NULL,score REAL,margin REAL); CREATE INDEX IF NOT EXISTS intent_corrections_time ON intent_corrections(time);");
+ function recordCorrection(predicted,corrected,trace){
+  if(typeof predicted!=='string'||typeof corrected!=='string'||!predicted||!corrected||predicted===corrected)return;
+  const source=trace?.kind==='cloud_intent'?'ai':trace?.kind?'local':'unknown',language=/^[a-zA-Z-]{1,16}$/.test(trace?.language||'')?trace.language:'';
+  const score=Number.isFinite(trace?.semantic?.score)?trace.semantic.score:null,margin=Number.isFinite(trace?.semantic?.margin)?trace.semantic.margin:null;
+  statement(db,'INSERT INTO intent_corrections(time,predicted,corrected,source,language,score,margin) VALUES(?,?,?,?,?,?,?)').run(now(),predicted.slice(0,200),corrected.slice(0,200),source,language,score,margin);
+  db.exec('DELETE FROM intent_corrections WHERE id IN (SELECT id FROM intent_corrections ORDER BY id DESC LIMIT -1 OFFSET 2000)');
+ }
+ function corrections(){
+  const rows=statement(db,'SELECT time,predicted,corrected,source,language,score,margin FROM intent_corrections ORDER BY id DESC LIMIT 100').all();
+  const totals=statement(db,'SELECT source,COUNT(*) AS count FROM intent_corrections GROUP BY source').all();
+  return {rows,totals};
+ }
  const putTask=statement(db,'INSERT INTO task_log(event_id,stage,time,duration_ms,state,detail) VALUES(?,?,?,?,?,?)');
  let taskWrites=0;
  function task(eventId,stage,start,state,detail=''){
@@ -89,14 +124,14 @@ function createUtilities(db,now=Date.now){
   db.exec("CREATE TRIGGER IF NOT EXISTS log_"+table+" AFTER UPDATE OF state ON "+table+" WHEN NEW.state IN ('failed','uncertain','interrupted') AND NEW.state<>OLD.state BEGIN INSERT INTO diagnostic_log(source,event_id,time,state,error) VALUES('"+source+"',NEW."+id+","+time+",NEW.state,NEW.error); END;");
  }
  function retention(){return Number(statement(db,"SELECT value FROM utility_meta WHERE key='retention'").get()?.value??7);}
- function clean(all=false){const days=retention();if(!all&&days===0)return 0;const cutoff=all?Number.MAX_SAFE_INTEGER:now()-days*86400000;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM task_log WHERE time<=?').run(cutoff).changes);}
+ function clean(all=false){const days=retention();if(!all&&days===0)return 0;const cutoff=all?Number.MAX_SAFE_INTEGER:now()-days*86400000;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM task_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM intent_corrections WHERE time<=?').run(cutoff).changes);}
  function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');statement(db,"INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
  function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
-  if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096)||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
-  transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies VALUES(?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body);});
+  if(!Array.isArray(items)||items.length>100||items.some(x=>!x||typeof x.id!=='string'||!x.id||x.id.length>80||typeof x.title!=='string'||!x.title.trim()||x.title.length>100||typeof x.body!=='string'||!x.body.trim()||x.body.length>4096||(x.language!==undefined&&x.language!==''&&!languages.includes(x.language)))||new Set(items.map(x=>x.id)).size!==items.length)throw Error('快捷话术无效');
+  transaction(db,()=>{db.exec('DELETE FROM quick_replies');const put=statement(db,'INSERT INTO quick_replies(id,title,body,language) VALUES(?,?,?,?)');for(const x of items)put.run(x.id,x.title.trim(),x.body,x.language||'');});
  }
  clean();
- return {retention,setRetention,clean,quick,setQuick,task,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
+ return {retention,setRetention,clean,quick,setQuick,task,recordCorrection,corrections,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
 module.exports={simulate,previewIntent,createUtilities,auditRules};

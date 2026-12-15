@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const FIELDS=['started','succeeded','failed','blocked','requests','characters','audioMs','unknownDuration'];
 const dayOf=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
 function createCloudUsage(file,{now=Date.now}={}){
- let days={},healthy=true;
+ let days={},healthy=true,unreadable=false;
  try{
   const stat=fs.statSync(file);if(stat.size>512*1024)throw Error('usage too large');
   const saved=JSON.parse(fs.readFileSync(file,'utf8'));
@@ -14,8 +14,9 @@ function createCloudUsage(file,{now=Date.now}={}){
     days[day]??={};days[day][kind]=Object.fromEntries(FIELDS.map(k=>[k,Number.isSafeInteger(row[kind][k])&&row[kind][k]>=0?row[kind][k]:0]));
    }
   }
- }catch(e){if(e.code!=='ENOENT')healthy=false;}
+ }catch(e){if(e.code!=='ENOENT'){healthy=false;unreadable=true;}}
  function persist(){
+  if(unreadable)return; // preserve damaged source; never silently reset a paid-service budget
   const temp=file+'.tmp';
   try{
    const cutoff=dayOf(now()-400*86400000);

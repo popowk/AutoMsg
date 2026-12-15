@@ -334,3 +334,17 @@ test('manual work is separate from unread; confirmed manual reply clears it and 
   s.pause(phone,false);assert.equal(s.search('','','',1,false,'',false,true).length,0);
  }finally{s.close();}
 });
+
+test('client sorting and optional cross-customer message search do not alter legacy search',async()=>{
+ let clock=1800000000000;
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  s.enqueue([{id:'older',from:'123456789',name:'Alice',text:'unique product inquiry',timestamp:clock}]);
+  s.pause('123456789',true);clock+=1000;
+  s.enqueue([{id:'newer',from:'987654321',name:'Bob',text:'different inquiry',timestamp:clock}]);
+  assert.deepEqual(s.search('','','',1,false,'',false,false,'latest').map(x=>x.phone),['987654321','123456789']);
+  assert.deepEqual(s.search('','','',1,false,'',false,false,'pending').map(x=>x.phone),['123456789','987654321']);
+  assert.equal(s.search('unique product').length,0);
+  assert.deepEqual(s.search('unique product','','',1,false,'',false,false,'','messages').map(x=>x.phone),['123456789']);
+ }finally{s.close();}
+});

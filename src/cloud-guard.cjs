@@ -2,7 +2,7 @@
 const {createHash}=require('node:crypto');
 // In-memory, keyed by endpoint/model/credential; never expose or log credentials.
 function createCloudGuard({now=Date.now,ledger=null}={}){
- const entries=new Map(),usage=new Map(),requestCounts=new Map();
+ const entries=new Map(),usage=new Map(),requestCounts=new Map(),characterCounts=new Map();
  const fingerprint=(kind,s)=>createHash('sha256').update(JSON.stringify([kind,s?.url||'',s?.model||'',s?.region||'',s?.key||''])).digest('hex');
  function clear(kind,s){entries.delete(fingerprint(kind,s));}
  function status(kind,s){
@@ -18,16 +18,27 @@ function createCloudGuard({now=Date.now,ledger=null}={}){
   const day=new Date(now()+8*3600000).toISOString().slice(0,10),local=requestCounts.get(kind);
   return Math.max(ledger?.summary(kind)?.today?.requests||0,local?.day===day?local.count:0);
  }
- function reserveRequests(kind,s,delta){
-  const n=delta.requests||0,limit=s?.dailyRequests??(kind==='intent'?1000:Infinity),used=requestsToday(kind);
-  if(n>0&&used+n>limit){
-   counters(kind).blocked++;recordUsage(kind,{blocked:1});
-   const error=Error('已达到本地每日调用预算');error.budget=true;throw error;
+ function budget(kind,s){
+  if(kind==='translation'){
+   const month=new Date(now()+8*3600000).toISOString().slice(0,7),local=characterCounts.get(kind);
+   return {field:'characters',period:'month',used:Math.max(ledger?.summary(kind)?.monthly?.characters||0,local?.month===month?local.count:0),limit:s?.monthlyCharacters??1800000};
   }
-  if(n>0)requestCounts.set(kind,{day:new Date(now()+8*3600000).toISOString().slice(0,10),count:used+n});
-  recordUsage(kind,delta);
+  if(kind==='intent'||kind==='speech')return {field:'requests',period:'day',used:requestsToday(kind),limit:s?.dailyRequests??(kind==='intent'?1000:100)};
+  return null;
  }
- function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s);return {...health,...(kind==='intent'?{budget:{used:requestsToday(kind),limit:s?.dailyRequests??1000}}:{}),state:!s?.enabled?'disabled':kind==='intent'&&requestsToday(kind)>=(s?.dailyRequests??1000)?'budget_exhausted':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
+ function reserveRequests(kind,s,delta){
+  const cap=budget(kind,s),n=delta.requests||0,chars=delta.characters||0;
+  const blocked=(message)=>{counters(kind).blocked++;recordUsage(kind,{blocked:1});const error=Error(message);error.budget=true;throw error;};
+  // Fail closed if the local usage file cannot be trusted. Never start an
+  // uncounted provider request after a failed reservation write.
+  if(n>0&&cap&&ledger?.summary(kind)?.storageHealthy===false)blocked('用量记录不可用，已暂停云端调用');
+  if(n>0&&cap&&cap.used+(cap.field==='characters'?chars:n)>cap.limit)blocked('已达到本地调用预算');
+  if(n>0)requestCounts.set(kind,{day:new Date(now()+8*3600000).toISOString().slice(0,10),count:requestsToday(kind)+n});
+  if(n>0&&kind==='translation')characterCounts.set(kind,{month:new Date(now()+8*3600000).toISOString().slice(0,7),count:cap.used+chars});
+  recordUsage(kind,delta);
+  if(n>0&&cap&&ledger?.summary(kind)?.storageHealthy===false)blocked('用量保存失败，已暂停云端调用');
+ }
+ function summary(kind,s){const e=entries.get(fingerprint(kind,s)),health=status(kind,s),cap=budget(kind,s);return {...health,...(cap?{budget:cap}:{}),state:!s?.enabled?'disabled':cap&&ledger?.summary(kind)?.storageHealthy===false?'budget_unavailable':cap&&cap.used>=cap.limit?'budget_exhausted':e?.probing?'checking':health.state==='cooldown'?'cooldown':e?.until?'recovering':e?.lastSuccess?'available':'unverified',...counters(kind),...(ledger?{usage:ledger.summary(kind)}:{}),lastSuccess:e?.lastSuccess||0};}
  function recordUsage(kind,delta,at=now()){try{ledger?.record(kind,delta,at);}catch{}}
  async function run(kind,s,task,{probe=false}={}){
   const key=fingerprint(kind,s);

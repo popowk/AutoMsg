@@ -62,3 +62,54 @@ test('rule audit flags shared keywords and missing quick translations or catalog
  assert.ok(result.issues.some(x=>x.kind==='missing_pdf'&&x.rule==='Purchase'));
  assert.ok(!JSON.stringify(result).includes('Disabled'));
 });
+
+test('intent correction audit stores only bounded label and score metadata and follows log cleanup',()=>{
+ const s=createReception({file:':memory:',now:()=>1800000000000,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  s.utilities.recordCorrection('Purchase','OEM/ODM',{kind:'cloud_intent',language:'en',semantic:{score:.8,margin:.2},body:'private client request',phone:'123456789'});
+  s.utilities.recordCorrection('Support','Support',{kind:'match'});
+  const audit=s.utilities.corrections();assert.equal(audit.rows.length,1);assert.equal(audit.rows[0].source,'ai');assert.equal(audit.rows[0].score,.8);assert.equal(audit.totals[0].count,1);
+  assert.doesNotMatch(JSON.stringify(audit),/private client request|123456789/);
+  s.utilities.clean(true);assert.equal(s.utilities.corrections().rows.length,0);
+ }finally{s.close();}
+});
+
+
+test('rule audit detects configured alias collisions without treating exact or disabled rules as expanding aliases',()=>{
+ const {auditRules}=require('../src/reception-tools.cjs');
+ const make=(id,intent,keyword,extra={})=>({id,intent,keywords:[keyword],priority:1,mode:'contains',reply:'Reply',...extra});
+ const result=auditRules([make('a','Sales A','buy'),make('b','Sales B','purchase'),make('c','Exact','purchasing',{mode:'exact'}),make('d','Disabled','comprar',{enabled:false})]);
+ const aliases=result.issues.filter(x=>x.alias);
+ assert.equal(aliases.length,1);
+ assert.equal(aliases[0].keyword,'buy / purchase');
+ assert.equal(aliases[0].priorityTie,true);
+ assert.doesNotMatch(JSON.stringify(aliases),/Exact|Disabled/);
+});
+
+
+test('quick replies support validated language labels and retain legacy universal entries',()=>{
+ const s=createReception({file:':memory:',now:()=>1800000000000,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  const items=[{id:'a',title:'A',body:'Legacy'},{id:'b',title:'B',body:'ধন্যবাদ',language:'bn'},{id:'c',title:'C',body:'धन्यवाद',language:'ne'}];
+  s.utilities.setQuick(items);
+  assert.deepEqual(s.utilities.quick().map(r=>r.language),['','bn','ne']);
+  assert.throws(()=>s.utilities.setQuick([{...items[0],language:'invalid'}]),/快捷话术无效/);
+  assert.deepEqual(s.utilities.quick().map(r=>r.body),items.map(r=>r.body));
+ }finally{s.close();}
+});
+
+
+test('simulation uses the same phone-country attribution as live reception without guessing shared calling codes',()=>{
+ const message='Do you have a local distributor?';
+ const known=simulate([],[message],{phone:'+8801700000000'})[0];
+ assert.equal(known.state,'handoff');
+ assert.ok(known.fields.some(f=>f.field==='Phone country (unconfirmed)'&&f.value==='Bangladesh'));
+ assert.match(known.reply,/check for a suitable distributor/);
+ for(const phone of ['', '+12025550100']){
+  const unknown=simulate([],[message],{phone})[0];
+  assert.equal(unknown.state,'handoff');
+  assert.match(unknown.reply,/country and city/);
+  assert.ok(!unknown.fields.some(f=>f.field==='Phone country (unconfirmed)'));
+ }
+ assert.throws(()=>simulate([],[message],{phone:'bad'}),/模拟号码/);
+});

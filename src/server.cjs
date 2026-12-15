@@ -21,7 +21,7 @@ const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {migrateSalesConfig}=require('./sales-templates.js');
 const {publicSettings}=require('./whatsapp.cjs');
-const {validateNotification,publicNotification,sendNotification}=require('./notifications.cjs');
+const {validateNotification,publicNotificationSet,validateNotificationSet,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
 const {validateIntent,publicIntent,testIntent}=require('./cloud-intent.cjs');
 const {createCloudGuard}=require('./cloud-guard.cjs');
@@ -102,7 +102,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   // Capability links are ephemeral, hashed in memory, bound to the actual local listener and one customer.
   const linkHash=value=>crypto.createHash('sha256').update(value).digest('hex');
   function notificationOrigin(){
-    if(!config.password||!config.notification?.loginLink||!config.notification?.enabled)return '';
+    if(!config.password||![config.notification,config.notification?.secondary].some(n=>n?.enabled&&n.loginLink))return '';
     return lan?.status().url||(server.listening?'http://localhost:'+server.address().port:'');
   }
   function issueNotificationLink(account,phone){
@@ -244,9 +244,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{}});
           if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
-          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1');
+          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'');
           if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(),selectedContact:selected&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount()});}
-          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
+          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
         }
@@ -356,12 +356,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,400,{error:'请检查 Azure Translator 密钥及区域'});}
       }
       if(method==='POST'&&route==='/api/translation-test'){
-        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await cloudGuard.run('translation',next,()=>testTranslation(next,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('translation',delta)}),{probe:true}));}catch{return json(res,400,{error:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
+        try{const next=validateTranslation({...await body(req),enabled:true},config.translation||{});return ok(await cloudGuard.run('translation',next,()=>testTranslation(next,globalThis.fetch,{recordUsage:delta=>cloudGuard.reserveRequests('translation',next,delta)}),{probe:true}));}catch(e){return json(res,400,{error:e?.budget?e.message:'翻译测试失败，请核对 Azure Translator 密钥、区域及网络'});}
       }
       if(method==='GET'&&route==='/api/speech')return ok(publicSpeech(config.speech));
       if(method==='POST'&&route==='/api/speech-test'){
         const input=await body(req);const settings=validateSpeech({...input,enabled:true},config.speech||{});
-        try{return ok(await cloudGuard.run('speech',settings,()=>testSpeech(settings,globalThis.fetch,{recordUsage:delta=>cloudGuard.recordUsage('speech',delta)}),{probe:true}));}catch{return json(res,400,{error:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
+        try{return ok(await cloudGuard.run('speech',settings,()=>testSpeech(settings,globalThis.fetch,{recordUsage:delta=>cloudGuard.reserveRequests('speech',settings,delta)}),{probe:true}));}catch(e){return json(res,400,{error:e?.budget?e.message:'识别接口测试失败，请核对地址、模型、密钥及网络连接'});}
       }
       if(method==='POST'&&route==='/api/translation-message'){
         if(!account)return json(res,400,{error:'请先选择账号'});
@@ -393,12 +393,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const next=validateSpeech(await body(req),config.speech||{});save({...config,speech:next});return ok(publicSpeech(next));
       }
       if(method==='GET'&&route==='/api/account-alerts')return ok({items:accounts.accountAlertRows()});
-      if(method==='GET'&&route==='/api/notification')return ok(publicNotification(config.notification));
+      if(method==='GET'&&route==='/api/notification')return ok(publicNotificationSet(config.notification));
       if(method==='POST'&&route==='/api/notification-test'){
-        const input=await body(req),notification=validateNotification({...input,enabled:true},config.notification),clock=Date.now();try{await sendNotification(notification,input.accountTest===true?{test:true,event:'whatsapp.account.abnormal',id:crypto.randomUUID(),account:'test',accountName:'测试账号',accountKind:'native',state:'RECONNECTING',received:clock,since:clock-90000}:{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:clock});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
+        const input=await body(req),notification=validateNotification({...input,enabled:true},input.destination==='secondary'?config.notification?.secondary:config.notification),clock=Date.now();try{await sendNotification(notification,input.accountTest===true?{test:true,event:'whatsapp.account.abnormal',id:crypto.randomUUID(),account:'test',accountName:'测试账号',accountKind:'native',state:'RECONNECTING',received:clock,since:clock-90000}:{test:true,account:'测试账号',name:'测试客户',phone:'000000',id:'test',body:'AutoMsg Webhook 通知测试',received:clock});return ok({ok:true});}catch(e){return json(res,400,{error:/^HTTP \d+$|^(飞书|钉钉)返回错误$/.test(e.message)?e.message:'通知测试失败，请检查 Webhook 与加签配置'});}
       }
       if(method==='POST'&&route==='/api/notification'){
-        const notification=validateNotification(await body(req),config.notification);save({...config,notification});notificationLinks.clear();return ok({ok:true});
+        const input=await body(req),previous=config.notification||{};
+        const notification=input.clearSecondary===true?validateNotificationSet({...previous,format:previous.format||'dingtalk',secondary:{clear:true,enabled:false,format:previous.secondary?.format||'dingtalk'}},previous):validateNotificationSet(input,previous);save({...config,notification});notificationLinks.clear();return ok({ok:true});
       }
       if(method==='POST'&&route==='/api/password'){
         const {current,password}=await body(req);
@@ -434,7 +435,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
       if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
       if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard}));}
-      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true})});}
+      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??''})});}
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});
         try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, max-age=3600'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
@@ -486,7 +487,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/notification-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {id}=await body(req);return ok(service().retryNotification(id));
+        const {id,destination}=await body(req);return ok(service().retryNotification(id,destination));
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});

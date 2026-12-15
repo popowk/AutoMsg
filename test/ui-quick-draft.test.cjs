@@ -11,8 +11,9 @@ function setup(){
  const api=async(name,data,params,scope)=>{calls.push({name,data,scope});if(data){if(saveError)throw Error('save failed');stored[scope]=structuredClone(data.items);return {};}if(loadDeferred)await loadDeferred;return {items:structuredClone(stored[scope])};};
  const Option=function(text,value){this.text=text;this.value=value;},hasReplyDraft=()=>false,confirm=()=>true,newId=()=>'new';
  const entry=(root)=>{const row={append(){}};root.children.push(row);return row;},field=()=>{},button=()=>({});
+ const replyLanguages=[['en','English'],['bn','বাংলা'],['ne','नेपाली']],element=()=>({}),options=(el,items,value)=>Object.assign(el,{items,value}),labeled=()=>{};
  ${source.slice(a,b)}
- return {$,calls,stored,items:()=>quickItems,draft:()=>quickDraft,loadQuick,change:()=>{account='B';revision++;},setError:v=>saveError=v,delay:p=>loadDeferred=p};
+ return {$,calls,stored,items:()=>quickItems,draft:()=>quickDraft,loadQuick,customer:c=>{selectedCustomer=c.phone;$('quick-select').customerContext={account,customer:c};refreshQuickOptions();},change:()=>{account='B';revision++;},setError:v=>saveError=v,delay:p=>loadDeferred=p};
  `)(structuredClone);
 }
 test('cancel and Escape discard quick reply edits without changing live phrases or fetching again',async()=>{
@@ -28,4 +29,14 @@ test('failed quick reply save preserves draft; successful save reloads only the 
 });
 test('late quick reply request cannot open editor after an account switch',async()=>{
  const h=setup();let release;h.delay(new Promise(r=>release=r));const p=h.$('edit-quick').onclick();h.change();release();await p;assert.equal(h.$('quick-dialog').open,false);assert.equal(h.draft(),null);assert.equal(h.$('edit-quick').disabled,false);
+});
+
+
+test('matching language is prioritized without hiding universal or other replies',async()=>{
+ const h=setup();h.stored.A=[{id:'a',title:'English',body:'English',language:'en'},{id:'b',title:'Universal',body:'Universal'},{id:'c',title:'Bengali',body:'বাংলা',language:'bn'}];
+ await h.loadQuick();h.customer({phone:'123',language:'bn'});
+ assert.deepEqual(h.$('quick-select').quickChoices.map(x=>x.id),['c','b','a']);
+ h.customer({phone:'456',language:'en'});
+ assert.deepEqual(h.$('quick-select').quickChoices.map(x=>x.id),['a','b','c']);
+ h.$('quick-select').value='a';h.$('quick-select').onchange();assert.equal(h.$('manual-text').value,'English');
 });

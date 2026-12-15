@@ -47,3 +47,28 @@ test('empty or invalid usage deltas do not create or rewrite the persisted ledge
   assert.equal(createCloudUsage(file).summary('intent').today.requests,1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('translation monthly character budget counts retry attempts and resets at Beijing month boundary',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-budget-month-')),file=path.join(dir,'usage.json');
+ let now=Date.UTC(2026,11,31,15,59,59),calls=0;
+ const config={enabled:true,key:'test',monthlyCharacters:6};
+ const fetchImpl=async()=>{calls++;return Response.json([{translations:[{to:'zh-Hans',text:'译文'}]}]);};
+ try{
+  const ledger=createCloudUsage(file,{now:()=>now}),guard=createCloudGuard({ledger,now:()=>now});
+  await translate(config,'ABC',fetchImpl,{cloudGuard:guard});
+  await translate(config,'XYZ',fetchImpl,{cloudGuard:guard});
+  await assert.rejects(translate(config,'A',fetchImpl,{cloudGuard:guard}),/预算/);assert.equal(calls,2);
+  const restarted=createCloudGuard({ledger:createCloudUsage(file,{now:()=>now}),now:()=>now});
+  await assert.rejects(translate(config,'A',fetchImpl,{cloudGuard:restarted}),/预算/);assert.equal(calls,2);
+  now+=1000;await translate(config,'A',fetchImpl,{cloudGuard:restarted});assert.equal(calls,3);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('unreadable ledger does not silently reset usage or permit provider calls',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-budget-corrupt-')),file=path.join(dir,'usage.json');
+ try{
+  fs.writeFileSync(file,'broken');const ledger=createCloudUsage(file),guard=createCloudGuard({ledger});
+  let calls=0;await assert.rejects(translate({enabled:true,key:'test'},'hello',async()=>{calls++;},{cloudGuard:guard}),/用量/);
+  assert.equal(calls,0);assert.equal(fs.readFileSync(file,'utf8'),'broken');
+  assert.equal(guard.summary('translation',{enabled:true}).state,'budget_unavailable');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
