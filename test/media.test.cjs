@@ -107,3 +107,13 @@ test('an upload failure never reports catalogue delivery or advances the automat
  const r=await deliver({settings:{phone:'12345',version:'v25.0',token:'test'},phone:'123456789',text:'Catalogue',asset,fetchImpl:async url=>{calls++;assert.match(url,/\/media$/);return new Response('',{status:503});}});
  assert.equal(calls,1);assert.deepEqual(r,{ok:false,error:'附件上传失败，尚未发送给客户'});
 });
+
+
+test('attachment upload rejection is safe to retry but send endpoint 5xx and 408 remain uncertain',async()=>{
+ const {deliver}=require('../src/media.cjs'),settings={phone:'12345',version:'v25.0',token:'test'},asset={kind:'document',mime:'application/pdf',name:'catalog.pdf',data:Buffer.from('%PDF-1.4')};
+ for(const status of [408,500,503,524,403,429]){
+  let calls=0;const result=await deliver({settings,phone:'123456789',text:'Catalog',asset,fetchImpl:async url=>{calls++;return url.endsWith('/media')?Response.json({id:'media'}):new Response('{}',{status});}});
+  assert.equal(calls,2);assert.equal(result.ok,false);assert.equal(!!result.uncertain,status===408||status>=500);
+ }
+ let calls=0;const rejected=await deliver({settings,phone:'123456789',text:'Catalog',asset,fetchImpl:async()=>{calls++;return new Response('{}',{status:503});}});assert.equal(calls,1);assert.equal(rejected.ok,false);assert.equal(!!rejected.uncertain,false);
+});
