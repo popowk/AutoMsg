@@ -4,6 +4,7 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy}=require('./sales-templates.js');
+const {explicitRequestRole}=require('./rules.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
 const special=r=>['welcome','fallback'].includes(r.mode);
@@ -76,7 +77,7 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
 }
 const adCopy={"en":["Are you looking to buy products or become our distributor?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
 function adGuide(rules,clock,account,lang,draft){
- const words=adCopy[lang]||adCopy.en,items=rules.map((rule,i)=>({id:rule.id,label:words[i+1]}));
+ const words=lang==='en'&&rules.every(r=>r.receptionMode==='quick')?[adCopy.en[0],'Purchase','Become distributor/dealer']:(adCopy[lang]||adCopy.en),items=rules.map((rule,i)=>({id:rule.id,label:words[i+1]}));
  const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
  return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
 }
@@ -86,7 +87,7 @@ function adGuide(rules,clock,account,lang,draft){
 // follow-up, never another attachment or another round of data collection.
 const FOLLOWUP_MS=10*60000;
 function postAttachmentState(rule,plan,account,lang,clock){
- if(!plan?.done||!plan.handoff||!plan.mediaId||plan.sideReply||!/^(?:purchase|distributor|oem\/odm|采购订购|采购询价|代理合作)$/iu.test(String(rule?.intent||'').trim()))return null;
+ if(rule?.receptionMode==='quick'||!plan?.done||!plan.handoff||!plan.mediaId||plan.sideReply||!/^(?:purchase|distributor|oem\/odm|采购订购|采购询价|代理合作)$/iu.test(String(rule?.intent||'').trim()))return null;
  return {postAttachment:true,account,intent:rule.intent,lang:lang||'en',expires:clock+FOLLOWUP_MS};
 }
 function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCountryCode=''){
@@ -111,6 +112,21 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(message,state,clock,lang,phoneCountry,phoneCountryCode);
+ const adContext=advertisement||!!(valid&&state.adChoice);
+ const choose=(rule,reason,prefill='')=>{
+  if(rule.receptionMode==='quick'){
+   const support=rule.intent==='Support',adSales=adContext&&['Purchase','Distributor'].includes(rule.intent);
+   const reply=localized(rule,lang,adSales?'completion':'reply');
+   const mediaId=support?'':rule.completionMediaId||rule.mediaId||'';
+   const fields=support?[]:[{field:'Customer requirements',value:String(prefill||message).slice(0,2000)}];
+   return {rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId,state:null,fields,done:true,handoff:!!rule.handoff},reason:{...reason,quick:true}};
+  }
+  let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};
+ };
+ // Explicit credential recovery and OEM/licensing briefs take precedence over
+ // secondary pricing, catalog, warranty and product-feature words.
+ const role=explicitRequestRole(message),strong=role&&matcher.quickFor?.(role,message,clock);
+ if(strong&&(!current||current.receptionMode==='quick'))return choose(strong,{kind:'explicit_request',role},prefillInput||message);
  const special=specialRequest(message,lang);
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
@@ -136,6 +152,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
+ if(listRule?.receptionMode==='quick'&&(!current||current.receptionMode==='quick'))return choose(listRule,{kind:'product_list'},prefillInput||message);
  if(listRule&&(!current||current.id===listRule.id&&state.index<2)){
   const decision=matcher.decide(message,clock);
   if((!decision.match||decision.match.id===listRule.id)&&!decision.candidates.length){
@@ -143,8 +160,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    if(plan){plan=reuseKnown(listRule,plan,knownCustomer,clock,message,phoneCountry);return {rule:listRule,match:{id:listRule.id,intent:listRule.intent,reply:listRule.reply},plan,reason:{kind:'product_list'}};}
   }
  }
- const continuation=current?advance(current,{...state,previousLang:state.lang,lang},isGreeting(message)?'':message,clock):null;
- const choose=(rule,reason,prefill='')=>{let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};};
+ const continuation=current&&current.receptionMode!=='quick'?advance(current,{...state,previousLang:state.lang,lang},isGreeting(message)?'':message,clock):null;
+
  if(change?.menu){
   const route=guide(matcher,clock,account,false,null,lang);
   if(route)return {...route,reason:{kind:'directory'}};
@@ -172,6 +189,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const projectText=String(message||'').trim();
  const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
  const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
+ if(structuredProject&&purchaseRule?.receptionMode==='quick'&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent)))return choose(purchaseRule,{kind:'project'},prefillInput||message);
  if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:purchaseRule.completionMediaId||'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
