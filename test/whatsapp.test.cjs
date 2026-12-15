@@ -254,3 +254,22 @@ test('password recovery matches Support but a competing device reply safely supp
   assert.deepEqual(calls,[support]);
  }finally{s.close();}
 });
+
+
+test('cloud intent never overrides local purchases or manual takeover and safely hands off technical inquiries',async()=>{
+ const {SAMPLES}=require('../src/cloud-intent.cjs'),clock=1800000000000,requests=[],sent=[];
+ const sampleClass=new Map(Object.entries(SAMPLES).flatMap(([,samples],i)=>samples.map(t=>[t,i])));
+ const unit=i=>Array.from({length:1024},(_,j)=>i===j?1:0);
+ const settings={kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async(to,text)=>{sent.push({to,text});return {ok:true,id:'out'+sent.length};}};
+ const config={enabled:true,key:'test'},rules=[{id:'p',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Which product?'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>rules,getIntentRecognition:()=>config,intentFetchImpl:async(url,opts)=>{
+  const {input}=JSON.parse(opts.body);requests.push(input);
+  return new Response(JSON.stringify({data:input.map((text,index)=>({index,embedding:unit(sampleClass.get(text)??3)}))}));
+ }});
+ const push=async(id,from,text)=>{s.enqueue([{id,from,name:'Customer',text,timestamp:clock}]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(s.idle(),true);};
+ try{
+  await push('known','254712345678','buy cameras');assert.equal(requests.length,0);assert.equal(sent[0].text,'Which product?');
+  await push('ambiguous','254712345679','Could you clarify something for me');assert.ok(requests.length>0);assert.equal(s.contactRow('254712345679').paused,1);assert.match(sent[1].text,/check the details/);
+  const count=requests.length;await push('paused','254712345679','Another question please');assert.equal(requests.length,count);assert.equal(sent.length,2);
+ }finally{s.close();}
+});
