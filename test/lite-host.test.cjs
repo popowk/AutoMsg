@@ -233,3 +233,40 @@ test('runtime guard accepts only Node.js 26 and the package declares the same re
  for(const v of ['22.0.0','24.15.0','25.0.0','27.0.0','260.0.0',''])assert.throws(()=>requireNode26(v),/Node.js 26/);
  assert.equal(require('../package.json').engines.node,'26.x');assert.equal(require('../package-lock.json').packages[''].engines.node,'26.x');
 });
+
+
+test('full-package ABI migration discards legacy staged code, preserves encrypted profile and accepts subsequent compatible hot update',async()=>{
+ const {allowed,digest,createHot}=require('../src/hot-update.cjs');
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-abi-migration-')),root=path.join(temp,'data'),key=crypto.randomBytes(32);
+ const installed=require('../package.json').version,parts=installed.split('.').map(Number),v=n=>parts.slice(0,2).concat(parts[2]+n).join('.');
+ const oldTrust={abi:'legacy-node24-26',target:'lite'},newTrust={abi:'node26-only',target:'lite'},source=path.join(__dirname,'../src');
+ let host,offered=v(1),abi=oldTrust.abi,downloads=0;
+ const pack=()=>Buffer.from(JSON.stringify({format:2,target:'lite',abi,version:offered,channel:'preview',files:fs.readdirSync(source).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(source,name)).toString('base64')}))}));
+ const fetchImpl=async url=>{const bytes=pack();if(url.includes('api.github.com'))return Response.json([{tag_name:'v'+offered+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]);downloads++;return new Response(bytes);};
+ try{
+  host=await start({root,key,port:0,trust:oldTrust,fetchImpl});
+  const req=(route,data)=>fetch(host.url+route,{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json'},body:JSON.stringify(data)});
+  assert.equal((await req('/api/setup',{password:'migration-test-pass'})).status,200);
+  assert.equal((await host.check()).version,v(1));
+  await host.close();host=null;
+  const config=fs.readFileSync(path.join(root,'settings.json'));
+  const hotRoot=path.join(root,'hot-runtime'),legacy=createHot({root:hotRoot,trust:oldTrust,installed,fetchImpl,manual:true});
+  assert.equal(legacy.approvePending(v(1),'preview'),true);
+  assert.equal(fs.existsSync(path.join(hotRoot,v(1)+'.bundle')),true);
+  // The complete installer has changed the ABI; even approved legacy code
+  // must not run on the replacement host.
+  host=await start({root,key,port:0,trust:newTrust,fetchImpl});
+  assert.equal(host.version,installed);assert.equal(fs.existsSync(path.join(hotRoot,v(1)+'.bundle')),false);
+  assert.deepEqual(fs.readFileSync(path.join(root,'settings.json')),config);
+  assert.equal((await req('/api/login',{password:'migration-test-pass'})).status,200);
+  const incompatible=await host.check();assert.equal(incompatible.fullRequired,true);assert.equal(host.apply(v(1)).ok,false);
+  offered=v(2);abi=newTrust.abi;
+  const next=await host.check();assert.equal(next.version,v(2));assert.equal(next.canApply,true);
+  await host.close();host=null;
+  const hot=createHot({root:hotRoot,trust:newTrust,installed,fetchImpl,manual:true});
+  assert.equal(hot.approvePending(v(2),'preview'),true);
+  host=await start({root,key,port:0,trust:newTrust,fetchImpl});
+  assert.equal(host.version,v(2));assert.equal((await req('/api/login',{password:'migration-test-pass'})).status,200);
+  assert.equal(downloads,3);
+ }finally{try{await host?.close();}finally{key.fill(0);fs.rmSync(temp,{recursive:true,force:true});}}
+});
