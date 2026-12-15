@@ -41,21 +41,52 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   compactSql='SELECT rowid AS seq,'+names.filter(name=>!['attachment','purchase_group','ingested_at'].includes(name)).join(',')+','+receiptSql('messages')+(names.includes('attachment')?','+metadata:'')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200';
   return compactSql;
  }
- function readConversation(phone,compact,limit){
+ // Timeline keyset paging orders both tables by (time, source, rowid).
+ // Source 1 is manual/device outgoing, source 0 is inbound (including its auto reply).
+ function parseTimelineCursor(raw){
+  if(raw==='')return null;
+  if(typeof raw!=='string'||raw.length>100||!/^[A-Za-z0-9_-]+$/.test(raw))throw Error('历史消息游标无效');
+  let v;try{v=JSON.parse(Buffer.from(raw,'base64url').toString('utf8'));}catch{throw Error('历史消息游标无效');}
+  if(!Array.isArray(v)||v.length!==3||!Number.isSafeInteger(v[0])||v[0]<0||![0,1].includes(v[1])||!Number.isSafeInteger(v[2])||v[2]<1)throw Error('历史消息游标无效');
+  return v;
+ }
+ function timelineRows(phone,compact,limit,timeline){
+  const cursor=parseTimelineCursor(timeline.cursor??''),q=String(timeline.q??'').trim();
+  if(q.length>200)throw Error('搜索内容最多 200 字符');
+  const read=(sql,time,source,searchFields)=>{
+   const conditions=[],params=[phone];
+   if(cursor){
+    const [t,s,seq]=cursor;
+    if(source===s){conditions.push('('+time+'<? OR ('+time+'=? AND rowid<?))');params.push(t,t,seq);}
+    else{conditions.push(time+(source<s?'<=?':'<?'));params.push(t);}
+   }
+   if(q){conditions.push('('+searchFields.map(field=>"instr(lower(COALESCE("+field+",'')),lower(?))>0").join(' OR ')+')');params.push(...searchFields.map(()=>q));}
+   const clause=conditions.length?' AND '+conditions.join(' AND '):'';
+   return statement(db,sql.replace('WHERE phone=? ORDER BY','WHERE phone=?'+clause+' ORDER BY').replace('LIMIT 200','LIMIT ?')).all(...params,limit+1);
+  };
+  const inbound=read(compact?compactConversationSql():'SELECT rowid AS seq,*,'+receiptSql('messages')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200','received',0,['body','reply','translation']);
+  const outgoing=read(outgoingSql.replace('SELECT id,','SELECT rowid AS seq,id,'),'created',1,['body']);
+  const rows=[...inbound.map(row=>({row,source:0,time:row.received})),...outgoing.map(row=>({row,source:1,time:row.created}))].sort((a,b)=>b.time-a.time||b.source-a.source||b.row.seq-a.row.seq);
+  const page=rows.slice(0,limit),last=page.at(-1),moreHistory=rows.length>limit;
+  return {inbound:page.filter(x=>x.source===0).map(x=>x.row),outgoing:page.filter(x=>x.source===1).map(x=>x.row),moreHistory,nextCursor:moreHistory&&last?Buffer.from(JSON.stringify([last.time,last.source,last.row.seq])).toString('base64url'):''};
+ }
+ function readConversation(phone,compact,limit,timeline=null){
   const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
-  const outgoing=statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
-  const inbound=statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,*,'+receiptSql('messages')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
-  const moreHistory=outgoing.length>limit||inbound.length>limit;
-  return {customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.speechRecognition&&typeof a.speechRecognition==='object'?{speechRecognition:{language:String(a.speechRecognition.language||'').slice(0,12),confidence:typeof a.speechRecognition.confidence==='number'?Math.max(0,Math.min(1,a.speechRecognition.confidence)):null}}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit};
+  const page=timeline?timelineRows(phone,compact,limit,timeline):null;
+  const outgoing=page?page.outgoing:statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
+  const inbound=page?page.inbound:statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,*,'+receiptSql('messages')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
+  const moreHistory=page?page.moreHistory:outgoing.length>limit||inbound.length>limit;
+  return {customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.speechRecognition&&typeof a.speechRecognition==='object'?{speechRecognition:{language:String(a.speechRecognition.language||'').slice(0,12),confidence:typeof a.speechRecognition.confidence==='number'?Math.max(0,Math.min(1,a.speechRecognition.confidence)):null}}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit,...(page?{nextCursor:page.nextCursor}:{})};
  }
  // Cache one compact conversation per account connection, not full attachment envelopes.
  // Pending reply lookups stay separate and are scoped to the requested customer.
  let compactPhone=null,compactLimit=0,compactRows=null;
- function conversation(phone,compact=false,pendingIds=[],requestedLimit=200){
+ function conversation(phone,compact=false,pendingIds=[],requestedLimit=200,timeline=null){
   const requested=Number(requestedLimit),limit=Number.isSafeInteger(requested)?Math.min(1000,Math.max(200,requested)):200;
   let data;
-  if(compact){
+  if(timeline)data=readConversation(phone,compact,Math.min(limit,200),timeline);
+  else if(compact){
    if(compactPhone!==phone||compactLimit!==limit||!compactRows){compactPhone=phone;compactLimit=limit;compactRows=cachedQuery(db,()=>readConversation(phone,true,limit));}
    data=structuredClone(compactRows());
   }else data=readConversation(phone,false,limit);
