@@ -1,25 +1,48 @@
 'use strict';
 const {statement,transaction}=require('./sql.cjs');
 const {compileRules,validateRules}=require('./rules.cjs');
-const {routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
+const {routeIntent,language,isGreeting,postAttachmentState}=require('./intent-menu.cjs');
+const {classify}=require('./cloud-intent.cjs');
+const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages,{advertisement=false}={}){
+function simulate(rules,messages,{advertisement=false,semantic=null,clock=Date.now()}={}){
  rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
- let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={};const result=[],clock=Date.now();
+ let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={};const result=[];
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   if(paused){result.push({message,state:'paused'});continue;}
   previousLanguage=language(message,previousLanguage);
-  const {rule,plan,reason}=routeIntent(matcher,message,{state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0})||{};
+  const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0};
+  let route=routeIntent(matcher,message,options);
+  if(i===0&&semantic&&!advertisement&&(!route||['directory','fallback'].includes(route.reason?.kind))){
+   if(['technical','human'].includes(semantic.intent)){
+    const intent=semantic.intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(previousLanguage);
+    route={rule:{intent},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
+   }else{
+    const candidate=routeIntent(matcher,message,{...options,semanticIntent:semantic.intent});
+    if(candidate?.reason?.kind==='cloud_intent')route=candidate;
+   }
+  }
+  const {rule,plan,reason}=route||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
   const post=postAttachmentState(rule,plan,'simulation',previousLanguage,clock+i);
   state=post||plan.state;paused=plan.handoff&&!post;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
   result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:post?'awaiting_followup':paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
  }
  return result;
+}
+async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now()}={}){
+ const turns=simulate(rules,[message],{clock}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
+ const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind))&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!/^\s*(?:thanks|thank you|okay|ok|merci|gracias|obrigad[oa]|谢谢|好的)[!?.。！\s]*$/iu.test(message)&&!decision.match&&!decision.candidates.length;
+ if(!eligible)return {turn:local,semanticState:'local'};
+ if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
+ const semantic=await classify(settings,message,fetchImpl,{cloudGuard});
+ if(!semantic)return {turn:local,semanticState:'unresolved'};
+ const [turn]=simulate(rules,[message],{semantic,clock});
+ return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
 }
 function createUtilities(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS quick_replies(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS diagnostic_log(id INTEGER PRIMARY KEY,source TEXT NOT NULL,event_id TEXT NOT NULL,time INTEGER NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL); CREATE INDEX IF NOT EXISTS diagnostic_time ON diagnostic_log(time); CREATE TABLE IF NOT EXISTS utility_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
@@ -41,4 +64,4 @@ function createUtilities(db,now=Date.now){
  clean();
  return {retention,setRetention,clean,quick,setQuick,logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
-module.exports={simulate,createUtilities};
+module.exports={simulate,previewIntent,createUtilities};
