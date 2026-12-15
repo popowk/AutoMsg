@@ -5,7 +5,7 @@ const extract=(from,to)=>{const a=source.indexOf(from),b=source.indexOf(to,a);as
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 
 test('inbox discards a response for an outdated search and schedules the current search',async()=>{
- const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false},'pending-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
@@ -20,7 +20,7 @@ test('inbox discards a response for an outdated search and schedules the current
  const p2=h.loadInbox();h.select('lid:123456');requests[1].resolve({});await p2;assert.equal(h.get().scheduled,2);
 });
 test('empty last page automatically moves back without rendering the empty result',async()=>{
- const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false},'pending-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const setup=new Function('controls','requests','deferred',`
   let account='A',revision=0,selectedCustomer='',page=2,scheduled=0;
@@ -213,7 +213,7 @@ test('global manual reconciliation releases only requested IDs actually confirme
 });
 
 test('new account revision starts a fresh inbox read and old flight cannot clear it',async()=>{
- const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false}};
+ const requests=[],controls={'customer-search':{value:''},'category-filter':{value:''},'level-filter':{value:''},'unread-only':{checked:false},'pending-only':{checked:false}};
  const code=extract('function inboxQuery(){','async function loadConversation(older=false){');
  const h=new Function('requests','controls','deferred',`
   let account='A',revision=0,selectedCustomer='',page=1,scheduled=0;
