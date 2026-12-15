@@ -227,7 +227,13 @@ function createNative({root,load,vault,network=()=>null,networkInterfaces=os.net
    let pn='';try{if(customer.startsWith('lid:'))pn=phoneFromJid(await socket.signalRepository?.lidMapping?.getPNForLID(to));}catch{}
    const verified=typeof verifiedPhone==='string'&&/^\d{7,15}$/.test(verifiedPhone)?verifiedPhone:'';
    // A current socket mapping wins over a persisted mapping. Never guess a number from the LID.
-   const alternate=customer.startsWith('lid:')?jid(pn||verified):'';
+   let alternate=customer.startsWith('lid:')?jid(pn||verified):'';
+   // Some contacts only expose their picture through the verified LID address.
+   // Use the session mapping, never infer an alias from digits.
+   if(!customer.startsWith('lid:'))try{
+    const mapped=await socket.signalRepository?.lidMapping?.getLIDForPN(to);
+    if(typeof mapped==='string'&&/^\d{5,30}(?::\d+)?@lid$/.test(mapped))alternate=mapped;
+   }catch{}
    for(const address of [...new Set([to,alternate].filter(Boolean))])for(const kind of ['preview','image']){
     if(!current())throw Error('头像连接已变化');
     try{const url=await socket.profilePictureUrl(address,kind,5000);if(url&&current())return url;}catch{}
