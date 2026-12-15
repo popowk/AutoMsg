@@ -32,7 +32,6 @@ function recognitionDirty(){const dirty=configDrafts.has('speech')||configDrafts
 function configChanged(key){configDrafts.add(key);$(configStates[key]).textContent='未保存';$(configStates[key]).classList.add('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision'],['translation-form','translation'],['intent-recognition-form','intent']])$(id).addEventListener('input',()=>configChanged(key));
-updateSpeechProviderState();
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
@@ -708,6 +707,7 @@ function chooseSpeechPreset(url,model){
 $('speech-cloudflare').onclick=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
 $('speech-cloudflare-account').oninput=()=>chooseSpeechPreset(cloudflareSpeechEndpoint($('speech-cloudflare-account').value),cloudflareSpeechModel);
 $('speech-siliconflow').onclick=()=>chooseSpeechPreset(siliconflowSpeechURL,siliconflowSpeechModel);
+updateSpeechProviderState();
 $('speech-test').onclick=action(()=>checkRecognition('speech'));
 $('vision-test').onclick=action(()=>checkRecognition('vision','image'));
 $('vision-test-video').onclick=action(()=>checkRecognition('vision','video'));
