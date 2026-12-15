@@ -62,3 +62,14 @@ test('rule audit flags shared keywords and missing quick translations or catalog
  assert.ok(result.issues.some(x=>x.kind==='missing_pdf'&&x.rule==='Purchase'));
  assert.ok(!JSON.stringify(result).includes('Disabled'));
 });
+
+test('intent correction audit stores only bounded label and score metadata and follows log cleanup',()=>{
+ const s=createReception({file:':memory:',now:()=>1800000000000,getSettings:()=>({enabled:false}),getRules:()=>[]});
+ try{
+  s.utilities.recordCorrection('Purchase','OEM/ODM',{kind:'cloud_intent',language:'en',semantic:{score:.8,margin:.2},body:'private client request',phone:'123456789'});
+  s.utilities.recordCorrection('Support','Support',{kind:'match'});
+  const audit=s.utilities.corrections();assert.equal(audit.rows.length,1);assert.equal(audit.rows[0].source,'ai');assert.equal(audit.rows[0].score,.8);assert.equal(audit.totals[0].count,1);
+  assert.doesNotMatch(JSON.stringify(audit),/private client request|123456789/);
+  s.utilities.clean(true);assert.equal(s.utilities.corrections().rows.length,0);
+ }finally{s.close();}
+});
