@@ -22,6 +22,12 @@ function validateNotification(input,previous={}){
  return {enabled,url,format,secret,accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }
 function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,desktop:s?.desktop===true,silent:s?.silent!==false};}
+function validateNotificationSet(input,previous={}){
+ const primary=validateNotification(input,previous),secondary=input.secondary===undefined?previous.secondary:validateNotification(input.secondary,previous.secondary||{});
+ if(primary.url&&secondary?.url&&new URL(primary.url).href===new URL(secondary.url).href)throw Error('两个 Webhook 地址不能相同');
+ return {...primary,...(secondary?{secondary}:{})};
+}
+function publicNotificationSet(s){return {...publicNotification(s),secondary:publicNotification(s?.secondary)};}
 function sourceType(raw){
  try{return referral(typeof raw==='string'?JSON.parse(raw):raw)?.type||'unknown';}catch{return 'unknown';}
 }
@@ -104,4 +110,4 @@ async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
  else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0'){const e=Error('钉钉返回错误');e.rejected=/^-?\d+$/.test(String(value?.errcode??''));throw e;}}
  else try{await response.body?.cancel?.();}catch{}
 }
-module.exports={validateNotification,publicNotification,payload,sendNotification,signedURL};
+module.exports={validateNotification,publicNotification,validateNotificationSet,publicNotificationSet,payload,sendNotification,signedURL};
