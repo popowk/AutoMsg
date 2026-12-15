@@ -471,7 +471,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
       if(!changed.changes)throw Error('消息状态已变更');
       onChange();return {ok:true};
     }catch(error){if(error?.message==='语音识别配置已变更'||error?.message==='服务正在关闭或更新')throw error;throw Error('重新识别失败，请检查识别服务、语言设置或语音附件');}
-    finally{active.delete(phone);finish();}
+    finally{active.delete(phone);if(!closed){void drain().catch(()=>console.error('AutoMsg reception worker failed'));void notify().catch(()=>console.error('AutoMsg notification worker failed'));}finish();}
   }
   function recognizeVisual(m,s,source,vision,kind){
     const allowed=()=>!closed&&!isDraining()&&getVision()===vision&&getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
