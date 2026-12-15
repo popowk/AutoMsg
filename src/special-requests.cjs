@@ -59,8 +59,19 @@ const location=[
  ['bn',/^(?:আপনাদের কোম্পানি কোথায়|আপনাদের ঠিকানা|কোম্পানির ঠিকানা)$/u],
  ['ne',/^(?:तपाईंको कम्पनी कहाँ छ|कम्पनीको ठेगाना|तपाईं कहाँ हुनुहुन्छ)$/u]
 ];
+// Questions about an office in a named market are not headquarters questions.
+const internationalOffice=[
+ ['fr',/^(?:o[uù] (?:est|se trouve) votre (?:bureau|entreprise)|adresse de votre (?:bureau|entreprise))\s+(?:en|à|au|aux)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['es',/^(?:d[oó]nde (?:est[aá]|se encuentra) su (?:oficina|empresa)|direcci[oó]n de su (?:oficina|empresa))\s+en\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['pt',/^(?:onde fica (?:a )?sua (?:empresa|loja)|endere[cç]o (?:da|de sua) (?:empresa|loja))\s+(?:em|no|na)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['ms',/^(?:alamat|lokasi) (?:syarikat|pejabat) (?:anda )?di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['id',/^(?:alamat|lokasi) (?:perusahaan|kantor) (?:anda )?di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['vi',/^(?:địa chỉ|vị trí) (?:công ty|văn phòng) (?:của bạn )?ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu],
+ ['ar',/^(?:أين (?:تقع شركتكم|يقع مكتبكم)|عنوان (?:الشركة|المكتب))\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u]
+];
 function explicitLocation(raw){
- const text=String(raw??'').normalize('NFKC').trim();
+ const text=String(raw??'').normalize('NFKC').trim().replace(/^[¿¡]+/u,'');
+ for(const [lang,re] of internationalOffice){const match=text.match(re);if(match)return {lang,place:match[1].trim().replace(/[.]+$/u,'')};}
  const en=text.match(/^(?:where (?:are you|is (?:your )?(?:company|office))(?: located| based)?|(?:(?:what is|what's) )?(?:your |company )?(?:address|location))\s+(?:in|at)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu);
  if(en)return {lang:'en',place:en[1].trim().replace(/[.]+$/u,'')};
  const zh=text.match(/^(?:请问)?(?:你们(?:的)?公司?|贵公司|公司)(?:在|位于)([\p{L}\p{M}]{2,30})(?:哪里|哪儿|地址|位置)[？?！!。.]?$/u);
@@ -88,24 +99,25 @@ const dealerCopy={
  bn:['আপনি কোন দেশ ও শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','আপনি কোন শহরে আছেন? আমরা উপযুক্ত স্থানীয় পরিবেশক যাচাই করব।','ধন্যবাদ। আমরা আপনার এলাকার উপযুক্ত পরিবেশক যাচাই করে জানাব।'],
  ne:['तपाईं कुन देश र सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','तपाईं कुन सहरमा हुनुहुन्छ? हामी उपयुक्त स्थानीय वितरक खोज्नेछौँ।','धन्यवाद। हामी तपाईंको क्षेत्रमा उपयुक्त वितरकबारे जाँच गरेर जवाफ दिनेछौँ।']
 };
+const partnerApplication=t=>/^(?:[¿¡]\s*)?(?:comment devenir|je (?:veux|souhaite|voudrais) devenir|(?:c[oó]mo puedo|c[oó]mo ser|quiero|quisiera|deseo) (?:ser|convertirme en)|como (?:posso|ser) (?:ser |me tornar )?|(?:quero|gostaria de) (?:ser|me tornar)|(?:bagaimana cara|macam mana nak|(?:saya|kami) (?:ingin|mahu|mau|nak)) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|làm sao để trở thành|كيف أصبح|أريد أن أصبح|আমি .*হতে চাই|কিভাবে .*হতে পারি|म .*बन्न चाहन्छु|कसरी .*बन्न सकिन्छ)/iu.test(t);
 const becomingDealer=t=>/(?:\b(?:become|becoming|be|work as|apply (?:as|to be|to become)|want to be|want to become|interested in becoming|looking to become|hope to become|plan to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|\b(?:interested in|looking to|applying to)\s+(?:becoming|be|join)\s+(?:your |a |an )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
- const t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
+ const t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
- if(becomingDealer(t))return null;
+ if(becomingDealer(t)||partnerApplication(t))return null;
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country)|(?:do you|does (?:jovision|your company)) have (?:a |an |any |your )?(?:local )?(?:dealers?|distributors?|agents?|resellers?)|(?:i|we) (?:need|want|am looking for|are looking for) (?:a |an |your |local )?(?:dealer|distributor|agent|reseller)|(?:buy|purchase|order) from (?:your|a|the) (?:local )?(?:dealer|distributor|agent|reseller))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|有无|怎么找|想找|需要|寻找)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)|(?:有|有没有)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|位于)[\p{L}\p{M}]{2,25}(?:有|是否有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?/u],
- ['fr',/\b(?:distributeur|revendeur) (?:local|près de chez moi|dans mon pays|à |en )/iu],
+ ['fr',/\b(?:distributeur|revendeur) (?:local|près de chez moi|dans mon pays|à |en |au |aux )/iu],
  ['es',/\b(?:distribuidor|revendedor) (?:local|cerca de mí|en mi país|en )/iu],
- ['pt',/\b(?:distribuidor|revendedor) (?:local|perto de mim|no meu país|em )/iu],
+ ['pt',/\b(?:distribuidor|revendedor) (?:local|perto de mim|no meu país|em |no |na )/iu],
  ['vi',/(?:đại lý|nhà phân phối) (?:địa phương|gần tôi|ở )/iu],
  ['ms',/(?:pengedar|ejen) (?:tempatan|berdekatan|di )/iu],
  ['id',/(?:distributor|agen) (?:lokal|terdekat|di )/iu],
  ['ar',/(?:موزع محلي|وكيل محلي|موزع في|وكيل في|أقرب موزع)/u],
- ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার)/u],
- ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर)/u]];
+ ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার|[\p{L}\p{M}]+(?:ে|য়|তে)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে)/u],
+ ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर|[\p{L}\p{M}]+मा\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ)/u]];
  const hit=cues.find(([,re])=>re.test(t));if(!hit)return null;
  const language=hit[0]==='en'?lang:hit[0],copy=dealerCopy[language]||dealerCopy.en;
  // Record only a place explicitly supplied by the customer; phone country is a hint.
@@ -116,8 +128,19 @@ function localDealerRequest(raw,lang='en'){
   text.match(/^\s*(?:in|from)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,59}?)(?=\s*(?:[,;!?]|\.|do you\b|is there\b|are there\b|$))/iu)
  ].find(Boolean);
  const zh=text.match(/(?:在|位于)([\p{L}\p{M}]{2,25}?)(?:是否有|有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)/u);
- let place=(en?.[1]||zh?.[1]||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？,，;；]+$/u,'').trim();
- if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country)$/iu.test(place))place='';
+ const placePatterns={
+  fr:/\b(?:distributeur|revendeur)\s+(?:en|à|au|aux)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  es:/\b(?:distribuidor|revendedor)\s+en\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  pt:/\b(?:distribuidor|revendedor)\s+(?:em|no|na)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  ms:/(?:pengedar|ejen)\s+di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  id:/(?:distributor|agen)\s+di\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  vi:/(?:đại lý|nhà phân phối)\s+ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
+  ar:/(?:موزع|وكيل)\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u
+ };
+ const precedingPlace=language==='bn'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে[?!.]*$/u)?.[1]:language==='ne'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ[?!.]*$/u)?.[1]:'';
+ const localizedPlace=placePatterns[language]?.exec(text)?.[1]||precedingPlace;
+ let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？؟,，;；]+$/u,'').trim();
+ if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي|আমার দেশে|আমার শহরে|मेरो देशमा|मेरो सहरमा)$/iu.test(place))place='';
  return {kind:'local_dealer',intent:'Local distributor inquiry',copy,lang:language,place};
 }
 const dealerCountryCopy={
@@ -142,20 +165,85 @@ function dealerReply(lang,index,country='',countryCode=''){
  }
  return (dealerCopy[lang]||dealerCopy.en)[index];
 }
+// Anchored multilingual FAQ phrases: no free-form guessing and no customer-owned details.
+const internationalFAQ=[
+ ['ms','E-mel','Laman web',/^(?:boleh (?:anda )?kongsikan |sila (?:berikan|kongsi) )?(?:alamat )?(?:e-mel|emel|email)(?: syarikat| anda)?$/iu,/^(?:boleh (?:anda )?kongsikan |sila (?:berikan|kongsi) )?(?:pautan |alamat )?laman web(?: rasmi| anda| syarikat)?$/iu,/^(?:di mana (?:letaknya )?ibu pejabat (?:anda|syarikat anda)|alamat ibu pejabat(?: anda)?)$/iu,/^(?:nombor|telefon|whatsapp) sokongan teknikal$/iu,/^(?:berapakah |berapa |apakah )?(?:jumlah pesanan minimum|kuantiti minimum|kaedah pembayaran|syarat pembayaran|tempoh jaminan|kos sampel)$/iu,/^(?:berapakah |berapa )?(?:kos penghantaran|tempoh penghantaran|masa penghantaran|ada stok)$/iu,/\s+(?:dan|serta)\s+/u],
+ ['id','Email','Situs web',/^(?:tolong (?:kirim|berikan) |mohon (?:kirim|berikan) )?(?:alamat )?(?:email|e-mail)(?: anda| perusahaan)?$/iu,/^(?:tolong (?:kirim|berikan) |mohon (?:kirim|berikan) )?(?:tautan |alamat )?(?:situs web|website)(?: resmi| anda| perusahaan)?$/iu,/^(?:di mana kantor pusat(?: anda| perusahaan)?|alamat kantor pusat(?: anda)?)$/iu,/^(?:nomor|kontak|whatsapp) dukungan teknis$/iu,/^(?:berapa |apa )?(?:jumlah minimum|minimum pemesanan|metode pembayaran|syarat pembayaran|masa garansi|biaya sampel)$/iu,/^(?:berapa |apakah )?(?:ongkos kirim|biaya pengiriman|waktu pengiriman|stok tersedia|ada stok)$/iu,/\s+(?:dan|serta)\s+/u],
+ ['vi','Email','Trang web',/^(?:cho tôi |vui lòng (?:gửi|cung cấp) )?(?:địa chỉ )?email(?: của bạn| của công ty)?$/iu,/^(?:cho tôi |vui lòng (?:gửi|cung cấp) )?(?:đường dẫn |địa chỉ )?(?:trang web|website)(?: chính thức| của bạn| của công ty)?$/iu,/^(?:trụ sở chính(?: của bạn| của công ty)? ở đâu|địa chỉ trụ sở chính)$/iu,/^(?:số điện thoại|liên hệ|whatsapp) hỗ trợ kỹ thuật$/iu,/^(?:cho tôi hỏi |xin hỏi )?(?:số lượng tối thiểu|phương thức thanh toán|điều khoản thanh toán|thời hạn bảo hành|giá mẫu)(?: là bao nhiêu)?$/iu,/^(?:cho tôi hỏi |xin hỏi )?(?:phí vận chuyển|thời gian giao hàng|còn hàng)(?: là bao nhiêu| không)?$/iu,/\s+(?:và|cùng)\s+/u],
+ ['es','Correo electrónico','Sitio web',/^(?:(?:puede|puedes) (?:enviar|compartir)(?:me)? |(?:envíeme|envieme|comparta) )?(?:su |tu |el )?(?:correo(?: electrónico)?|email|e-mail)(?: por favor)?$/iu,/^(?:(?:puede|puedes) (?:enviar|compartir)(?:me)? |(?:envíeme|envieme|comparta) |cu[aá]l es )?(?:su |tu |el )?(?:enlace (?:del|al) )?(?:sitio web|p[aá]gina web|web oficial)(?: oficial)?(?: por favor)?$/iu,/^(?:d[oó]nde (?:est[aá]|se encuentra) su sede central|direcci[oó]n de su sede central)$/iu,/^(?:tel[eé]fono|contacto|whatsapp|n[uú]mero) de soporte t[eé]cnico$/iu,/^(?:cu[aá]l es |cu[aá]nto cuesta |cu[aá]les son )?(?:cantidad m[ií]nima(?: de pedido)?|pedido m[ií]nimo|formas? de pago|m[eé]todos? de pago|condiciones de pago|per[ií]odo de garant[ií]a|precio de muestra)$/iu,/^(?:cu[aá]l es |cu[aá]nto cuesta |cu[aá]nto es )?(?:el |la )?(?:env[ií]o|tiempo de entrega|plazo de entrega|cost[eo] de env[ií]o|hay existencias|disponibilidad de stock)$/iu,/\s+(?:y|e)\s+/u],
+ ['fr','E-mail','Site web',/^(?:pouvez-vous (?:m'envoyer|me communiquer|partager) |(?:envoyez-moi|donnez-moi) )?(?:votre |l'adresse )?(?:adresse )?(?:e-mail|email|courriel)(?: professionnel)?(?: s'il vous plaît)?$/iu,/^(?:pouvez-vous (?:m'envoyer|me communiquer|partager) |(?:envoyez-moi|donnez-moi) |quel est )?(?:votre |le )?(?:lien (?:du|vers le) )?site web(?: officiel)?(?: s'il vous plaît)?$/iu,/^(?:o[uù] (?:se trouve|est) votre si[eè]ge social|adresse de votre si[eè]ge social)$/iu,/^(?:num[eé]ro|contact|t[eé]l[eé]phone|whatsapp) (?:de |du )?(?:support|assistance) technique$/iu,/^(?:quel(?:le)? est |quels sont |quelles sont |combien co[uû]te )?(?:quantit[eé] minimale(?: de commande)?|commande minimale|modes? de paiement|conditions de paiement|dur[eé]e de garantie|prix de l'échantillon)$/iu,/^(?:quel(?:le)? est |quels sont |quelles sont |combien co[uû]te )?(?:les |le |la )?(?:frais de livraison|d[eé]lai de livraison|stock disponible|disponibilit[eé] en stock)$/iu,/\s+et\s+/u],
+ ['pt','E-mail','Site',/^(?:pode (?:enviar|compartilhar) |(?:envie|mande) )?(?:seu |o )?(?:e-mail|email|endere[cç]o de e-mail)(?: por favor)?$/iu,/^(?:pode (?:enviar|compartilhar) |(?:envie|mande) |qual [eé] )?(?:seu |o )?(?:link do )?(?:site|website|site oficial)(?: oficial)?(?: por favor)?$/iu,/^(?:onde fica (?:a )?sua sede|endere[cç]o da sede)$/iu,/^(?:telefone|contato|whatsapp|n[uú]mero) (?:do|de) suporte t[eé]cnico$/iu,/^(?:qual [eé] |quais s[aã]o |quanto custa )?(?:quantidade m[ií]nima|pedido m[ií]nimo|formas? de pagamento|condi[cç][oõ]es de pagamento|prazo de garantia|pre[cç]o da amostra)$/iu,/^(?:qual [eé] |quanto custa )?(?:o |a )?(?:prazo de entrega|tempo de entrega|frete|custo de envio|tem estoque|disponibilidade em estoque)$/iu,/\s+e\s+/u],
+ ['ar','البريد الإلكتروني','الموقع الإلكتروني',/^(?:يرجى (?:إرسال|مشاركة) |هل يمكنك إرسال )?(?:عنوان )?(?:البريد الإلكتروني|بريدكم الإلكتروني|بريد الشركة)$/u,/^(?:يرجى (?:إرسال|مشاركة) |هل يمكنك إرسال )?(?:رابط )?(?:الموقع الإلكتروني|موقعكم الإلكتروني|موقع الشركة)(?: الرسمي)?$/u,/^(?:أين يقع (?:مقر(?:كم| الشركة) الرئيسي|المقر الرئيسي)|عنوان المقر الرئيسي)$/u,/^(?:رقم|هاتف|واتساب) الدعم الفني$/u,/^(?:ما (?:هو|هي) |كم )?(?:الحد الأدنى للطلب|طريقة الدفع|طرق الدفع|شروط الدفع|مدة الضمان|سعر العينة)$/u,/^(?:ما (?:هو|هي) |كم )?(?:تكلفة الشحن|مدة التسليم|مدة الشحن|هل المنتج متوفر)$/u,/\s+و\s*|\s+و(?=\S)/u],
+ ['bn','ইমেইল','ওয়েবসাইট',/^(?:দয়া করে )?(?:আপনার |কোম্পানির )?(?:ইমেইল|ইমেল)(?: ঠিকানা)?(?: দিন| পাঠান)?$/u,/^(?:দয়া করে )?(?:আপনার |কোম্পানির )?(?:ওয়েবসাইট|ওয়েবসাইট)(?: লিংক| লিঙ্ক)?(?: দিন| পাঠান)?$/u,/^(?:আপনাদের প্রধান কার্যালয় কোথায়|প্রধান কার্যালয়ের ঠিকানা)$/u,/^(?:টেকনিক্যাল সাপোর্ট|প্রযুক্তিগত সহায়তা)(?: নম্বর| ফোন নম্বর)$/u,/^(?:সর্বনিম্ন অর্ডার|পেমেন্ট পদ্ধতি|পেমেন্টের শর্ত|ওয়ারেন্টির মেয়াদ|নমুনার দাম)(?: কত| কী)?$/u,/^(?:ডেলিভারি খরচ|ডেলিভারি সময়|শিপিং খরচ|স্টক আছে)(?: কত| কি)?$/u,/\s+(?:এবং|ও)\s+/u],
+ ['ne','इमेल','वेबसाइट',/^(?:कृपया )?(?:तपाईंको |कम्पनीको )?(?:इमेल|ईमेल)(?: ठेगाना)?(?: दिनुहोस्| पठाउनुहोस्)?$/u,/^(?:कृपया )?(?:तपाईंको |कम्पनीको )?वेबसाइट(?: लिंक| लिङ्क)?(?: दिनुहोस्| पठाउनुहोस्)?$/u,/^(?:तपाईंको मुख्यालय कहाँ छ|मुख्यालयको ठेगाना)$/u,/^(?:प्राविधिक सहायता|प्राविधिक सहयोग)(?: फोन नम्बर| नम्बर)$/u,/^(?:न्यूनतम अर्डर|भुक्तानी विधि|भुक्तानी सर्तहरू|वारेन्टी अवधि|नमुनाको मूल्य)(?: कति| के हो)?$/u,/^(?:ढुवानी खर्च|डेलिभरी समय|ढुवानी समय|स्टक उपलब्ध छ)(?: कति| के हो)?$/u,/\s+(?:र|तथा)\s+/u]
+];
+function multilingualFAQ(t,preferred){
+ const ordered=[...internationalFAQ].sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
+ for(const [lang,emailLabel,webLabel,email,web,hq,support,commercial,shipping,join] of ordered){
+  const clean=t.replace(/^[¿¡]+/u,'').replace(/^[،, ]+|[،, ]+$/gu,'');
+  const parts=clean.split(join);
+  if(parts.length===2&&((email.test(parts[0])&&web.test(parts[1]))||(web.test(parts[0])&&email.test(parts[1]))))return {kind:'contact_details',intent:'Contact details',lang,reply:emailLabel+': '+facts.email+'\n'+webLabel+': '+facts.website};
+  if(email.test(clean))return {kind:'email',intent:'Email',lang,reply:facts.email};
+  if(web.test(clean))return {kind:'website',intent:'Website',lang,reply:facts.website};
+  if(hq.test(clean))return {kind:'headquarters',intent:'Headquarters',lang,reply:headquarters[lang]};
+  if(support.test(clean))return {kind:'support_contact',intent:'Technical support contact',lang,reply:'WhatsApp: '+facts.support};
+  if(commercial.test(clean)||shipping.test(clean))return {kind:'special_followup',intent:commercial.test(clean)?'Commercial inquiry':'Shipping inquiry',lang,reply:followup[lang],handoff:true};
+ }
+ return null;
+}
+// Technical questions are different from requesting an existing datasheet or
+// stating a product preference. Never invent a model's specifications.
+const parameterQuestions=[
+ ['zh',/(?:请问|支持吗|支持不支持|是否支持|能否|可以吗|有没有|是多少|多少|多大|多远|多久|什么|哪种|几路|几倍|多高|多宽|能不能|怎么|是否|吗|呢)/u,/(?:技术参数|产品参数|分辨率|像素|夜视距离|红外距离|焦距|视角|防水等级|防护等级|供电|功耗|电池容量|续航|帧率|编码|存储容量|最大容量|兼容性|工作温度|网口|变焦|通道数|带宽|双向语音|音频|ONVIF|PoE|4G|Wi-?Fi|H\.?26[45]|IP6[5678])/iu],
+ ['en',/\b(?:what|which|how (?:many|much|far|long|wide|high)|does|do|is|are|can|could|will|would|supports?)\b/iu,/\b(?:technical (?:specifications?|parameters?|data)|resolution|megapixels?|night vision (?:range|distance)|infrared (?:range|distance)|focal length|field of view|viewing angle|waterproof(?: rating)?|ip rating|power supply|power consumption|battery (?:life|capacity)|frame rate|codec|storage (?:capacity|limit)|operating temperature|optical zoom|channels?|bandwidth|two.way audio|onvif|poe|4g|wi-?fi|h\.?26[45]|ip6[5678])\b/iu],
+ ['ms',/\b(?:berapa|apakah|adakah|bolehkah|boleh|menyokong|bagaimana)\b/iu,/(?:spesifikasi teknikal|resolusi|megapiksel|jarak penglihatan malam|panjang fokus|sudut pandangan|kalis air|bekalan kuasa|penggunaan kuasa|kapasiti bateri|hayat bateri|kadar bingkai|kapasiti storan|suhu operasi|zum optik)/iu],
+ ['id',/\b(?:berapa|apakah|bisakah|mendukung|bagaimana|apa)\b/iu,/(?:spesifikasi teknis|resolusi|megapiksel|jarak penglihatan malam|panjang fokus|sudut pandang|tahan air|catu daya|konsumsi daya|kapasitas baterai|daya tahan baterai|kecepatan bingkai|kapasitas penyimpanan|suhu operasi|zoom optik)/iu],
+ ['vi',/(?:bao nhiêu|có hỗ trợ|hỗ trợ .* không|có .* không|là gì|thế nào|bao xa|bao lâu|xin hỏi)/iu,/(?:thông số kỹ thuật|độ phân giải|megapixel|tầm nhìn ban đêm|khoảng cách hồng ngoại|tiêu cự|góc nhìn|chống nước|nguồn điện|công suất|dung lượng pin|thời lượng pin|tốc độ khung hình|dung lượng lưu trữ|nhiệt độ hoạt động|zoom quang)/iu],
+ ['es',/(?:cu[aá]l|cu[aá]nt[oa]s?|qu[eé]|admite|soporta|compatible|tiene|puede)/iu,/(?:especificaciones? t[eé]cnicas?|resoluci[oó]n|megap[ií]xeles|alcance (?:de visi[oó]n nocturna|infrarrojo)|distancia focal|[aá]ngulo de visi[oó]n|resistencia al agua|alimentaci[oó]n|consumo de energ[ií]a|capacidad de la bater[ií]a|duraci[oó]n de la bater[ií]a|tasa de fotogramas|capacidad de almacenamiento|temperatura de funcionamiento|zoom [oó]ptico)/iu],
+ ['fr',/(?:quel(?:le)?s?|combien|est-ce que|prend en charge|compatible|peut.on|peut-il|dispose-t-il)/iu,/(?:caract[eé]ristiques techniques|sp[eé]cifications techniques|r[eé]solution|m[eé]gapixels|port[eé]e (?:infrarouge|de vision nocturne)|distance focale|angle de vision|[eé]tanch[eé]it[eé]|alimentation|consommation [eé]lectrique|capacit[eé] de la batterie|autonomie|fr[eé]quence d.images|capacit[eé] de stockage|temp[eé]rature de fonctionnement|zoom optique)/iu],
+ ['pt',/(?:qual|quant[oa]s?|suporta|compat[ií]vel|tem|pode)/iu,/(?:especifica[cç][oõ]es t[eé]cnicas|resolu[cç][aã]o|megapixels|alcance (?:da vis[aã]o noturna|infravermelho)|dist[aâ]ncia focal|[aâ]ngulo de vis[aã]o|resist[eê]ncia [aà] [aá]gua|alimenta[cç][aã]o|consumo de energia|capacidade da bateria|dura[cç][aã]o da bateria|taxa de quadros|capacidade de armazenamento|temperatura de opera[cç][aã]o|zoom [oó]ptico)/iu],
+ ['ar',/(?:ما|كم|هل|يدعم|يمكن|ماذا)/u,/(?:المواصفات الفنية|الدقة|ميجابكسل|ميغابكسل|مدى الرؤية الليلية|البعد البؤري|زاوية الرؤية|مقاومة الماء|مصدر الطاقة|استهلاك الطاقة|سعة البطارية|عمر البطارية|معدل الإطارات|سعة التخزين|درجة حرارة التشغيل|التقريب البصري)/u],
+ ['bn',/(?:কত|কী|কি|সমর্থন করে|আছে|পারবে)/u,/(?:প্রযুক্তিগত তথ্য|স্পেসিফিকেশন|রেজোলিউশন|মেগাপিক্সেল|নাইট ভিশন|ফোকাল দৈর্ঘ্য|দেখার কোণ|ওয়াটারপ্রুফ|বিদ্যুৎ সরবরাহ|বিদ্যুৎ খরচ|ব্যাটারির ক্ষমতা|ব্যাটারি লাইফ|ফ্রেম রেট|স্টোরেজ ক্ষমতা|অপারেটিং তাপমাত্রা|অপটিক্যাল জুম)/u],
+ ['ne',/(?:कति|के हो|कस्तो|गर्छ|छ|सक्छ|हुन्छ)/u,/(?:प्राविधिक विवरण|स्पेसिफिकेसन|रिजोलुसन|रिजोल्युसन|मेगापिक्सेल|नाइट भिजन|फोकल लम्बाइ|हेर्ने कोण|वाटरप्रुफ|विद्युत् आपूर्ति|बिजुली खपत|ब्याट्री क्षमता|ब्याट्री आयु|फ्रेम दर|स्टोरेज क्षमता|सञ्चालन तापक्रम|अप्टिकल जुम)/u]
+];
+const sharedParameters=/(?:^|[^\p{L}\p{N}])(?:ONVIF|PoE|4G|Wi-?Fi|H\.?26[45]|IP6[5678]|RTSP|WDR)(?=$|[^\p{L}\p{N}])/iu;
+function technicalParameterRequest(raw,t,preferred){
+ // Do not intercept direct orders, quote requests, or a negated specification request.
+ if(/(?:\b(?:price|quote|quotation|buy|purchase|order|precio|devis|prix|pre[cç]o|harga|báo giá)\b|采购|订购|报价|询价|价格|多少钱|لا أريد|لا أحتاج|不需要|不要|无需|(?:^|\s)(?:no necesito|pas besoin de|não preciso de|tidak perlu|không cần)\s)/iu.test(t)||/\b(?:i|we)\s+(?:need|want|have)\b/iu.test(t)&&!/[?？؟]/u.test(raw))return null;
+ // Explicit sales language and unit counts take precedence even if a
+ // customer includes a technical question in the same purchase request.
+ if(/(?:\b(?:comprar|compra|acheter|achat|beli|membeli|pembelian|sebut harga|cotiza(?:ci[oó]n|r)|or[cç]amento|commander|pedido)\b|mua hàng|đặt hàng|muốn mua|nak beli|شراء|طلب شراء|عرض سعر|কিনতে চাই|ক্রয়|अर्डर|खरिद|किन्न चाहन्छु|(?:需要|想要|要买|购买).{0,40}\d+\s*(?:台|个|套))/iu.test(t))return null;
+ if(/(?:^|[^\p{L}\p{N}])\d+\s*(?:pcs?|pieces?|units?|nos|unidades?|pi[eè]ces?|unit|buah|c[aá]i|chi[eế]c|台|个|套|قطعة|قطع|টি|वटा)(?=$|[^\p{L}\p{N}])/iu.test(t)&&!/(?:how many|combien|cu[aá]nt[oa]s?|berapa|多少|几路|几台)/iu.test(t))return null;
+ const punct=/[?？؟¿]/u.test(raw);
+ const shared=sharedParameters.test(t);
+ const ordered=[...parameterQuestions].sort((a,b)=>Number(b[0]===preferred)-Number(a[0]===preferred));
+ // First prefer language-specific question words and features; only then
+ // fall back to punctuation or shared protocol acronyms.
+ const detected=ordered.find(([,question,feature])=>question.test(t)&&feature.test(t))||ordered.find(([,question])=>shared&&question.test(t))||ordered.find(([, ,feature])=>punct&&feature.test(t));
+ if(detected){const [lang]=detected;return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang,reply:followup[lang],handoff:true};}
+ return null;
+}
 function specialRequest(message,lang='en'){
- const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？!！.。]+$/u,'').trim();
+ const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
+ // A single request for both verified contact channels must not be
+ // mistaken for a product answer in an active purchase flow.
+ const channels=/^(?:(?:(?:what (?:is|are)|what's|can you|could you|please|may i|can i|could i) )?(?:(?:send|share|provide|give|get|have) (?:me )?)?(?:your |the |company |official )?(?:e-?mail(?: address| id)?\s*(?:and|&|,)\s*(?:your |official |company )?(?:website|web site)(?: (?:address|link))?|(?:website|web site)(?: (?:address|link))?\s*(?:and|&|,)\s*(?:your |company )?e-?mail(?: address| id)?)(?: please| pls)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方)?(?:邮箱(?:地址)?(?:和|及|、|与)官网(?:地址)?|官网(?:地址)?(?:和|及|、|与)邮箱(?:地址)?))$/iu;
+ if(channels.test(t))return {kind:'contact_details',intent:'Contact details',reply:/\p{Script=Han}/u.test(t)?'邮箱：'+facts.email+'\n官网：'+facts.website:'Email: '+facts.email+'\nWebsite: '+facts.website};
+ const multilingual=multilingualFAQ(t,lang);if(multilingual)return multilingual;
  if(requestsEmail(raw))return {kind:'email',intent:'Email',reply:facts.email};
- if(website.test(t))return {kind:'website',intent:'Website',reply:facts.website};
+ if(website.test(t)||/^(?:(?:what is|what's|please (?:send|share|provide)|(?:can|could) you (?:send|share|provide)) (?:me )?)?(?:your |company |official )*(?:website|web site) (?:address|link|url)(?: please| pls)?$/iu.test(t))return {kind:'website',intent:'Website',reply:facts.website};
  if(technical.test(t)&&!/微信/u.test(t))return {kind:'support_contact',intent:'Technical support contact',reply:'WhatsApp: '+facts.support};
  for(const [code,re] of headquartersLocation)if(re.test(t))return {kind:'headquarters',intent:'Headquarters',reply:headquarters[code]||headquarters.en};
  const explicit=explicitLocation(raw);
  if(explicit)return {kind:'location',intent:'Location',lang:explicit.lang,place:explicit.place};
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
+ if(partnerApplication(t))return null;
  const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;
+ const parameter=technicalParameterRequest(raw,t,lang);if(parameter)return parameter;
  const topic=topics.find(([,re])=>re.test(t));
  const partnerIntent=/\b(?:dealers?|dealerships?|distributors?|distribution partners?|resellers?|oem|odm|private label|custom(?:ization|isation| brand| logo)?)\b|代理|经销|分销|贴牌|代工|定制/iu.test(t);
  // Partner fees, eligibility and OEM/ODM pricing belong to their configured

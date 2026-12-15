@@ -103,7 +103,7 @@ function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCount
  }
  const clauses=norm(message).split(/[,，;；]+/u).filter(x=>x.trim());
  const thanks=isAcknowledgement(message)||clauses.length>1&&clauses.every(isAcknowledgement);
- const reply=clock>=state.expires?'':special&&!special.handoff&&['email','website','headquarters','support_contact'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
+ const reply=clock>=state.expires?'':special&&['email','website','headquarters','support_contact','contact_details','special_followup','technical_parameters'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
  return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
 }
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode=''}={}){
