@@ -268,3 +268,29 @@ test('cloud service status remains expanded and search controls have consistent 
  assert.match(css,/\.media-filter\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.ok(html.includes('id="notify-login-link"'));
 });
+
+test('recognition settings use two equal-width card rows, with no floating save column',()=>{
+ const html=read('index.html'),css=read('ui.css'),js=read('ui.js');
+ assert.equal((html.match(/class="settings-card recognition-section"/g)||[]).length,2);
+ assert.doesNotMatch(html,/class="recognition-footer"/);
+ assert.match(css,/#recognition-form\{grid-column:1\/-1;display:block/);
+ assert.match(css,/#recognition-form>\.recognition-grid\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.ok(html.includes('id="intent-recognition-priority"'));
+ assert.ok(js.includes('普通客户 · 明确需求回复'));
+ assert.ok(js.includes('广告客户 · 结束回复'));
+ assert.ok(js.includes('r.locales[lang]=quickDefaultLocale(r,lang)'));
+ assert.match(js,/progress\.max=reference\.limit/);
+ assert.ok(js.includes('本地提醒'));assert.ok(js.includes('免费参考'));
+});
+
+test('quick language restore retains translated sales, ad and support wording for every supported language',()=>{
+ const js=read('ui.js'),templates=require('../src/sales-templates.js'),{languages}=require('../src/localization.cjs');
+ const line=js.split('\n').find(s=>s.startsWith('function quickDefaultLocale('));
+ assert.ok(line);const restore=new Function('templateLocales','supportReplies','quickSalesReply',line+';return quickDefaultLocale;')(templates.templateLocales,templates.supportReplies,templates.quickSalesReply);
+ for(const lang of languages){
+  const sales=restore({intent:'Purchase',reply:'fallback'},lang);
+  assert.equal(sales.reply,templates.quickSalesReply(lang));assert.equal(sales.completion,templates.quickSalesReply(lang,true));assert.ok(sales.reply&&sales.completion);
+  const support=restore({intent:'Support',reply:'fallback'},lang);
+  assert.equal(support.reply,templates.supportReplies[lang]||'fallback');
+ }
+});

@@ -109,7 +109,7 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 
 .rule-editor-body .rule-advanced{min-width:0}.rule-editor-body .rule-advanced>summary{font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}.rule-editor-body .rule-advanced .rule-group{padding:8px 0}.flow-node select{min-width:0;max-width:100%}.step-heading button:disabled{cursor:not-allowed}
 
-.recognition-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--panel-gap);align-items:start}.recognition-section{min-width:0;padding:12px;border:1px solid var(--border);border-radius:8px}.recognition-section h4{margin:0;font-size:14px}.recognition-more{margin:0!important}.recognition-more button{margin-top:8px}.recognition-section [role=status]{overflow-wrap:anywhere;min-width:0;font-size:12px}.recognition-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;flex-wrap:wrap}.recognition-footer p{flex:1;min-width:160px}.recognition-footer button{white-space:nowrap}@media(max-width:760px){.recognition-grid{grid-template-columns:1fr}.recognition-section{padding:10px}}
+.recognition-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--panel-gap);align-items:start}.recognition-section{min-width:0;padding:12px;border:1px solid var(--border);border-radius:8px}.recognition-section h4{margin:0;font-size:14px}.recognition-more{margin:0!important}.recognition-more button{margin-top:8px}.recognition-section [role=status]{overflow-wrap:anywhere;min-width:0;font-size:12px}@media(max-width:760px){.recognition-grid{grid-template-columns:1fr}.recognition-section{padding:10px}}
 
 .brand-mark{display:block;object-fit:contain;background:transparent;flex:none}
 
@@ -223,7 +223,7 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 #preview-content .pdf-preview{display:block;width:100%;height:clamp(240px,68dvh,900px);border:1px solid var(--border);border-radius:6px;background:var(--subtle)}
 .pdf-preview-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;width:100%;padding:6px 0}
 /* Recognition settings: show only the selected provider and required credentials. */
-.recognition-section .stack{gap:8px}.recognition-section .recognition-toggles{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}.recognition-provider{display:flex;gap:6px}.recognition-provider button{flex:1;min-width:0;font-size:13px;padding:6px 10px}.recognition-provider button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--selected)}.recognition-model-note,.recognition-section p.muted{margin:0;font-size:12px;line-height:1.45}.recognition-bottom{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}.recognition-bottom details{flex:0 1 auto}.recognition-bottom details[open]{min-width:120px}.recognition-bottom summary{padding:6px 0}.recognition-status:empty{display:none}.recognition-footer{margin-top:8px}
+.recognition-section .stack{gap:8px}.recognition-section .recognition-toggles{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}.recognition-provider{display:flex;gap:6px}.recognition-provider button{flex:1;min-width:0;font-size:13px;padding:6px 10px}.recognition-provider button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--selected)}.recognition-model-note,.recognition-section p.muted{margin:0;font-size:12px;line-height:1.45}.recognition-status:empty{display:none}
 
 /* Shared search/select geometry; compact chat reply tools retain their own sizing. */
 :root{--filter-height:34px;--filter-font:13px}
@@ -247,3 +247,22 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 
 /* One bounded history page at a time; toolbar stays usable on narrow screens. */
 .history-toolbar{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;padding:3px 0}.history-toolbar form{display:flex;align-items:center;gap:4px;flex:1;min-width:130px;margin:0}.history-toolbar input{width:100%;min-width:70px;height:30px}.history-toolbar button{min-height:30px;font-size:12px;white-space:nowrap;padding:3px 7px}.history-toolbar #history-position{font-size:11px;color:var(--muted);white-space:nowrap}
+
+/* Recognition cards share the same outer grid, spacing, control widths and footer rhythm. */
+[data-settings-page=recognition]{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+#recognition-form{grid-column:1/-1;display:block;min-width:0;margin:0}
+#recognition-form>.recognition-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
+[data-settings-page=recognition] .settings-card:not(.cloud-health-card){display:flex;flex-direction:column;padding:14px;gap:8px;min-width:0}
+[data-settings-page=recognition] .settings-card:not(.cloud-health-card)>.stack{flex:1;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:8px}
+[data-settings-page=recognition] .settings-heading{margin:0}
+[data-settings-page=recognition] .settings-card .stack>label:not(.toggle){grid-column:1/-1;min-width:0}
+[data-settings-page=recognition] .settings-card .stack input:not([type=checkbox]):not([type=hidden]),[data-settings-page=recognition] .settings-card .stack select{width:100%;height:34px;min-height:34px}
+[data-settings-page=recognition] .settings-card p.muted{font-size:12px;line-height:1.45;margin:0;grid-column:1/-1}
+[data-settings-page=recognition] .settings-card .settings-actions{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+[data-settings-page=recognition] .settings-card button{min-height:34px}
+[data-settings-page=recognition] .settings-card button[type=submit]{margin-left:auto}
+[data-settings-page=recognition] .recognition-section>p[role=status]{margin-top:auto}
+.cloud-health-meter{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:10px}
+.cloud-health-meter progress{width:48px;height:6px;accent-color:var(--accent);vertical-align:middle}
+.cloud-health-meter[data-high=true] progress{accent-color:var(--danger)}
+@media(max-width:760px){[data-settings-page=recognition],#recognition-form>.recognition-grid{grid-template-columns:minmax(0,1fr)}}

@@ -6,7 +6,7 @@ const {classify}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages,{advertisement=false,semantic=null,clock=Date.now()}={}){
+function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now()}={}){
  rules=validateRules(rules);const matcher=compileRules(rules);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={};const result=[];
@@ -17,12 +17,13 @@ function simulate(rules,messages,{advertisement=false,semantic=null,clock=Date.n
   previousLanguage=language(message,previousLanguage);
   const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0};
   let route=routeIntent(matcher,message,options);
-  if(i===0&&semantic&&!advertisement&&(!route||['directory','fallback'].includes(route.reason?.kind))){
-   if(['technical','human'].includes(semantic.intent)){
+  const decision=matcher.decide(message,clock+i),safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
+  if(i===0&&semantic&&!advertisement&&(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)){
+   if(['technical','human'].includes(semantic.intent)&&!safeQuick){
     const intent=semantic.intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(previousLanguage);
     route={rule:{intent},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
    }else{
-    const candidate=routeIntent(matcher,message,{...options,semanticIntent:semantic.intent});
+    const candidate=routeIntent(matcher,message,{...options,semanticIntent:semantic.intent,preferSemantic});
     if(candidate?.reason?.kind==='cloud_intent')route=candidate;
    }
   }
@@ -36,12 +37,13 @@ function simulate(rules,messages,{advertisement=false,semantic=null,clock=Date.n
 }
 async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now()}={}){
  const turns=simulate(rules,[message],{clock}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
- const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind))&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&!decision.match&&!decision.candidates.length;
+ const preferSemantic=settings?.priority==='ai',safeQuick=preferSemantic&&(local.reason?.kind==='match'&&matcher.find(decision.match?.id)?.receptionMode==='quick'&&matcher.find(decision.match?.id)?.mode==='contains'||local.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
+ const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind)||safeQuick)&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&(safeQuick||!decision.match&&!decision.candidates.length);
  if(!eligible)return {turn:local,semanticState:'local'};
  if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
  const semantic=await classify(settings,message,fetchImpl,{cloudGuard});
  if(!semantic)return {turn:local,semanticState:'unresolved'};
- const [turn]=simulate(rules,[message],{semantic,clock});
+ const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock});
  return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
 }
 function createUtilities(db,now=Date.now){

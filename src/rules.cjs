@@ -107,14 +107,16 @@ function compileRules(rules=[]){
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
+ // If all recognized terms of an intent were explicitly negated, neither AI nor a strong-request shortcut may resurrect it.
+ function denied(terms,input){const specs=terms.flatMap(t=>[t,...t.aliases]);return specs.some(t=>phrasePresent(input,t,false))&&!specs.some(t=>phrasePresent(input,t));}
  function quickFor(role,message,clock=Date.now()){
   const input={raw:normalize(message),words:' '+lexical(message)+' '},name={purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog'}[role];
-  const candidates=entries.filter(({rule,exclusions})=>rule.receptionMode==='quick'&&rule.mode==='contains'&&rule.intent===name&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)));
+  const candidates=entries.filter(({rule,exclusions,terms})=>!denied(terms,input)&&rule.receptionMode==='quick'&&rule.mode==='contains'&&rule.intent===name&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)));
   return candidates.length===1||candidates.length>1&&candidates[0].rule.priority>candidates[1].rule.priority?candidates[0].rule:null;
  }
  function semanticFor(role,message,clock=Date.now()){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
-  const candidates=entries.filter(({rule,exclusions})=>rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):role==='oem'?['oem/odm','oem','odm','定制','贴牌','oem/odm 定制'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
+  const candidates=entries.filter(({rule,exclusions,terms})=>!denied(terms,input)&&rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):role==='oem'?['oem/odm','oem','odm','定制','贴牌','oem/odm 定制'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
   if(!candidates.length)return null;
   // Never guess between two administrator-defined rules of equal priority.
   if(candidates.length>1&&candidates[0].rule.priority===candidates[1].rule.priority)return null;

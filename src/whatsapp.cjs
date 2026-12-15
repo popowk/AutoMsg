@@ -649,7 +649,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         let route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         // Never override a matched rule, active collection, ad choice,
         // post-attachment follow-up, or a manually paused contact.
-        const intentConfig=getIntentRecognition(),ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind))&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&!rules.decide(m.body,now()).match&&!rules.decide(m.body,now()).candidates.length;
+        const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai',localDecision=rules.decide(m.body,now());
+        const safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&localDecision.candidates.length&&localDecision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
+        const ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&(safeQuick||!localDecision.match&&!localDecision.candidates.length);
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
@@ -660,11 +662,11 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           })();
           if(cloud.config===intentConfig&&cloud.rules===rules&&cloud.result){
             const {intent}=cloud.result;
-            if(intent==='human'||intent==='technical'){
+            if((intent==='human'||intent==='technical')&&!safeQuick){
               const name=intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(lang),rule={intent:name};
               route={rule,match:{intent:name,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
             }else{
-              const candidate=routeIntent(rules,m.body,{...options,semanticIntent:intent});
+              const candidate=routeIntent(rules,m.body,{...options,semanticIntent:intent,preferSemantic});
               if(candidate?.reason?.kind==='cloud_intent')route=candidate;
             }
           }

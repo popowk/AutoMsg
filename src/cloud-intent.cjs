@@ -11,6 +11,7 @@ const SAMPLES={
  human:['I need help with a broken camera, payment, delivery, a local dealer or other request','售后维修、付款、运费或找当地代理商','Necesito ayuda con la instalación, el pago o un distribuidor local','Je cherche un revendeur local ou une assistance après-vente','স্থানীয় ডিলার বা মেরামতের সাহায্য চাই','स्थानीय वितरक वा मर्मत सहायता चाहिन्छ','Perlu bantuan penghantaran atau pembaikan','Butuh bantuan pembayaran atau perbaikan','Cần hỗ trợ bảo hành hoặc giao hàng','Preciso de assistência ou entrega','أحتاج مساعدة في الشحن أو الصيانة',"मेरा कैमरा खराब है, मरम्मत में मदद चाहिए","میرا کیمرا خراب ہے، مرمت میں مدد چاہیے"],
  oem:["Can you manufacture CCTV products under our own brand and packaging?","我们想定制自己的品牌标识和包装","¿Pueden fabricar cámaras con nuestra propia marca?","Pouvez-vous fabriquer des caméras sous notre propre marque ?","আমাদের নিজস্ব ব্র্যান্ডে ক্যামেরা তৈরি করা যাবে কি?","हाम्रो आफ्नै ब्रान्डमा क्यामेरा बनाउन मिल्छ?","Boleh buat kamera dengan jenama kami sendiri?","Bisakah memproduksi kamera dengan merek kami sendiri?","Có thể sản xuất camera mang thương hiệu riêng của chúng tôi không?","Podem fabricar câmeras com nossa própria marca?","هل يمكن تصنيع كاميرات بعلامتنا التجارية الخاصة؟","क्या आप हमारे ब्रांड के नाम से कैमरे बना सकते हैं?","کیا آپ ہمارے اپنے برانڈ کے نام سے کیمرے بنا سکتے ہیں؟"]
 };
+SAMPLES.support=['I forgot the administrator password for my recorder','忘记录像机密码，需要找回','Olvidé la contraseña del grabador','J’ai oublié le mot de passe du NVR','আমি রেকর্ডারের পাসওয়ার্ড ভুলে গেছি','मैले रेकर्डरको पासवर्ड बिर्सें','Saya terlupa kata laluan perakam','Saya lupa kata sandi perekam','Tôi quên mật khẩu đầu ghi','Esqueci a senha do gravador','نسيت كلمة مرور جهاز التسجيل','मैं रिकॉर्डर का पासवर्ड भूल गया','میں ریکارڈر کا پاس ورڈ بھول گیا'];
 const entries=Object.entries(SAMPLES).flatMap(([intent,samples])=>samples.map(text=>({intent,text})));
 function validateIntent(input,previous={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('意向识别配置无效');
@@ -18,9 +19,9 @@ function validateIntent(input,previous={}){
  const key=input.clearKey===true?'':String(input.key||previous.key||'').trim();
  if(key.length>8192||/[\r\n]/.test(key))throw Error('模型或密钥无效');
  const enabled=input.enabled===true;if(enabled&&!key)throw Error('启用前请填写识别接口及模型');
- return {enabled,key};
+ return {enabled,key,...(input.priority!==undefined||previous.priority!==undefined?{priority:(input.priority??previous.priority)==='local'?'local':'ai'}:{})};
 }
-function publicIntent(s){return {enabled:s?.enabled===true,hasKey:!!s?.key,model:MODEL};}
+function publicIntent(s){return {enabled:s?.enabled===true,hasKey:!!s?.key,model:MODEL,...(s?.priority?{priority:s.priority}:{})};}
 function redact(text){
  return String(text??'').normalize('NFKC').trim().slice(0,1000)
  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email]')
