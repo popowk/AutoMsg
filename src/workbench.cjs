@@ -23,6 +23,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE outgoing ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
  db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
+ if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='remote_id'))db.exec("ALTER TABLE messages ADD COLUMN remote_id TEXT NOT NULL DEFAULT ''");
  db.exec("CREATE TABLE IF NOT EXISTS outbound_receipts(phone TEXT NOT NULL,remote_id TEXT NOT NULL,level INTEGER NOT NULL,PRIMARY KEY(phone,remote_id))");
  const receiptSql=table=>"COALESCE((SELECT r.level FROM outbound_receipts r WHERE r.phone="+table+".phone AND r.remote_id="+table+".remote_id),0) AS receipt_level";
  let active=0,compactSql;
