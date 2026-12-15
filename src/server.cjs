@@ -345,7 +345,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         // Public reference allocations only: local usage does not include other apps or provider billing/reset boundaries.
         if(config.speech?.model==='@cf/openai/whisper-large-v3-turbo'&&/^https:\/\/api\.cloudflare\.com\//i.test(config.speech?.url||''))speech.reference={period:'day',field:'audioMs',limit:Math.floor(10000/46.63*60000),label:'Cloudflare 免费参考（日共享 10,000 Neurons）',estimated:true};
         translation.reference={period:'month',field:'characters',limit:2000000,label:'Azure F0 免费参考（月 200 万字符）',estimated:true};
-        intent.reference={period:'day',field:'requests',limit:1000,label:'本地每日请求提醒线（非硅基流动额度）',estimated:true};
+        intent.reference={period:'day',field:'requests',limit:intent.budget.limit,label:'本地每日请求预算（非硅基流动额度）',estimated:true};
         return ok({speech,translation,intent});
       }
       if(method==='GET'&&route==='/api/translation')return ok(publicTranslation(config.translation));
