@@ -69,8 +69,12 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
   const putReceipt=statement(db,"INSERT INTO outbound_receipts(phone,remote_id,level) VALUES(?,?,?) ON CONFLICT(phone,remote_id) DO UPDATE SET level=excluded.level WHERE excluded.level>outbound_receipts.level");
   function recordReceipt(phone,id,level){
-    if(closed||typeof id!=='string'||!id||id.length>256||![1,2].includes(level)||!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))return false;
-    const changed=putReceipt.run(phone,id,level).changes;if(changed)onChange();return !!changed;
+    if(closed||!(digits(phone)||lid(phone))||typeof id!=='string'||!id||id.length>256||![1,2].includes(level))return false;
+    const canonical=digits(phone)||digits(statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone)?.phone_number);
+    const related=statement(db,"SELECT phone FROM contacts WHERE phone=? OR (?<>'' AND (phone=? OR phone_number=?))").all(phone,canonical,canonical,canonical);
+    if(!related.length)return false;
+    let changed=0;for(const row of related)changed+=Number(putReceipt.run(row.phone,id,level).changes);
+    if(changed)onChange();return !!changed;
   }
   function classifyCustomer(phone,intent,manual=true){
     if(closed||getSettings()?.archived)throw Error('账号不可修改');
