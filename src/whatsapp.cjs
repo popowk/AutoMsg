@@ -5,7 +5,7 @@ const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {delayMs}=require('./reply-delay.cjs');
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
-const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting,postAttachmentState}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification}=require('./notifications.cjs');
@@ -625,7 +625,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         let route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         // Never override a matched rule, active collection, ad choice,
         // post-attachment follow-up, or a manually paused contact.
-        const intentConfig=getIntentRecognition(),ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind))&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!/^\s*(?:thanks|thank you|okay|ok|merci|gracias|obrigad[oa]|谢谢|好的)[!?.。！\s]*$/iu.test(m.body)&&!rules.decide(m.body,now()).match&&!rules.decide(m.body,now()).candidates.length;
+        const intentConfig=getIntentRecognition(),ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind))&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&!rules.decide(m.body,now()).match&&!rules.decide(m.body,now()).candidates.length;
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
