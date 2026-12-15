@@ -72,6 +72,19 @@ SUPERSEDED = {
     78: ("33c5665c6c91ac1de2e1370588b8e5be76ebd3d4", (81,)),
     114: ("051b12a89810e610330a72f1f5afde24a6308a33", (116,)),
     115: ("4395599d90df1993bee59e75fd15a0f70abf6a18", (116,)),
+    # Reviewed replacement PRs: keep the old branch if its tip has moved,
+    # the replacement is not merged, or another PR still uses it.
+    142: ("648ffb703aa4255a6810c44dc912460e6cfba1c6", (141,)),
+    169: ("ad9be621e5ad4f63f2fc6e72ee3fef6b91311f95", (184,)),
+    170: ("7cb92d382ebc5094546e17b0010de742a4f16d31", (172,)),
+    171: ("763641600d7af7217c2dc08f37894a0899e38144", (172,)),
+    176: ("29a38e2613d8904041e0c817cef38a3fe3bf8f84", (179,)),
+    183: ("7c3975d0609bba23e84ebddf31a1a52c92e21e2d", (184,)),
+    187: ("4ea3a91849367b2e99085b070f5bb22f53bbaaa1", (191,)),
+    189: ("e76c201357c8b03a136545f1a0820f0e03a8df34", (193,)),
+    190: ("124e61080ed4ae0fe647f0138a0df655907f018c", (193,)),
+    200: ("ffb47cfa645544c74fa8a28c22a48e8c35a98004", (201,)),
+    202: ("9f706c874d57376cc40a25701d7884cc9be1f56c", (209,)),
 }
 
 # Each reviewed branch was advanced by exactly one commit after its
@@ -84,6 +97,12 @@ REVIEWED_ADVANCED = {
     16: ("2eecbb90cfa421ae4a16df61714083305ded222f", "654699f5c811249de7b5b1781759c37aa3e368de", (19,)),
     17: ("532649d2e25651dddb5c68bc68ef9ad6403b6799", "4c5a8117849a980126989a2b246fe52b25e7cba9", (19,)),
     18: ("b22e5135a81fc37d8fb184cc044255a8ac4c153f", "77f09a763564d50318e5fff30fac94ce391e26fd", (19,)),
+}
+
+# A reviewed staging alias has exactly the same tip as its merged PR.
+# The alias itself need not have a PR; never prune an arbitrary unmerged branch.
+MERGED_ALIASES = {
+    "automsg/history-cursor-integration": ("cf3d13551a29df6aa96901aaf1457b12f300a9a8", 209),
 }
 
 def main():
@@ -144,6 +163,12 @@ def removable_branch(branch, merged, opened):
         return (p.get("state") == "closed" and bool(p.get("merged_at"))
                 and base.get("ref") == "main" and (base.get("repo") or {}).get("full_name") == REPO
                 and (p.get("head", {}).get("repo") or {}).get("full_name") == REPO)
+    alias = MERGED_ALIASES.get(name)
+    if alias:
+        reviewed_sha, number = alias
+        p = by_number.get(number, {})
+        if sha == reviewed_sha and verified(number) and (p.get("head") or {}).get("sha") == sha:
+            return True
     for number, (original, tip, replacements) in REVIEWED_ADVANCED.items():
         old = by_number.get(number, {})
         if (sha == tip and same_head(old, name) and verified(number)
