@@ -113,3 +113,30 @@ test('simulation uses the same phone-country attribution as live reception witho
  }
  assert.throws(()=>simulate([],[message],{phone:'bad'}),/模拟号码/);
 });
+
+
+test('log trimming retains newest IDs and secondary webhook errors are independently recorded',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createUtilities}=require('../src/reception-tools.cjs'),db=new DatabaseSync(':memory:');
+ const clock=Date.now();
+ try{
+  db.exec("CREATE TABLE messages(id TEXT PRIMARY KEY,received INTEGER,state TEXT,error TEXT); CREATE TABLE outgoing(id TEXT PRIMARY KEY,created INTEGER,state TEXT,error TEXT); CREATE TABLE notifications(message_id TEXT PRIMARY KEY,state TEXT,error TEXT); CREATE TABLE notifications_secondary(message_id TEXT PRIMARY KEY,state TEXT,error TEXT)");
+  db.prepare("INSERT INTO messages VALUES('m',?,'sent','')").run(clock);
+  db.exec("INSERT INTO notifications_secondary VALUES('m','failed','HTTP 503')");
+  const u=createUtilities(db,()=>clock);
+  assert.equal(u.logs().filter(r=>r.source==='webhook_secondary').length,1);
+  createUtilities(db,()=>clock);
+  assert.equal(u.logs().filter(r=>r.source==='webhook_secondary').length,1);
+  db.exec("UPDATE notifications_secondary SET state='pending'; UPDATE notifications_secondary SET state='interrupted'");
+  assert.equal(u.logs().filter(r=>r.source==='webhook_secondary').length,2);
+  db.exec("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2050) INSERT INTO intent_corrections(id,time,predicted,corrected,source,language) SELECT i*2,0,'a','b','local','en' FROM seq");
+  u.recordCorrection('New','Corrected',{kind:'match'});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM intent_corrections').get().n,2000);
+  assert.equal(u.corrections().rows[0].predicted,'New');
+  db.exec("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10020) INSERT INTO task_log(id,event_id,stage,time,duration_ms,state) SELECT i*2,'m','intent',0,0,'sent' FROM seq");
+  for(let i=0;i<100;i++)u.task('new','intent',performance.now(),'sent');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM task_log').get().n,10000);
+  u.clean(true);
+  assert.equal(u.logs().length,0);assert.equal(u.tasks().length,0);assert.equal(u.corrections().rows.length,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM messages').get().n,1);
+ }finally{db.close();}
+});

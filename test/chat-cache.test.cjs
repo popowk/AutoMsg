@@ -86,3 +86,30 @@ test('avatar queue handles more than twelve visible customers with bounded paral
  const photos=await Promise.all(phones.map(p=>s.customerAvatar(p)));assert.equal(photos.length,20);assert.equal(count,20);assert.ok(peak>1&&peak<=3);
  }finally{s?.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('oversized cache entries cannot evict useful media and atomic writes preserve bytes',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-oversize-'));
+ try{
+  const cache=createChatCache(root,{limit:180}),asset={data:Buffer.from('existing'),mime:'audio/ogg',name:'voice.ogg'};
+  assert.equal(cache.put('media','keep',asset),true);
+  assert.equal(cache.put('media','too-big',{...asset,data:Buffer.alloc(500)}),false);
+  assert.equal(cache.put('media','keep',{...asset,data:Buffer.alloc(500)}),false);
+  assert.deepEqual(cache.get('media','keep'),asset);
+  assert.equal(cache.get('media','too-big'),null);
+  assert.equal(fs.readdirSync(root).length,1);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('cache reconciliation removes only stale atomic-write temporary files',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-cache-orphan-')),clock=Date.now();
+ try{
+  const old='a'.repeat(64)+'.cache.'+'b'.repeat(12)+'.tmp',recent='c'.repeat(64)+'.cache.'+'d'.repeat(12)+'.tmp',unrelated='keep.tmp';
+  for(const name of [old,recent,unrelated])fs.writeFileSync(path.join(root,name),'data');
+  fs.utimesSync(path.join(root,old),new Date(clock-7200000),new Date(clock-7200000));
+  fs.utimesSync(path.join(root,unrelated),new Date(clock-7200000),new Date(clock-7200000));
+  const cache=createChatCache(root,{now:()=>clock});assert.equal(cache.put('media','m',{data:Buffer.from('image'),mime:'image/png',name:'test'}),true);
+  assert.equal(fs.existsSync(path.join(root,old)),false);
+  assert.equal(fs.existsSync(path.join(root,recent)),true);
+  assert.equal(fs.existsSync(path.join(root,unrelated)),true);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
