@@ -83,7 +83,7 @@ test('configuration workspaces mark unsaved settings and guard refresh and dupli
 
 test('account switches protect local form edits and disable stale workspaces after failed loads',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
- for(const id of ['account-load-error','retry-account-load','stats-account-label','media-kind-filter','profile-save-state'])assert.ok(html.includes('id="'+id+'"'),id);
+ for(const id of ['account-load-error','retry-account-load','stats-account-label','media-kind-filter'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(js,/!accountLoadFailed&&hasAccountUnsavedWork\(\)&&!confirm/);
  assert.match(js,/\$\('dashboard'\)\.inert=accountLoadFailed/);
  assert.match(js,/if\(!isCurrent\(current\)\|\|phone!==selectedCustomer\)return;profileDirty=false/);
@@ -91,13 +91,13 @@ test('account switches protect local form edits and disable stale workspaces aft
  assert.match(css,/\.account-load-error:not\(\[hidden\]\)\+#dashboard\{display:none\}/);
 });
 
-test('customer detail exposes recorded intent evidence and collected answers using safe text rendering',()=>{
+test('conversation omits customer profile panel and explains suppressed replies while retaining intent evidence',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
- assert.match(html,/id="collected-fields"[^>]*hidden/);
- assert.match(js,/renderCollectedFields\(data\.customer\)/);
- assert.match(js,/element\('dt',field\.field\),element\('dd',field\.value\)/);
- assert.match(js,/conversationDecision\(m\.decision_trace\)/);
- assert.match(css,/\.decision-trace\{/);
+ for(const id of ['profile-panel','profile-form','profile-note','profile-save-state','collected-fields']){assert.ok(!html.includes('id="'+id+'"'),id);assert.ok(!js.includes("'"+id+"'"),id);}
+ assert.ok(!js.includes('profileDirty'));assert.ok(js.includes('hasReplyDraft()'));
+ assert.ok(js.includes('conversationDecision(m.decision_trace)'));
+ assert.ok(js.includes("m.state==='paused'"));assert.ok(js.includes("m.reply&&m.state!=='paused'"));
+ assert.match(css,/\\.decision-trace\\{/);
 });
 
 test('compact shared page spacing retains safety notices and usable controls',()=>{
