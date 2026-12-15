@@ -307,3 +307,41 @@ test('Bangladesh caller and verified LID phone mapping pass Bengali to the confi
   assert.deepEqual(await s.retranscribeVoice(bd,'bd-voice','en'),{ok:true});await settle(s);assert.equal(hints.at(-1),'en');assert.equal(calls.replies.length,replies);
  }finally{s.close();}
 });
+
+const cfSpeech={...cfg,url:'https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/run/@cf/openai/whisper-large-v3-turbo',model:'@cf/openai/whisper-large-v3-turbo',language:'auto'};
+const cfTranscript=(text,language,confidence)=>Response.json({success:true,result:{text,transcription_info:{language,language_probability:confidence,duration:3}}});
+test('low country-hint language confidence permits one same-provider automatic comparison, selecting a materially stronger result',async()=>{
+ const {transcribeWithLanguageRecovery}=require('../src/speech.cjs');const hints=[],usage=[];let metadata;
+ const value=await transcribeWithLanguageRecovery(cfSpeech,audio,async(url,opts)=>{
+  assert.equal(url,cfSpeech.url);assert.equal(opts.headers.Authorization,'Bearer test-key');
+  hints.push(JSON.parse(opts.body).language||'auto');
+  return hints.length===1?cfTranscript('first','bn',0.40):cfTranscript('corrected','en',0.95);
+ },{region:'BD',recordUsage:d=>usage.push(d),onMetadata:m=>metadata=m});
+ assert.equal(value,'corrected');assert.deepEqual(hints,['bn','auto']);assert.deepEqual(metadata,{language:'en',confidence:0.95});
+ assert.equal(usage.reduce((n,d)=>n+(d.requests||0),0),2);
+});
+test('language comparison preserves explicit choices, unknown confidence, opt-out, failed or weaker alternatives',async()=>{
+ const {transcribeWithLanguageRecovery}=require('../src/speech.cjs');
+ for(const scenario of [
+  {settings:{...cfSpeech,language:'bn'},region:'BD',first:cfTranscript('first','bn',0.3),count:1},
+  {region:'BD',languageOverride:'ne',first:cfTranscript('first','ne',0.3),count:1},
+  {region:'IN',first:cfTranscript('first','hi',0.3),count:1},
+  {region:'BD',first:cfTranscript('first','bn',undefined),count:1},
+  {region:'BD',first:cfTranscript('first','bn',0.92),count:1},
+  {region:'BD',first:cfTranscript('STOP','bn',0.3),count:1,expected:'STOP'},
+  {region:'BD',first:cfTranscript('first','bn',0.3),second:cfTranscript('weaker','en',0.55),count:2},
+  {region:'BD',first:cfTranscript('first','bn',0.3),second:new Response('',{status:503}),count:2},
+ ]){
+  let n=0,metadata;const {settings=cfSpeech,region,languageOverride,first,second,count,expected='first'}=scenario;
+  const value=await transcribeWithLanguageRecovery(settings,audio,async()=>++n===1?first:second,{region,languageOverride,onMetadata:m=>metadata=m});
+  assert.equal(n,count);assert.equal(value,expected);assert.ok(metadata);
+ }
+});
+test('transport recovery consumes the two-upload budget; configuration changes suppress optional language comparison',async()=>{
+ const {transcribeWithLanguageRecovery}=require('../src/speech.cjs');let n=0;
+ const text=await transcribeWithLanguageRecovery(cfSpeech,audio,async()=>++n===1?new Response('',{status:503}):cfTranscript('first','bn',0.3),{region:'BD',sleep:async()=>{}});
+ assert.equal(text,'first');assert.equal(n,2);
+ let allowed=true;n=0;
+ const original=await transcribeWithLanguageRecovery(cfSpeech,audio,async()=>{n++;allowed=false;return cfTranscript('first','bn',0.3);},{region:'BD',allowed:()=>allowed});
+ assert.equal(original,'first');assert.equal(n,1);
+});

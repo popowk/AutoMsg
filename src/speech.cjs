@@ -48,7 +48,7 @@ function videoAsset(raw){
  return null;
 }
 function speechAsset(raw,settings){return audioAsset(raw)||(settings?.video===true?videoAsset(raw):null);}
-async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false,recordUsage=()=>{},onMetadata=()=>{}}={}){
+async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=false,recordUsage=()=>{},onMetadata=()=>{},timeoutMs=45000}={}){
  const s=validateSpeech(settings);
  if(!s.enabled||!asset?.data?.length||asset.data.length>MAX_AUDIO)throw Error('语音识别不可用或附件超限');
  const mime=String(asset.mime||'').split(';')[0].toLowerCase();
@@ -58,7 +58,7 @@ async function transcribe(settings,asset,fetchImpl=globalThis.fetch,{allowEmpty=
  if(cloudflare){headers['Content-Type']='application/json';body=JSON.stringify({audio:Buffer.from(asset.data).toString('base64'),task:'transcribe',vad_filter:true,condition_on_previous_text:false,...(language?{language}:{}),initial_prompt:'JOVISION CCTV security cameras, NVR, DVR, XVR recorder, IP camera, solar camera, 4G camera, Wi-Fi camera, ONVIF, H.265, product model numbers.'});}
  else{body=new FormData();body.append('model',s.model);body.append('file',new Blob([asset.data],{type:mime}),(mime==='video/mp4'?'video.':'voice.')+ext);body.append('response_format','json');if(language)body.append('language',language);}
  recordUsage({requests:1});
- let res;try{res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(45000)});}catch{const error=Error('语音识别服务暂不可用');error.transient=true;throw error;}
+ let res;try{res=await fetchImpl(s.url,{method:'POST',body,headers,redirect:'error',signal:AbortSignal.timeout(timeoutMs)});}catch{const error=Error('语音识别服务暂不可用');error.transient=true;throw error;}
  if(!res.ok||!res.body||Number(res.headers?.get('content-length'))>MAX_RESPONSE){
   await discardBody(res);
   const error=Error('语音识别服务请求失败');
@@ -91,6 +91,32 @@ async function transcribeWithRecovery(settings,asset,fetchImpl,{allowed=()=>true
   return transcribe(settings,asset,fetchImpl,{recordUsage,onMetadata});
  }
 }
+// A country-derived hint is provisional. Compare with automatic language detection
+// only when the provider reports weak language confidence. This is NOT word accuracy.
+// At most two uploads total, on the same configured endpoint, within the existing slot.
+// Explicit language choices, missing confidence and non-Cloudflare providers never retry here.
+async function transcribeWithLanguageRecovery(settings,asset,fetchImpl,{region='',languageOverride='',allowed=()=>true,recordUsage=()=>{},onMetadata=()=>{},sleep}={}){
+ const hint=voiceLanguage(settings,region,languageOverride);
+ const firstSettings={...settings,language:hint};
+ let requests=0,first={language:'',confidence:null};
+ const usage=delta=>{requests+=delta.requests||0;recordUsage(delta);};
+ const text=await transcribeWithRecovery(firstSettings,asset,fetchImpl,{allowed,recordUsage:usage,onMetadata:value=>{first=value;},...(sleep?{sleep}:{})});
+ let selected=text,metadata=first;
+ const provisional=!languageOverride&&(!settings.language||settings.language==='auto')&&hint!=='auto';
+ // Preserve an explicit opt-out rather than letting a second hypothesis hide it.
+ const stop=/^(?:stop|unsubscribe|退订|取消订阅)$/iu.test(text.trim());
+ if(provisional&&cloudflareSpeechUrl(settings.url)&&requests===1&&!stop&&typeof first.confidence==='number'&&first.confidence<0.65&&allowed()){
+  let second={language:'',confidence:null};
+  try{
+   const alternative=await transcribe({...firstSettings,language:'auto'},asset,fetchImpl,{recordUsage:usage,onMetadata:value=>{second=value;},timeoutMs:12000});
+   if(allowed()&&typeof second.confidence==='number'&&second.confidence>=0.85&&second.confidence-first.confidence>=0.15){
+    selected=alternative;metadata=second;
+   }
+  }catch{ /* Keep the completed first result; optional recovery must not lose it. */ }
+ }
+ onMetadata(metadata);
+ return selected;
+}
 // A synthetic one-second PCM WAV tests the configured model without using customer data.
 function testAudio(){
  const rate=16000,size=rate*2,data=Buffer.alloc(44+size);
@@ -101,4 +127,4 @@ async function testSpeech(settings,fetchImpl=globalThis.fetch,{recordUsage=()=>{
  const start=Date.now();await withSpeechSlot(()=>transcribe({...settings,enabled:true},testAudio(),fetchImpl,{allowEmpty:true,recordUsage}));
  return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={voiceLanguage,validateSpeech,publicSpeech,audioAsset,videoAsset,speechAsset,transcribe,transcribeWithRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
+module.exports={voiceLanguage,validateSpeech,publicSpeech,audioAsset,videoAsset,speechAsset,transcribe,transcribeWithRecovery,transcribeWithLanguageRecovery,testSpeech,createSpeechLimiter,withSpeechSlot};
