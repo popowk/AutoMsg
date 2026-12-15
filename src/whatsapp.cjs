@@ -674,7 +674,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // successful-delivery claim. Never include raw attachment locators.
         const reason=route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
-          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120)};
+          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(reason.quick?{quick:true}:{})};
           if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
@@ -702,7 +702,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(post||plan.state)saveFlow.run(m.phone,JSON.stringify(post||plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
-          if(rule.steps?.length||switching)saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
+          if(rule.steps?.length||switching||rule.receptionMode==='quick')saveLead.run(m.phone,rule.level||'normal',JSON.stringify(plan.fields),plan.done?1:0);
           else statement(db,"INSERT INTO leads(phone,level) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level").run(m.phone,rule.level||'normal');
           if(plan.done&&rule.steps?.some(step=>step.reuseKnown===true)){
             const remembered=JSON.stringify(rememberKnown(rule,plan,c.known_customer,now()));
@@ -710,9 +710,11 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           }
           if(post)armHandoff();else if(plan.handoff)pauseContact.run(1,m.phone,delivered?'flow_complete':'delivery_failed');
         };
-        const asset=plan.mediaId?media.get(plan.mediaId):null;
-        if(plan.mediaId)saveReplyMedia.run(plan.mediaId,m.id);
-        if(plan.mediaId&&!asset){if(plan.handoff)commitPlan(false);pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
+        let asset=plan.mediaId?media.get(plan.mediaId):null;
+        const quickPdfWarning=rule.receptionMode==='quick'&&rule.intent!=='Support'&&plan.mediaId&&asset?.mime!=='application/pdf'?'产品 PDF 不存在或类型不符，仅发送话术，请重新关联 PDF':'';
+        if(quickPdfWarning){asset=null;utilities.task(m.id,'delivery',performance.now(),'skipped','pdf_missing');}
+        if(plan.mediaId&&!quickPdfWarning)saveReplyMedia.run(plan.mediaId,m.id);
+        if(plan.mediaId&&!asset&&!quickPdfWarning){if(plan.handoff)commitPlan(false);pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);set('failed',rule.intent,'[附件未发送]','','素材不存在，请重新关联产品目录');return;}
         const text=renderReply(plan.reply,{name:c.name,phone:m.phone,fields:plan.fields}).slice(0,asset?1024:4096);
         const reply=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
         if(!reply.trim()){commitPlan();set(plan.done?'completed':'unmatched',rule.intent);return;}
@@ -732,7 +734,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(id)commitPlan();
           else if(plan.handoff)commitPlan(false);
           else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
-          set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':'');
+          set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':quickPdfWarning);
         }catch{utilities.task(m.id,'delivery',started,'uncertain',asset?'attachment':'text');if(plan.handoff)commitPlan(false);else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }

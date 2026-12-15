@@ -192,7 +192,7 @@ test('catalogue configuration reuses account-local PDF attachments and chat imag
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
  assert.match(html,/id="catalogue-config"/);assert.match(html,/id="catalogue-media"/);
  assert.match(js,/r\.completionMediaId=id;else\{r\.mediaId=id/);
- assert.match(js,/fillMedia\(select,r\.steps/);assert.doesNotMatch(html,/id="support-template"/);assert.match(html,/配置附件/);
+ assert.match(js,/fillMedia\(select,r\.receptionMode==='quick'\?r\.completionMediaId\|\|r\.mediaId/);assert.match(js,/pdfOnly\?mediaItems\.filter\(m=>m\.mime==='application\/pdf'\)/);assert.doesNotMatch(html,/id="support-template"/);assert.match(html,/配置附件/);
  assert.match(js,/isCurrent\(catalogueScope\)/);assert.match(js,/附件配置已保存并生效/);assert.match(js,/选择附件补发/);
  assert.match(js,/media\.tabIndex=0/);assert.match(js,/previewFile\(url,a\.name/);
  assert.match(js,/previous\?\.contactKey===key/);

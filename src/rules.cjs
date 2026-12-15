@@ -30,8 +30,8 @@ const groups=[
 const aliasByTerm=new Map(groups.flatMap(group=>group.map(term=>[normalize(term),group.map(normalize)])));
 const lexical=s=>normalize(s).replace(/[‘’]/g,"'").replace(/[^\p{L}\p{M}\p{N}']+/gu,' ').trim();
 const wordTerm=s=>/^[\p{L}\p{M}\p{N}'’]+(?:\s+[\p{L}\p{M}\p{N}'’]+)*$/u.test(s)&&!/\p{Script=Han}/u.test(s);
-const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:a|an)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
-const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑)\s*$/;
+const negativePrefix=/(?:^|[^\p{L}\p{N}])(?:no need(?: for)?|not interested(?: in)?|not looking for|not asking(?: about| for)?|not (?:buying|purchasing|ordering|a|an)|(?:do not|don't|dont|not|never)|(?:do not|don't|dont) (?:need|want)(?: to)?|(?:no quiero|no necesito)|(?:pas besoin de|ne veux pas)|(?:não preciso de|não quero|nao preciso de|nao quero)|(?:tidak perlu|tidak mahu|tidak mau|tak perlu|tak mahu|tidak ingin)|(?:không cần|không muốn)|(?:لا أحتاج|لا أريد))\s*(?:(?:a|an|the|any|more|your)\s+)?$/u;
+const chineseNegative=/(?:不需要|无需|不要|不想要|不想|不是要|不是|不考虑|不|并不|从不|无意)\s*$/;
 function termSpec(term){const words=wordTerm(term);return {term,words,needle:words?' '+lexical(term)+' ':term};}
 function phrasePresent(input,{words,needle},negation=true){
  const hay=words?input.words:input.raw;
@@ -50,6 +50,19 @@ function adRole(rule){
  if(['distributor','dealer','partner','代理合作','代理商','经销商'].includes(name))return 'distributor';
  return '';
 }
+// Strong request evidence is narrower than an isolated keyword: product
+// features and warranty terms do not by themselves indicate a support case.
+function explicitRequestRole(message){
+ const t=normalize(message);
+ const reset=/(?:\b(?:forgot(?:ten)?|lost|reset|recover|temporary|retrieve|regain|find|generate|unlock)\b[\s\S]{0,90}\b(?:password|passcode)\b|\b(?:password|passcode)\b[\s\S]{0,55}\b(?:forgot(?:ten)?|lost|reset|recovery|not working)\b|(?:忘记|忘了|找回|重置|临时|管理员|恢复)[^。！？\n]{0,15}密码|密码[^。！？\n]{0,12}(?:忘了|忘记|找回|重置)|(?:পাসওয়ার্ড|পাসওয়ার্ড)[\s\S]{0,45}(?:বের|ভুলে|রিসেট|ফিরে)|(?:ভুলে|রিসেট)[\s\S]{0,45}পাসও[য়য়]ার্ড|(?:पासवर्ड|पासवर्डको)[\s\S]{0,40}(?:भुल|बिर्स|रिसेट|रीसेट)|(?:olvid|restablec|recuper)[\s\S]{0,35}contrase(?:ñ|n)a|(?:oubli|réinitialis|récupér)[\s\S]{0,35}mot de passe|(?:esqueci|recuperar|redefinir)[\s\S]{0,35}senha|(?:lupa|reset|atur ulang)[\s\S]{0,25}kata sandi|(?:lupa|set semula)[\s\S]{0,25}kata laluan|(?:quên|đặt lại|khôi phục)[\s\S]{0,25}mật khẩu|(?:نسيت|استعادة|إعادة تعيين)[\s\S]{0,35}كلمة المرور)/iu.test(t);
+ if(reset&&!/\b(?:password protection|password policy|password feature)\b/iu.test(t))return 'support';
+ const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
+ const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
+ if(oem.test(t)&&!negatedOEM.test(t))return 'oem';
+ if(/(?:\b(?:become|be|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t)&&!/\b(?:don't want to|do not want to|not interested in)\s+(?:become|be)\b/iu.test(t))return 'distributor';
+ if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support';
+ return '';
+}
 function compileRules(rules=[]){
  const byId=new Map(rules.map(r=>[r.id,r])),ordered=rules.filter(r=>r.enabled!==false).sort((a,b)=>b.priority-a.priority);
  const result=r=>({id:r.id,intent:r.intent,reply:r.reply,level:r.level||'normal'});
@@ -66,12 +79,15 @@ function compileRules(rules=[]){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
-   let literal=0,expanded=0;const evidence=[];
+   const evidenceByTerm=new Map();
    for(const spec of terms){
     if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;
-    if(phrasePresent(input,spec)){literal++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:spec.term,kind:'literal'});}
-    else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias){expanded++;if(evidence.length<10)evidence.push({keyword:spec.term,matched:alias.term,kind:'alias'});}}
+    if(spec.term==='support'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
+    if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
+    if(phrasePresent(input,spec))evidenceByTerm.set(spec.term,{keyword:spec.term,matched:spec.term,kind:'literal'});
+    else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias&&!evidenceByTerm.has(alias.term))evidenceByTerm.set(alias.term,{keyword:spec.term,matched:alias.term,kind:'alias'});}
    }
+   const allEvidence=[...evidenceByTerm.values()],literal=allEvidence.filter(e=>e.kind==='literal').length,expanded=allEvidence.length-literal,evidence=allEvidence.slice(0,10);
    const count=literal+expanded;
    if(!count||(rule.mode==='all'&&count!==terms.length))continue;
    // All-mode still requires every configured term literally. Alias-only
@@ -91,6 +107,11 @@ function compileRules(rules=[]){
   const fallback=(first&&welcomes.find(r=>inSchedule(r.schedule,clock)))||fallbacks.find(r=>inSchedule(r.schedule,clock));
   return fallback?result(fallback):null;
  }
+ function quickFor(role,message,clock=Date.now()){
+  const input={raw:normalize(message),words:' '+lexical(message)+' '},name={purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog'}[role];
+  const candidates=entries.filter(({rule,exclusions})=>rule.receptionMode==='quick'&&rule.mode==='contains'&&rule.intent===name&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)));
+  return candidates.length===1||candidates.length>1&&candidates[0].rule.priority>candidates[1].rule.priority?candidates[0].rule:null;
+ }
  function semanticFor(role,message,clock=Date.now()){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const candidates=entries.filter(({rule,exclusions})=>rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):role==='oem'?['oem/odm','oem','odm','定制','贴牌','oem/odm 定制'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
@@ -99,7 +120,7 @@ function compileRules(rules=[]){
   if(candidates.length>1&&candidates[0].rule.priority===candidates[1].rule.priority)return null;
   return candidates[0].rule;
  }
- return {match,direct,decide,semanticFor,purchaseFor:(message,clock)=>{const input={raw:normalize(message),words:' '+lexical(message)+' '};return entries.find(({rule,exclusions})=>rule.mode==='contains'&&adRole(rule)==='purchase'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)))?.rule;},adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
+ return {match,direct,decide,semanticFor,quickFor,purchaseFor:(message,clock)=>{const input={raw:normalize(message),words:' '+lexical(message)+' '};return entries.find(({rule,exclusions})=>rule.mode==='contains'&&adRole(rule)==='purchase'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)))?.rule;},adSales:clock=>['purchase','distributor'].map(role=>entries.filter(({rule})=>adRole(rule)===role&&inSchedule(rule.schedule,clock)).sort((a,b)=>Number(b.rule.adRole===role)-Number(a.rule.adRole===role)||b.rule.priority-a.rule.priority)[0]?.rule).filter(Boolean),find:id=>byId.get(id),menu:clock=>entries.filter(({rule})=>rule.menu!==false&&inSchedule(rule.schedule,clock)).map(({rule})=>rule),welcome:clock=>welcomes.find(r=>inSchedule(r.schedule,clock))};
 }
 function matchIntent(message,rules=[],options){return compileRules(rules).match(message,options);}
 function validateRules(rules) {
@@ -119,9 +140,10 @@ function validateRules(rules) {
     ids.add(r.id);
     const rule={...validateFlow(r),schedule:validateSchedule(r.schedule),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,menu:r.menu!==false,enabled:r.enabled !== false};
     if(r.adRole!==undefined&&r.adRole!==''){if(!['none','purchase','distributor'].includes(r.adRole))throw Error('广告接待入口无效');rule.adRole=r.adRole;}
+    if(r.receptionMode!==undefined){if(!['quick','flow'].includes(r.receptionMode))throw Error('无效接待模式');rule.receptionMode=r.receptionMode;}
     const locales=validateLocales(r.locales,rule);if(locales)rule.locales=locales;
     for(const lang of languages){const first=start(rule,0,'validation',lang);if(first.mediaId&&first.reply.length>1024)throw Error('多语言首轮附件说明超过 1024 字符');if(rule.completionMediaId&&localized(rule,lang,'completion').length>1024)throw Error('多语言结束附件说明超过 1024 字符');for(const step of rule.steps){const s=localStep(rule,step,lang);if(s.mediaId&&s.question.length+s.choices.join('\n').length+s.choices.length*5>1024)throw Error('多语言问答附件说明超过 1024 字符');}}
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;
   });
 }
-module.exports = {matchIntent, compileRules, validateRules, mediaIds};
+module.exports = {matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole};

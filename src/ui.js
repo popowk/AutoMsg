@@ -52,8 +52,8 @@ function options(select,items,value){select.replaceChildren(...items.map(([v,t])
 function selectField(container,label,items,value,fn){
  const el=options(element('select'),items,value);el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
 }
-function mediaField(container,label,value,fn){
- const el=element('select');fillMedia(el,value||'');el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
+function mediaField(container,label,value,fn,pdfOnly=false){
+ const el=element('select');fillMedia(el,value||'',pdfOnly);el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
 }
 function change(fn){return ()=>{fn();dirty=true;render();};}
 function entry(root,children,cls='entry'){const row=element('div','',cls);row.append(...children);root.append(row);return row;}
@@ -76,7 +76,7 @@ function renderRuleList(){
  const fingerprint=JSON.stringify([account,selectedRuleId,rules.length,visible.map(r=>[r.id,r.intent,r.enabled!==false,r.mode,(r.steps||[]).length,r.menu!==false])]);
  if(fingerprint===ruleListFingerprint)return;
  ruleListFingerprint=fingerprint;const scroll=list.scrollTop,focused=document.activeElement?.closest?.('.rule-list-item')?.dataset.ruleId;list.replaceChildren();
- for(const r of visible){const row=button('',()=>{selectedRuleId=r.id;localeEdit='';render();},{cls:'rule-list-item'});row.dataset.ruleId=r.id;row.setAttribute('aria-pressed',String(r.id===selectedRuleId));const title=element('span',r.intent||'未命名规则','rule-list-title');const status=element('small',r.enabled===false?'已停用':'已启用',r.enabled===false?'':'rule-enabled');const meta=element('small',modeNames[r.mode]+' · '+(r.steps||[]).length+' 步'+(r.menu!==false&&!['welcome','fallback'].includes(r.mode)?' · 目录':''),'rule-list-meta');row.append(title,status,meta);list.append(row);}
+ for(const r of visible){const row=button('',()=>{selectedRuleId=r.id;localeEdit='';render();},{cls:'rule-list-item'});row.dataset.ruleId=r.id;row.setAttribute('aria-pressed',String(r.id===selectedRuleId));const title=element('span',r.intent||'未命名规则','rule-list-title');const status=element('small',r.enabled===false?'已停用':'已启用',r.enabled===false?'':'rule-enabled');const meta=element('small',modeNames[r.mode]+' · '+(r.receptionMode==='quick'?'直接接待':(r.steps||[]).length+' 步')+(r.menu!==false&&!['welcome','fallback'].includes(r.mode)?' · 目录':''),'rule-list-meta');row.append(title,status,meta);list.append(row);}
  if(!visible.length)list.append(element('p',rules.length?'没有匹配的规则':'暂无规则，请新增','muted rule-empty'));
  if(focused){const target=[...list.querySelectorAll('.rule-list-item')].find(row=>row.dataset.ruleId===focused);target?.focus({preventScroll:true});}list.scrollTop=scroll;
 }
@@ -123,7 +123,7 @@ function render(){
   header.append(element('h3',r.intent||'未命名规则'),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{await api('rule-delete',{id:r.id},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);render();$('error').textContent='规则已删除';}finally{ruleWritePending=false;$('save').disabled=false;}}),{cls:'rule-delete'}));panel.append(header);
   const editor=element('div','','rule-editor-body');
   const languageBar=ruleGroup(editor,'话术语言'),configured=Object.keys(r.locales||{});
-  const picker=options(element('select'),[['','默认话术（编辑流程）'],...replyLanguages.map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
+  const picker=options(element('select'),[['',r.receptionMode==='quick'?'默认英语话术':'默认话术（编辑流程）'],...replyLanguages.filter(([code])=>r.receptionMode!=='quick'||code!=='en').map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
   labeled(languageBar,'编辑内容',picker);
   picker.onchange=()=>{localeEdit=picker.value;render();};
   languageBar.append(element('p',localeEdit?'仅编辑当前语言文字；流程、附件和采集字段共用默认配置。':'客户语言自动识别；选择语言可编辑对应话术。','muted wide'));
@@ -135,9 +135,9 @@ function render(){
       const current=()=>r.locales?.[lang]||{};
       const put=(key,value)=>{r.locales??={};r.locales[lang]??={};r.locales[lang][key]=value;};
       field(form,'目录名称',current().label||'',v=>put('label',v)).placeholder=r.intent;
-      const translated=field(form,'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
-      if(r.steps.length){const completion=field(form,'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
-      for(const step of r.steps.filter(s=>s.field)){
+      const translated=field(form,r.receptionMode==='quick'?'实际回复':'首轮回复',current().reply||'',v=>put('reply',v),'textarea');translated.rows=3;translated.placeholder='留空使用原话术';translated.parentElement.classList.add('wide');
+      if(r.receptionMode==='quick'&&['Purchase','Distributor'].includes(r.intent)||r.receptionMode!=='quick'&&r.steps.length){const completion=field(form,r.receptionMode==='quick'?'广告客户结束语':'结束回复',current().completion||'',v=>put('completion',v),'textarea');completion.rows=2;completion.parentElement.classList.add('wide');}
+      for(const step of (r.receptionMode==='quick'?[]:r.steps.filter(s=>s.field))){
         const read=()=>current().steps?.find(s=>s.field===step.field)||{};
         const update=(key,value)=>{r.locales??={};const l=r.locales[lang]??={};l.steps??=[];let entry=l.steps.find(s=>s.field===step.field);if(!entry){entry={field:step.field};l.steps.push(entry);}entry[key]=value;};
         const q=field(form,step.field+' · 提问',read().question||'',v=>update('question',v),'textarea');q.rows=2;q.placeholder=step.question;q.parentElement.classList.add('wide');
@@ -157,6 +157,31 @@ function render(){
       const keywords=field(matchGroup,'关键词（逗号分隔）',r.keywords.join(', '),v=>r.keywords=splitWords(v));keywords.parentElement.classList.add('wide');keywords.placeholder='例如：price, buy, 报价';
       const menu=field(matchGroup,'显示在业务目录',r.menu!==false,v=>r.menu=v,'checkbox');menu.parentElement.classList.add('toggle');
       selectField(matchGroup,'广告客户入口',[['','自动（按采购/代理名称）'],['purchase','采购销售'],['distributor','代理合作'],['none','不作为广告入口']],r.adRole||'',v=>{if(v)r.adRole=v;else delete r.adRole;});
+    }
+    if(r.mode==='contains'&&['Purchase','Distributor','OEM/ODM','Support','Catalog'].includes(r.intent)){
+      selectField(node,'接待模式',[['quick','直接接待 · 转人工'],['flow','多轮问答']],r.receptionMode||'flow',v=>{r.receptionMode=v;if(v==='quick')r.handoff=true;markRulesDirty();render();});
+    }
+    if(r.receptionMode==='quick'){
+      const response=ruleGroup(editor,'实际执行话术');
+      const reply=field(response,'明确需求回复',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');
+      if(['Purchase','Distributor'].includes(r.intent)){
+        const ending=field(response,'广告客户结束语',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
+      }
+      if(r.intent!=='Support'){
+        mediaField(response,'发送产品 PDF',r.completionMediaId||r.mediaId||'',v=>{r.completionMediaId=v;r.mediaId='';},true);
+        if(!r.completionMediaId&&!r.mediaId)response.append(element('p','未关联产品 PDF：仅发送话术。请在素材管理或目录配置中选择。','muted wide'));
+      }
+      response.append(element('p','明确意向直接回复；广告客户未明确时先询问采购或代理。发送结束后转人工，不再执行旧问答步骤。','muted wide'));
+      const handoff=field(response,'完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');handoff.parentElement.classList.add('toggle');
+      const advanced=ruleGroup(editor,'匹配条件');
+      const exclude=field(advanced,'排除词（选填）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));exclude.parentElement.classList.add('wide');
+      field(advanced,'优先级',r.priority,v=>r.priority=Number(v),'number');
+      selectField(advanced,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
+      const defaultSchedule={zone:'Asia/Shanghai',days:[1,2,3,4,5],start:'09:00',end:'18:00'};
+      const timing=ruleGroup(editor,'触发时段');r.schedule??={...defaultSchedule,mode:'any'};
+      selectField(timing,'触发时间',[['any','全天'],['inside','工作时间'],['outside','非工作时间']],r.schedule.mode,v=>{r.schedule={...defaultSchedule,...r.schedule,mode:v};render();});
+      if(r.schedule.mode!=='any'){field(timing,'时区（IANA）',r.schedule.zone,v=>r.schedule.zone=v);field(timing,'工作日（0=周日，6=周六）',r.schedule.days.join(','),v=>r.schedule.days=v.split(/[,，]/).map(x=>Number(x.trim())));field(timing,'工作开始',r.schedule.start,v=>r.schedule.start=v,'time');field(timing,'工作结束',r.schedule.end,v=>r.schedule.end=v,'time');}
+      panel.append(editor);$('rules').append(panel);return;
     }
     const response=ruleGroup(editor,'首轮回复');
     const reply=field(response,'回复内容',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');reply.placeholder='支持 {{name}}、{{phone}}、{{field:字段名}}';
@@ -246,8 +271,8 @@ $('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(s
 $('logout').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await globalApi('logout',{});clearManualRequests();account='';dirty=false;await init();});
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
 $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))renderRuleList();else render();};
-const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules}=globalThis.AutoMsgSalesTemplates;
-const supportReplies={bn:"আপনি WhatsApp-এ আমাদের প্রযুক্তিগত সহায়তা দলের সঙ্গে যোগাযোগ করতে পারেন: +86 136 9860 6826। তিনি আপনার সমস্যা সমাধানে সাহায্য করবেন।",ne:"तपाईं WhatsApp मार्फत हाम्रो प्राविधिक सहायता टोलीलाई सम्पर्क गर्न सक्नुहुन्छ: +86 136 9860 6826। उहाँले तपाईंको समस्या समाधान गर्न सहयोग गर्नुहुनेछ।","en":"You can add Whatsapp technical support:+86 136 9860 6826,he will help you solve it.","zh":"您可以添加 WhatsApp 技术支持：+86 136 9860 6826，他会协助您解决问题。","ms":"Anda boleh menghubungi sokongan teknikal melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu anda menyelesaikan masalah tersebut.","id":"Anda dapat menghubungi dukungan teknis melalui WhatsApp: +86 136 9860 6826. Beliau akan membantu Anda mengatasi masalah tersebut.","vi":"Bạn có thể liên hệ bộ phận hỗ trợ kỹ thuật qua WhatsApp: +86 136 9860 6826. Nhân viên hỗ trợ sẽ giúp bạn giải quyết vấn đề.","es":"Puede contactar con nuestro soporte técnico por WhatsApp: +86 136 9860 6826. Nuestro técnico le ayudará a resolver el problema.","fr":"Vous pouvez contacter notre assistance technique sur WhatsApp : +86 136 9860 6826. Notre technicien vous aidera à résoudre le problème.","pt":"Você pode entrar em contato com o suporte técnico pelo WhatsApp: +86 136 9860 6826. Nosso técnico ajudará você a resolver o problema.","ar":"يمكنك التواصل مع الدعم الفني عبر واتساب: ‎+86 136 9860 6826. سيساعدك الفني في حل المشكلة."};
+const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules,updateQuickSales,supportReplies}=globalThis.AutoMsgSalesTemplates;
+
 const customizationCopy={"en":"What products would you like to customize, and what is your estimated order quantity?","zh":"请问您需要定制什么产品？预计采购数量是多少？","ms":"Apakah produk yang anda ingin sesuaikan, dan berapakah anggaran kuantiti pesanan anda?","id":"Produk apa yang ingin Anda kustomisasi, dan berapa perkiraan jumlah pesanan Anda?","vi":"Bạn muốn tùy chỉnh sản phẩm nào và số lượng đặt hàng dự kiến là bao nhiêu?","es":"¿Qué productos desea personalizar y cuál es la cantidad estimada de su pedido?","fr":"Quels produits souhaitez-vous personnaliser et quelle quantité prévoyez-vous de commander ?","pt":"Quais produtos você deseja personalizar e qual é a quantidade estimada do seu pedido?","ar":"ما المنتجات التي ترغب في تخصيصها، وما الكمية المتوقعة للطلب؟","bn":"আপনি কোন পণ্য কাস্টমাইজ করতে চান এবং আপনার আনুমানিক অর্ডারের পরিমাণ কত?","ne":"तपाईं कुन उत्पादन अनुकूलन गर्न चाहनुहुन्छ र अनुमानित अर्डर परिमाण कति हो?"};
 function customizationTemplate(id){return {id,intent:'OEM/ODM',keywords:['OEM','ODM','private label','customization','custom logo','custom brand'],level:'high',priority:20,mode:'contains',enabled:true,menu:true,adRole:'none',reply:'',steps:[{field:'Customization request',type:'text',question:customizationCopy.en}],completion:'Thank you. Our team will follow up.',handoff:true,locales:Object.fromEntries(Object.entries(templateLocaleCopy).map(([lang,c])=>[lang,{label:'OEM/ODM',completion:c[5],steps:[{field:'Customization request',question:customizationCopy[lang]}]}]))};}
 const supportKeywords=["support","broken","warranty","reset","password","unbind"];
@@ -268,7 +293,7 @@ function fillTemplateLocales(rule,defaults){
  }
 }
 $('add-templates').onclick=()=>{
- if(!confirm('添加或更新常用接待模板？标准采购与代理流程会精简，自定义规则不覆盖。'))return;
+ if(!confirm('更新标准采购、代理、定制、目录和技术支持的直接接待话术？保留附件与旧问答步骤，自定义多轮规则不覆盖。'))return;
  rules=simplifyRules(rules);
  const definitions=[['Purchase',['buy','purchase','price','quotation'],'high'],['Distributor',['distributor','dealer','reseller'],'high'],['Support',supportKeywords,'medium'],['Catalog',['catalog','brochure','datasheet'],'medium'],['OEM/ODM',['OEM','ODM'],'high']];
  for(const [intent,keywords,level] of definitions){
@@ -282,17 +307,17 @@ $('add-templates').onclick=()=>{
   if(intent==='OEM/ODM'){rules.push(customizationTemplate(newId()));continue;}
   rules.push({id:newId(),intent,keywords,level,mode:'contains',priority:10,enabled:true,...(intent==='Catalog'?{menu:false,adRole:'none'}:{}),reply:intent==='Catalog'?'Thank you. Our team will follow up.':'Thank you for contacting us.',locales:templateLocales(intent),steps:stepsFor(intent),completion:'Thank you. Our team will follow up.',handoff:true});
  }
- markRulesDirty();$('rule-search').value='';render();
+ rules=updateQuickSales(rules);markRulesDirty();$('rule-search').value='';render();
 };
 let catalogueScope=null;
-function attachmentTargets(list){return list.filter(r=>!['welcome','fallback'].includes(r.mode));}
+function attachmentTargets(list){return list.filter(r=>!['welcome','fallback'].includes(r.mode)&&!(r.receptionMode==='quick'&&r.intent==='Support'));}
 $('catalogue-config').onclick=action(()=>{
  if(!account)throw Error('请先选择账号');
  const targets=attachmentTargets(rules);if(!targets.length)throw Error('请先添加常用接待模板');
  const root=$('catalogue-media');root.replaceChildren();
  for(const r of targets){
-  const label=document.createElement('label');label.textContent=(r.intent||'未命名规则')+(r.steps?.length?' · 结束附件':' · 回复附件');
-  const select=document.createElement('select');select.dataset.ruleId=r.id;fillMedia(select,r.steps?.length?r.completionMediaId||'':r.mediaId||r.completionMediaId||'');label.append(select);root.append(label);
+  const label=document.createElement('label');label.textContent=(r.intent||'未命名规则')+(r.receptionMode==='quick'?' · 产品 PDF':r.steps?.length?' · 结束附件':' · 回复附件');
+  const select=document.createElement('select');select.dataset.ruleId=r.id;fillMedia(select,r.receptionMode==='quick'?r.completionMediaId||r.mediaId||'':r.steps?.length?r.completionMediaId||'':r.mediaId||r.completionMediaId||'',r.receptionMode==='quick');label.append(select);root.append(label);
  }
  catalogueScope=snapshot();$('catalogue-dialog').showModal();
 });
@@ -303,13 +328,13 @@ $('catalogue-form').onsubmit=action(async()=>{
  const choices=[...$('catalogue-media').querySelectorAll('select')].map(s=>({rule:rules.find(r=>r.id===s.dataset.ruleId),id:s.value}));
  if(choices.some(x=>!x.rule||x.id&&!mediaItems.some(m=>m.id===x.id)))throw Error('附件不存在，请重新选择');
  if(!confirm('保存当前附件及所有规则修改，立即生效？'))return;
- const scope=snapshot();for(const {rule:r,id} of choices){if(r.steps?.length)r.completionMediaId=id;else{r.mediaId=id;r.completionMediaId='';}}
+ const scope=snapshot();for(const {rule:r,id} of choices){if(r.receptionMode==='quick'){r.completionMediaId=id;r.mediaId='';}else if(r.steps?.length)r.completionMediaId=id;else{r.mediaId=id;r.completionMediaId='';}}
  markRulesDirty();const submitted=JSON.stringify(rules);ruleWritePending=true;$('save').disabled=true;
- try{await api('rules',{rules:JSON.parse(submitted)},{},scope.account);if(isCurrent(scope)){if(submitted===JSON.stringify(rules))dirty=false;$('catalogue-dialog').close();render();$('error').textContent='附件配置已保存并生效';}}finally{ruleWritePending=false;$('save').disabled=false;}
+ try{const result=await api('rules',{rules:JSON.parse(submitted)},{},scope.account);if(isCurrent(scope)){if(submitted===JSON.stringify(rules)){if(Array.isArray(result.rules))rules=result.rules;dirty=false;}$('catalogue-dialog').close();render();$('error').textContent='附件配置已保存并生效';}}finally{ruleWritePending=false;$('save').disabled=false;}
 });
 $('add').onclick=()=>{dirty=true;selectedRuleId=newId();localeEdit='';$('rule-search').value='';rules.push({id:selectedRuleId,intent:'',keywords:[],exclusions:[],steps:[],completion:'',level:'normal',handoff:false,priority:0,mode:'contains',reply:'',enabled:true});render();};
-$('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){dirty=false;renderRuleList();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
-function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return 'BGE-M3 语义匹配'+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',ad_choice:'广告客户 · 采购或代理确认',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
+$('save').onclick=action(async()=>{if(ruleWritePending)return;const saved=snapshot(),submitted=JSON.stringify(rules),control=$('save');ruleWritePending=true;control.disabled=true;try{const result=await api('rules',{rules});if(isCurrent(saved)&&submitted===JSON.stringify(rules)){if(Array.isArray(result.rules))rules=result.rules;dirty=false;render();$('error').textContent='已保存';}}finally{ruleWritePending=false;control.disabled=false;}});
+function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return 'BGE-M3 语义匹配'+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',ad_choice:'广告客户 · 采购或代理确认',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('preview-form').onsubmit=action(async()=>{const saved=snapshot(),{turns}=await api('simulate',{rules,messages:[$('message').value]});if(!isCurrent(saved))return;const r=turns[0];$('result').textContent=(r.intent?'意向：'+r.intent+'\n':'')+(intentReason(r.reason)?intentReason(r.reason)+'\n':'')+(r.reply||'无匹配回复');});
 $('semantic-preview').onclick=action(async()=>{const saved=snapshot(),button=$('semantic-preview'),message=$('message').value.trim();if(!message||button.disabled)return;button.disabled=true;$('result').textContent='正在识别…';try{const result=await api('intent-preview',{rules,message});if(!isCurrent(saved))return;const r=result.turn,semantic=result.semantic,names={purchase:'采购',distributor:'代理合作',catalog:'产品目录',technical:'技术参数',human:'人工协助',oem:'OEM/ODM 定制'},states={local:'本地规则优先（未调用云端）',disabled:'智能意向识别未启用',unresolved:'语义未明确或服务不可用，使用本地规则',matched:'BGE-M3 语义匹配',no_rule:'语义已识别，但无可用规则，使用本地规则'};$('result').textContent=[states[result.semanticState],semantic?'语义：'+(names[semantic.intent]||semantic.intent)+' · 相似度 '+semantic.score.toFixed(3)+' · 分差 '+semantic.margin.toFixed(3):'',r.intent?'意向：'+r.intent:'',r.reply||'无匹配回复',r.mediaId?'将发送附件':'',r.state==='handoff'?'将转人工':''].filter(Boolean).join('\n');}finally{button.disabled=false;}});
 async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('account-lifecycle').hidden=!account;$('account-lifecycle').open=false;$('gateway-state').textContent=account?'读取中…':'';$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('reply-delay-min').value=w.replyDelay?.min??0;$('reply-delay-max').value=w.replyDelay?.max??0;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
@@ -442,7 +467,7 @@ async function readInbox(flight){
 }
 function conversationDecision(raw){
  try{const trace=JSON.parse(raw||'null');if(!trace||typeof trace.kind!=='string')return '';
-  const detail=intentReason(trace);return detail?[typeof trace.intent==='string'?trace.intent:'',detail].filter(Boolean).join(' · '):'';
+  const detail=intentReason(trace);return detail?[typeof trace.intent==='string'?trace.intent:'',detail,...(trace.quick?['直接接待',replyLanguages.find(([code])=>code===trace.language)?.[1]||trace.language||'']:[])].filter(Boolean).join(' · '):'';
  }catch{return '';}
 }
 // Preserve unchanged bubbles (including focus and a running retry button).
@@ -878,9 +903,10 @@ $('retry-account-load').onclick=action(async()=>{if(!loadingAccount)await loadAc
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
 $('managed-account-search').oninput=()=>renderAccountChoices();
-function fillMedia(select,value=''){
- select.replaceChildren(new Option('无附件',''));for(const m of mediaItems)select.add(new Option(m.name,m.id));
- if(value&&!mediaItems.some(m=>m.id===value))select.add(new Option('素材不存在',value));
+function fillMedia(select,value='',pdfOnly=false){
+ const items=pdfOnly?mediaItems.filter(m=>m.mime==='application/pdf'):mediaItems;
+ select.replaceChildren(new Option('无附件',''));for(const m of items)select.add(new Option(m.name,m.id));
+ if(value&&!items.some(m=>m.id===value))select.add(new Option(pdfOnly?'无效 PDF，请重新选择':'素材不存在',value));
  select.value=value;
 }
 let mediaRequest=0;

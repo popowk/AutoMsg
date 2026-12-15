@@ -460,7 +460,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST' && route==='/api/rules') {
         const {rules}=await body(req);
         const validated=validateRules(rules);const available=new Set(account?service().media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id))))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
-        return ok({ok:true});
+        return ok({ok:true,rules:validated});
       }
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
