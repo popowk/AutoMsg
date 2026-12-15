@@ -18,6 +18,7 @@ test('cloud usage survives restart, separates Beijing day/month, and stores only
   assert.deepEqual(createCloudUsage(file,{now:()=>now}).summary('translation').today,today);
   now+=1000;const next=createCloudUsage(file,{now:()=>now});assert.equal(next.summary('translation').month,'2027-01');assert.equal(next.summary('translation').monthly.characters,0);
   next.record('speech',{audioMs:12500,requests:1});assert.equal(createCloudUsage(file,{now:()=>now}).summary('speech').today.audioMs,12500);
+  next.record('intent',{requests:2,characters:60});assert.equal(createCloudUsage(file,{now:()=>now}).summary('intent').today.characters,60);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('speech records actual returned duration and flags missing duration without inventing seconds',async()=>{
