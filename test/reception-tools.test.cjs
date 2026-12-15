@@ -18,3 +18,13 @@ test('media metadata and trusted download only',async()=>{
  const file=await download(settings,asset,async url=>url.startsWith('https://graph.facebook.com')?{ok:true,json:async()=>({url:'https://lookaside.fbsbx.com/file',mime_type:'application/pdf'})}:new Response('PDF'));
  assert.equal(file.data.toString(),'PDF');
 });
+
+
+test('semantic first-message preview uses local rules first and never sends WhatsApp replies',async()=>{
+ const {previewIntent}=require('../src/reception-tools.cjs'),{SAMPLES}=require('../src/cloud-intent.cjs');
+ const rules=[{id:'p',intent:'Purchase',priority:10,mode:'contains',keywords:['buy'],reply:'Which product?'}],settings={enabled:true,key:'test'},lookup=new Map(Object.values(SAMPLES).flatMap((items,i)=>items.map(t=>[t,i])));let calls=0;
+ const fetchImpl=async(url,opts)=>{calls++;assert.match(url,/embeddings$/);const {input}=JSON.parse(opts.body);return Response.json({data:input.map((t,index)=>({index,embedding:Array.from({length:1024},(_,i)=>i===(lookup.get(t)??0)?1:0)}))});};
+ assert.equal((await previewIntent(rules,'buy cameras',settings,{fetchImpl})).semanticState,'local');assert.equal(calls,0);
+ assert.equal((await previewIntent(rules,'Some other request',null,{fetchImpl})).semanticState,'disabled');assert.equal(calls,0);
+ const value=await previewIntent(rules,'Some other request',settings,{fetchImpl});assert.equal(value.semanticState,'matched');assert.equal(value.turn.intent,'Purchase');assert.equal(value.turn.reply,'Which product?');assert.ok(calls>0);
+});
