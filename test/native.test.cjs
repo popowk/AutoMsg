@@ -142,7 +142,10 @@ test('network address change and offline recovery reconnect working sessions wit
   await engine.start('12345');sockets[0].ev.emit('connection.update',{connection:'open'});
   engine.checkNetwork();assert.equal(ended,0);
   const sending=engine.send('12345','123456789','hello');address='192.168.1.11';engine.checkNetwork();assert.equal(ended,0);
-  release({key:{id:'out'}});await sending;engine.checkNetwork();
+  assert.equal(engine.status('12345').ok,false);assert.equal(engine.receptionReady('12345'),false);
+  await assert.rejects(engine.send('12345','123456789','must not enter stale socket'),/未连接/);
+  engine.checkNetwork();assert.equal(ended,0);
+  release({key:{id:'out'}});assert.equal((await sending).ok,true);engine.checkNetwork();
   assert.equal(engine.status('12345').state,'RECONNECTING');assert.equal(ended,1);assert.equal(closedTransports,1);
   await fire(1000);assert.equal(transports,2);assert.equal(sockets[1].options.agent.proxy,true);sockets[1].ev.emit('connection.update',{connection:'open'});
   address='';engine.checkNetwork();assert.equal(engine.status('12345').ok,false);assert.equal(engine.status('12345').state,'RECONNECTING');await assert.rejects(engine.send('12345','123456789','offline'),/未连接/);
