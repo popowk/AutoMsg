@@ -52,8 +52,8 @@ function options(select,items,value){select.replaceChildren(...items.map(([v,t])
 function selectField(container,label,items,value,fn){
  const el=options(element('select'),items,value);el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
 }
-function mediaField(container,label,value,fn){
- const el=element('select');fillMedia(el,value||'');el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
+function mediaField(container,label,value,fn,pdfOnly=false){
+ const el=element('select');fillMedia(el,value||'',pdfOnly);el.onchange=()=>{markRulesDirty();fn(el.value);};return labeled(container,label,el);
 }
 function change(fn){return ()=>{fn();dirty=true;render();};}
 function entry(root,children,cls='entry'){const row=element('div','',cls);row.append(...children);root.append(row);return row;}
@@ -168,7 +168,7 @@ function render(){
         const ending=field(response,'广告客户结束语',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
       }
       if(r.intent!=='Support'){
-        mediaField(response,'发送产品 PDF',r.completionMediaId||r.mediaId||'',v=>{r.completionMediaId=v;r.mediaId='';});
+        mediaField(response,'发送产品 PDF',r.completionMediaId||r.mediaId||'',v=>{r.completionMediaId=v;r.mediaId='';},true);
         if(!r.completionMediaId&&!r.mediaId)response.append(element('p','未关联产品 PDF：仅发送话术。请在素材管理或目录配置中选择。','muted wide'));
       }
       response.append(element('p','明确意向直接回复；广告客户未明确时先询问采购或代理。发送结束后转人工，不再执行旧问答步骤。','muted wide'));
@@ -317,7 +317,7 @@ $('catalogue-config').onclick=action(()=>{
  const root=$('catalogue-media');root.replaceChildren();
  for(const r of targets){
   const label=document.createElement('label');label.textContent=(r.intent||'未命名规则')+(r.receptionMode==='quick'?' · 产品 PDF':r.steps?.length?' · 结束附件':' · 回复附件');
-  const select=document.createElement('select');select.dataset.ruleId=r.id;fillMedia(select,r.receptionMode==='quick'?r.completionMediaId||r.mediaId||'':r.steps?.length?r.completionMediaId||'':r.mediaId||r.completionMediaId||'');label.append(select);root.append(label);
+  const select=document.createElement('select');select.dataset.ruleId=r.id;fillMedia(select,r.receptionMode==='quick'?r.completionMediaId||r.mediaId||'':r.steps?.length?r.completionMediaId||'':r.mediaId||r.completionMediaId||'',r.receptionMode==='quick');label.append(select);root.append(label);
  }
  catalogueScope=snapshot();$('catalogue-dialog').showModal();
 });
@@ -467,7 +467,7 @@ async function readInbox(flight){
 }
 function conversationDecision(raw){
  try{const trace=JSON.parse(raw||'null');if(!trace||typeof trace.kind!=='string')return '';
-  const detail=intentReason(trace);return detail?[typeof trace.intent==='string'?trace.intent:'',detail].filter(Boolean).join(' · '):'';
+  const detail=intentReason(trace);return detail?[typeof trace.intent==='string'?trace.intent:'',detail,...(trace.quick?['直接接待',replyLanguages.find(([code])=>code===trace.language)?.[1]||trace.language||'']:[])].filter(Boolean).join(' · '):'';
  }catch{return '';}
 }
 // Preserve unchanged bubbles (including focus and a running retry button).
@@ -903,9 +903,10 @@ $('retry-account-load').onclick=action(async()=>{if(!loadingAccount)await loadAc
 $('account-select').onchange=action(()=>choose($('account-select').value));
 $('new-account').onclick=action(()=>choose(''));
 $('managed-account-search').oninput=()=>renderAccountChoices();
-function fillMedia(select,value=''){
- select.replaceChildren(new Option('无附件',''));for(const m of mediaItems)select.add(new Option(m.name,m.id));
- if(value&&!mediaItems.some(m=>m.id===value))select.add(new Option('素材不存在',value));
+function fillMedia(select,value='',pdfOnly=false){
+ const items=pdfOnly?mediaItems.filter(m=>m.mime==='application/pdf'):mediaItems;
+ select.replaceChildren(new Option('无附件',''));for(const m of items)select.add(new Option(m.name,m.id));
+ if(value&&!items.some(m=>m.id===value))select.add(new Option(pdfOnly?'无效 PDF，请重新选择':'素材不存在',value));
  select.value=value;
 }
 let mediaRequest=0;
