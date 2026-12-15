@@ -45,3 +45,10 @@ test('intent provider rate limit opens cooldown, skips new requests and recovers
  fail=false;assert.equal((await testIntent(config,fetchImpl,{cloudGuard:guard})).ok,true);assert.equal(guard.status('intent',config).state,'ready');
  assert.equal((await classify(config,'A new inquiry',fetchImpl,{cloudGuard:guard})).intent,'purchase');assert.ok(events.some(e=>e.kind==='intent'&&e.requests===1&&e.characters>0));
 });
+
+
+test('balanced Hindi and Urdu references and OEM classification remain distinct from purchase',()=>{
+ assert.equal(new Set(Object.values(SAMPLES).map(a=>a.length)).size,1);
+ assert.ok(Object.values(SAMPLES).every(a=>a.some(x=>/\p{Script=Devanagari}/u.test(x))&&a.some(x=>/[ٹڈڑںےھ]/u.test(x))));
+ assert.equal(rank(vector(unit(5)),refs).intent,'oem');const mixed=unit(0);mixed[5]=1;assert.equal(rank(vector(mixed),refs),null);
+});
