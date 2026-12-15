@@ -4,7 +4,9 @@ const fs=require('node:fs');
 const caches=new WeakMap();
 function statement(db,sql){
  let cache=caches.get(db);if(!cache){cache=new Map();caches.set(db,cache);}
- let stmt=cache.get(sql);if(!stmt){stmt=db.prepare(sql);if(cache.size>=128)cache.delete(cache.keys().next().value);cache.set(sql,stmt);}
+ let stmt=cache.get(sql);
+ if(stmt){cache.delete(sql);cache.set(sql,stmt);return stmt;}
+ stmt=db.prepare(sql);if(cache.size>=128)cache.delete(cache.keys().next().value);cache.set(sql,stmt);
  return stmt;
 }
 function cachedQuery(db,fn,valid=()=>true){

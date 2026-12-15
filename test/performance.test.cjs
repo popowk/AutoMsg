@@ -13,3 +13,14 @@ test('cached statements bind fresh parameters and remain connection scoped',()=>
  const a=new DatabaseSync(':memory:'),b=new DatabaseSync(':memory:');
  try{const sql='SELECT ? AS value';assert.equal(statement(a,sql),statement(a,sql));assert.notEqual(statement(a,sql),statement(b,sql));assert.equal(statement(a,sql).get('first').value,'first');assert.equal(statement(a,sql).get('second').value,'second');}finally{a.close();b.close();}
 });
+
+
+test('statement cache retains frequently used statements across one-off queries',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const hot=statement(db,'SELECT ? AS hot'),cold=statement(db,'SELECT ? AS cold');
+  for(let i=0;i<160;i++){statement(db,'SELECT '+i+' AS unique_value');assert.equal(statement(db,'SELECT ? AS hot'),hot);}
+  assert.notEqual(statement(db,'SELECT ? AS cold'),cold);
+  assert.equal(hot.get('fresh').hot,'fresh');
+ }finally{db.close();}
+});

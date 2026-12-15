@@ -103,7 +103,7 @@ function createUtilities(db,now=Date.now){
   const source=trace?.kind==='cloud_intent'?'ai':trace?.kind?'local':'unknown',language=/^[a-zA-Z-]{1,16}$/.test(trace?.language||'')?trace.language:'';
   const score=Number.isFinite(trace?.semantic?.score)?trace.semantic.score:null,margin=Number.isFinite(trace?.semantic?.margin)?trace.semantic.margin:null;
   statement(db,'INSERT INTO intent_corrections(time,predicted,corrected,source,language,score,margin) VALUES(?,?,?,?,?,?,?)').run(now(),predicted.slice(0,200),corrected.slice(0,200),source,language,score,margin);
-  db.exec('DELETE FROM intent_corrections WHERE id IN (SELECT id FROM intent_corrections ORDER BY id DESC LIMIT -1 OFFSET 2000)');
+  statement(db,'DELETE FROM intent_corrections WHERE id <= (SELECT id FROM intent_corrections ORDER BY id DESC LIMIT 1 OFFSET 2000)').run();
  }
  function corrections(){
   const rows=statement(db,'SELECT time,predicted,corrected,source,language,score,margin FROM intent_corrections ORDER BY id DESC LIMIT 100').all();
@@ -116,15 +116,22 @@ function createUtilities(db,now=Date.now){
   try{
    if(typeof eventId!=='string'||eventId.length>256||!['reception','intent','speech','vision','translation','delivery','webhook'].includes(stage)||!/^[a-z_]{1,40}$/.test(state)||!/^([a-z_]{1,60}|HTTP [0-9]{3})?$/.test(detail))return;
    putTask.run(eventId,stage,now(),Math.max(0,Math.min(86400000,Math.round(performance.now()-start))),state,detail);
-   if(++taskWrites%100===0)db.exec('DELETE FROM task_log WHERE id IN (SELECT id FROM task_log ORDER BY id DESC LIMIT -1 OFFSET 10000)');
+   if(++taskWrites%100===0)statement(db,'DELETE FROM task_log WHERE id <= (SELECT id FROM task_log ORDER BY id DESC LIMIT 1 OFFSET 10000)').run();
   }catch{}
  }
  const time="CAST(unixepoch('subsec')*1000 AS INTEGER)";
- for(const [table,source,id] of [['messages','automatic','id'],['outgoing','manual','id'],['notifications','webhook','message_id']]){
+ const logTables=[['messages','automatic','id'],['outgoing','manual','id'],['notifications','webhook','message_id']];
+ if(columns(db,'notifications_secondary').length){
+  logTables.push(['notifications_secondary','webhook_secondary','message_id']);
+  if(!statement(db,"SELECT 1 FROM utility_meta WHERE key='secondary_logs_initialized'").get())transaction(db,()=>{
+   db.exec("INSERT INTO diagnostic_log(source,event_id,time,state,error) SELECT 'webhook_secondary',n.message_id,m.received,n.state,n.error FROM notifications_secondary n JOIN messages m ON m.id=n.message_id WHERE n.state IN ('failed','uncertain','interrupted'); INSERT INTO utility_meta VALUES('secondary_logs_initialized','1')");
+  });
+ }
+ for(const [table,source,id] of logTables){
   db.exec("CREATE TRIGGER IF NOT EXISTS log_"+table+" AFTER UPDATE OF state ON "+table+" WHEN NEW.state IN ('failed','uncertain','interrupted') AND NEW.state<>OLD.state BEGIN INSERT INTO diagnostic_log(source,event_id,time,state,error) VALUES('"+source+"',NEW."+id+","+time+",NEW.state,NEW.error); END;");
  }
  function retention(){return Number(statement(db,"SELECT value FROM utility_meta WHERE key='retention'").get()?.value??7);}
- function clean(all=false){const days=retention();if(!all&&days===0)return 0;const cutoff=all?Number.MAX_SAFE_INTEGER:now()-days*86400000;return Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM task_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM intent_corrections WHERE time<=?').run(cutoff).changes);}
+ function clean(all=false){const days=retention();if(!all&&days===0)return 0;const cutoff=all?Number.MAX_SAFE_INTEGER:now()-days*86400000;const remove=()=>Number(statement(db,'DELETE FROM diagnostic_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM task_log WHERE time<=?').run(cutoff).changes)+Number(statement(db,'DELETE FROM intent_corrections WHERE time<=?').run(cutoff).changes);return db.isTransaction?remove():transaction(db,remove);}
  function setRetention(days){if(![0,7,14,30,90].includes(days))throw Error('无效保留时间');statement(db,"INSERT INTO utility_meta VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(days));clean();}
  function quick(){return statement(db,'SELECT * FROM quick_replies ORDER BY title,id LIMIT 100').all();}
  function setQuick(items){
