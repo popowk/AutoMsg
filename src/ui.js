@@ -33,6 +33,7 @@ function configChanged(key){configDrafts.add(key);$(configStates[key]).textConte
 function configSaved(key){configDrafts.delete(key);$(configStates[key]).textContent='';$(configStates[key]).classList.remove('is-dirty');if(key==='speech'||key==='vision')recognitionDirty();}
 for(const [id,key] of [['wa-form','account'],['lan-form','lan'],['notification-form','notify'],['speech-form','speech'],['vision-form','vision'],['translation-form','translation']])$(id).addEventListener('input',()=>configChanged(key));
 $('speech-language').addEventListener('change',()=>configChanged('speech'));
+updateSpeechLanguageHint();
 for(const id of ['update-channel','update-proxy','update-automatic'])$(id).addEventListener('input',()=>configChanged('update'));
 function connectionState(s){return ({WORKING:'在线',CONFIGURED:'已配置',STOPPED:'已停止',STARTING:'启动中',SCAN_QR_CODE:'等待扫码',RECONNECTING:'重连中',FAILED:'连接失败',LOGGED_OUT:'已退出登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'会话已被替换',ACCESS_DENIED:'接入被拒绝',AUTH_REQUIRED:'需要检查登录凭据',CONNECTED:'在线',DISCONNECTED:'已断开',OFFLINE:'离线',UNCONFIGURED:'未配置',UNAVAILABLE:'不可用'})[s]||s||'未知';}
 function action(fn){return async e=>{e?.preventDefault();$('error').textContent='';try{await fn();}catch(err){$('error').textContent=err.message;}};}
@@ -601,7 +602,7 @@ const recognitionKinds=['speech','vision'];
 const recognitionNames={speech:'语音',vision:'视觉'};
 function renderRecognition(kind,value){
  putFields(recognitionFields[kind],{...value,key:'',clearKey:false});
- if(kind==='speech'){ $('speech-cloudflare-account').value='';showCloudflareSpeechAccount(value.url,value.model===cloudflareSpeechModel); }
+ if(kind==='speech'){ $('speech-cloudflare-account').value='';showCloudflareSpeechAccount(value.url,value.model===cloudflareSpeechModel);updateSpeechLanguageHint(); }
  $(kind+'-status').textContent=value.enabled?'已启用 · '+value.model+(value.hasKey?' · 密钥已保存':''):value.url?'已配置 · 未启用':'未配置';
  configSaved(kind);
 }
@@ -643,6 +644,12 @@ const cloudflareSpeechModel='@cf/openai/whisper-large-v3-turbo';
 function cloudflareSpeechEndpoint(id){
  const account=String(id||'').trim();return /^[a-f0-9]{32}$/i.test(account)?'https://api.cloudflare.com/client/v4/accounts/'+account+'/ai/run/'+cloudflareSpeechModel:'';
 }
+function updateSpeechLanguageHint(){
+ const supported=/whisper/i.test($('speech-model').value);
+ $('speech-language').disabled=!supported;
+ $('speech-language').title=supported?'Whisper 语言提示':'当前模型未声明支持语言提示';
+}
+$('speech-model').addEventListener('input',updateSpeechLanguageHint);
 function showCloudflareSpeechAccount(url,selected=false){
  const match=String(url||'').match(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([a-f0-9]{32})\/ai\/run\/@cf\/openai\/whisper-large-v3-turbo$/i);
  $('speech-cloudflare-account-row').hidden=!match&&!selected;
