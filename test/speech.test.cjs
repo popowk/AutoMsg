@@ -288,3 +288,10 @@ test('manual re-transcription releases a queued STOP after completion or downloa
   }finally{s.close();}
  }
 });
+
+
+test('country hints prioritize explicit per-message and configured languages without assuming India or unknown callers',()=>{
+ const {voiceLanguage}=require('../src/speech.cjs');
+ assert.equal(voiceLanguage({language:'auto'},'BD'),'bn');assert.equal(voiceLanguage({},'NP'),'ne');assert.equal(voiceLanguage({},'PK'),'ur');
+ assert.equal(voiceLanguage({},'IN'),'auto');assert.equal(voiceLanguage({},''),'auto');assert.equal(voiceLanguage({language:'en'},'BD'),'en');assert.equal(voiceLanguage({language:'en'},'BD','auto'),'auto');assert.equal(voiceLanguage({},'BD','hi'),'hi');assert.throws(()=>voiceLanguage({},'BD','invalid'),/语言设置无效/);
+});
