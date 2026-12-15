@@ -372,11 +372,11 @@ async function readStats(currentAccount){
  const box=$('stats'),periodKey=JSON.stringify([account,data]);if(box.renderKey===periodKey)return;box.replaceChildren();
  const table=element('table');table.setAttribute('aria-label','周期汇总');
  const thead=element('thead'),head=element('tr');
- for(const label of ['周期','客户','消息','自动回复','人工回复','异常']){const th=element('th',label);th.scope='col';head.append(th);}thead.append(head);table.append(thead);
+ for(const label of ['周期','客户','广告来信客户','消息','自动回复','人工回复','异常']){const th=element('th',label);th.scope='col';head.append(th);}thead.append(head);table.append(thead);
  const body=element('tbody');
  for(const [key,label] of Object.entries({all:'总计',today:'今日',week:'本周',lastWeek:'上周',month:'本月',lastMonth:'上月'})){
   const d=data[key]||{},row=element('tr');row.append(element('td',label));
-  for(const value of [d.customers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
+  for(const value of [d.customers,d.adCustomers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
   body.append(row);
  }table.append(body);box.append(table);box.renderKey=periodKey;
 }
@@ -422,7 +422,7 @@ function avatarElement(customer,scope){
  }
  box.retryAvatar=load;load();return box;
 }
-function inboxQuery(){return {q:$('customer-search').value,category:$('category-filter').value,level:$('level-filter').value,unread:$('unread-only').checked?'1':'0',page,recentPage:inboxQuery.recentPage||1,selected:selectedCustomer};}
+function inboxQuery(){return {q:$('customer-search').value,category:$('category-filter').value,level:$('level-filter').value,unread:$('unread-only').checked?'1':'0',pending:$('pending-only').checked?'1':'0',page,recentPage:inboxQuery.recentPage||1,selected:selectedCustomer};}
 let inboxFlight=null;
 function loadInbox(){
  const scope=snapshot();
@@ -441,7 +441,7 @@ async function readInbox(flight){
   if(JSON.stringify(query)!==JSON.stringify(inboxQuery())){flight.again=true;return;}
   const category=$('category-filter');if(Array.isArray(data.categories)){const key=JSON.stringify(data.categories);if(category.renderKey!==key){const selected=category.value;category.replaceChildren(new Option('全部分类',''),new Option('未分类','__unclassified__'));for(const row of data.categories)if(row.intent)category.add(new Option(row.intent+' ('+row.count+')',row.intent));if(selected&&![...category.options].some(o=>o.value===selected))category.add(new Option(selected,selected));category.value=selected;category.renderKey=key;}}
   if(page>1&&!data.contacts.length){page--;flight.again=true;return;}
-  $('customer-page-count').textContent=data.contacts.length+' 位 / 本页';$('clear-customer-filters').disabled=!query.q&&!query.category&&!query.level&&query.unread!=='1';$('page-number').textContent='第 '+page+' 页';$('first-page').disabled=page<=1;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=10000||!(data.hasMore??data.contacts.length===50);
+  $('customer-page-count').textContent=data.contacts.length+' 位 / 本页';$('clear-customer-filters').disabled=!query.q&&!query.category&&!query.level&&query.unread!=='1'&&query.pending!=='1';$('page-number').textContent='第 '+page+' 页';$('first-page').disabled=page<=1;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=10000||!(data.hasMore??data.contacts.length===50);
   $('counts').textContent='未读 '+data.unread.messages+' 条 · '+data.unread.customers+' 位客户';$('counts').title=data.counts.map(x=>messageState(x.state)+': '+x.total).join(' · ');$('inbox-empty').hidden=!!selectedCustomer||data.messages.length>0;$('recent-heading').hidden=!!selectedCustomer;$('contacts-empty').hidden=data.contacts.length>0;
   const rp=query.recentPage;if(!selectedCustomer&&rp>1&&!data.messages.length){inboxQuery.recentPage=rp-1;flight.again=true;return;}
   $('recent-pagination').hidden=!!selectedCustomer||(!data.messages.length&&rp===1);$('recent-page-count').textContent=data.messages.length+' 条 / 本页 · 按时间排序';$('recent-page-number').textContent='第 '+rp+' 页';$('recent-first').disabled=rp<=1;$('recent-prev').disabled=rp<=1;$('recent-next').disabled=rp>=10000||!data.recentHasMore;
@@ -449,14 +449,14 @@ async function readInbox(flight){
   const fingerprint=JSON.stringify([current,archivedAccount,query.selected,visible]);
   if(inboxFingerprint!==fingerprint){inboxFingerprint=fingerprint;const list=$('contacts'),focused=document.activeElement?.closest?.('.contact-button')?.dataset.phone,scroll=list.scrollTop;const previousRows=new Map([...list.children].map(row=>[row.querySelector('.contact-button')?.dataset.phone,row]));const nextRows=[];
   for(const c of visible){
-   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
+   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread,c.pending_manual]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
    const row=document.createElement('div');row.className='entry';row.contactKey=key;
    const b=document.createElement('button');b.className='contact-button';b.dataset.phone=c.phone;b.setAttribute('aria-current',String(c.phone===selectedCustomer));const avatarKey=JSON.stringify([current,c.phone,c.name,c.number]);const savedAvatar=previous?.avatarKey===avatarKey?previous.querySelector('.customer-avatar'):null;row.avatarKey=avatarKey;b.append(savedAvatar||avatarElement(c,current),element('span',c.display_name||c.name||'未命名客户','contact-name'));
    const number=element('span','','contact-number-row'),numberText=element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number');numberText.title=numberText.textContent;number.append(numberText);
    if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');number.append(ad);}else if(c.source==='post'){const post=element('span','POST','contact-source');post.title='帖子来源';number.append(post);}
    b.append(number);
-   const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.paused?'人工接管':'','contact-control-state');
-   for(const field of [country,intent,control])field.title=field.textContent;
+   const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.pending_manual?'待人工':c.paused?'人工接管':'','contact-control-state');
+   for(const field of [country,intent,control])field.title=field.textContent;if(c.pending_manual){control.title='人工接管 · 尚未人工回复最新来信';control.classList.add('pending-manual');}
    meta.append(country,intent,control);b.append(meta);b.title=[c.display_name||c.name,c.number,c.country,c.intent,c.source==='ad'?'广告客户':'',c.opted_out?'已退订':c.paused?'人工接管':''].filter(Boolean).join(' · ');if(c.unread)b.append(element('span',String(c.unread),'unread-count'));b.onclick=action(()=>openConversation(c.phone));
    row.append(b);if(data.selectedContact?.phone===c.phone)row.classList.add('pinned-contact');nextRows.push(row);
   }
@@ -576,8 +576,8 @@ $('chat-history').addEventListener('scroll',()=>updateChatJump($('chat-history')
 $('jump-latest-chat').onclick=action(async()=>{const state=loadConversation.historyState;if(state?.index||state?.q){await loadConversation('latest');return;}const history=$('chat-history');history.scrollTop=history.scrollHeight;updateChatJump(history);});
 $('history-search-form').onsubmit=action(async e=>{e?.preventDefault?.();await loadConversation('search');});
 $('customer-search').oninput=()=>{page=1;$('contacts').scrollTop=0;clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInbox().catch(()=>{}),250);};
-for(const id of ['category-filter','level-filter','unread-only'])$(id).onchange=action(async()=>{page=1;$('contacts').scrollTop=0;await loadInbox();});
-$('clear-customer-filters').onclick=action(async()=>{clearTimeout(searchTimer);$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;page=1;$('contacts').scrollTop=0;await loadInbox();});
+for(const id of ['category-filter','level-filter','unread-only','pending-only'])$(id).onchange=action(async()=>{page=1;$('contacts').scrollTop=0;await loadInbox();});
+$('clear-customer-filters').onclick=action(async()=>{clearTimeout(searchTimer);$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('pending-only').checked=false;page=1;$('contacts').scrollTop=0;await loadInbox();});
 async function changeCustomerPage(next){page=Math.max(1,Math.min(10000,next));$('contacts').scrollTop=0;await loadInbox();}
 $('first-page').onclick=action(()=>changeCustomerPage(1));
 $('prev-page').onclick=action(()=>changeCustomerPage(page-1));
@@ -916,7 +916,7 @@ async function loadAccount(){
  const revision=++accountRevision,current=snapshot();resetPreview();if($('catalogue-dialog').open)$('catalogue-dialog').close();clearQR();closeQuick();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
  try{
   inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';page=1;inboxQuery.recentPage=1;setInboxView(false);
-  resetConversation();resetLogSettings();$('media-file').value='';$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').selectedPhone='';$('contacts').replaceChildren();$('messages').replaceChildren();
+  resetConversation();resetLogSettings();$('media-file').value='';$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('pending-only').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').selectedPhone='';$('contacts').replaceChildren();$('messages').replaceChildren();
   const view=await api('account-view');if(!isCurrent(current))return;
   rules=view.rules;selectedRuleId='';localeEdit='';expandedStep=null;advancedRuleId='';advancedRuleOpen=false;$('rule-search').value='';dirty=false;$('result').textContent='';$('simulation-result').replaceChildren();await loadMedia({items:view.media});if(!isCurrent(current))return;
   render();await loadWA(view);if(!isCurrent(current))return;
