@@ -37,12 +37,13 @@ test('common multilingual thanks do not call cloud intent recognition',async()=>
 
 test('AI-first preview may correct a standard quick keyword match, but respects explicit requests and local fallback',async()=>{
  const {previewIntent,simulate}=require('../src/reception-tools.cjs'),{SAMPLES}=require('../src/cloud-intent.cjs');
- const rules=[{id:'p',intent:'Purchase',priority:10,mode:'contains',receptionMode:'quick',keywords:['price'],reply:'Sales',handoff:true},{id:'o',intent:'OEM/ODM',priority:10,mode:'contains',receptionMode:'quick',keywords:['OEM'],reply:'Customization',handoff:true},{id:'s',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',keywords:['password'],reply:'Support contact',handoff:true}];
+ const rules=[{id:'p',intent:'Purchase',priority:10,mode:'contains',receptionMode:'quick',keywords:['price','buy','purchase'],reply:'Sales',handoff:true},{id:'o',intent:'OEM/ODM',priority:10,mode:'contains',receptionMode:'quick',keywords:['OEM'],reply:'Customization',handoff:true},{id:'s',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',keywords:['password'],reply:'Support contact',handoff:true}];
  const clock=1800000000000,semantic={intent:'oem',score:.95,margin:.3};
  const message='Please send a price for this arrangement';
  assert.equal(simulate(rules,[message],{clock})[0].intent,'Purchase');
  const ai=simulate(rules,[message],{clock,semantic,preferSemantic:true})[0];assert.equal(ai.intent,'OEM/ODM');assert.equal(ai.reason.kind,'cloud_intent');
  assert.equal(simulate(rules,['I forgot my password'],{clock,semantic,preferSemantic:true})[0].intent,'Support');
+ assert.notEqual(simulate(rules,['不采购整板'],{clock,semantic:{intent:'purchase'},preferSemantic:true})[0].intent,'Purchase');
  assert.equal(simulate(rules,[message],{clock,semantic})[0].intent,'Purchase');
  const lookup=new Map(Object.values(SAMPLES).flatMap((items,i)=>items.map(t=>[t,i])));
  const fetchImpl=async(url,opts)=>{const {input}=JSON.parse(opts.body);return Response.json({data:input.map((t,index)=>({index,embedding:Array.from({length:1024},(_,i)=>i===(lookup.get(t)??5)?1:0)}))});};
