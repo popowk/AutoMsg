@@ -207,3 +207,9 @@ test('chat exposes bounded history expansion, device source labels and visible s
  assert.match(js,/手机 \/ 其他设备/);assert.match(js,/AutoMsg 自动回复/);assert.match(js,/同步历史中/);
  assert.match(js,/oldTop\+history.scrollHeight-oldHeight/);
 });
+
+
+test('chat exposes manual intent classification and verified read indicators without duplicate takeover rows',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ assert.ok(html.includes('id="conversation-category"'));assert.ok(js.includes("api('customer-category'"));assert.ok(js.includes('对方已读'));assert.ok(js.includes('receipt_level===2'));assert.ok(!js.includes("'contact-mode'"));assert.ok(css.includes('.receipt-read'));
+});
