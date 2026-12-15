@@ -278,3 +278,11 @@ test('outgoing delivery and read receipts exclude incoming, group, unrelated rea
  engine.stop('12345');ev.emit('messages.update',[{key,update:{status:4}}]);assert.equal(receipts.length,3);
  }finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('avatar uses verified phone fallback for a LID and requests preview first',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-avatar-native-')),ev=new EventEmitter(),calls=[];
+ const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},profilePictureUrl:async(address,kind)=>{calls.push([address,kind]);return address==='8801712345678@s.whatsapp.net'&&kind==='preview'?'https://pps.whatsapp.net/photo':undefined;}})};
+ const engine=createNative({root,load:async()=>lib,onMessage:()=>{}});
+ try{await engine.start('12345');ev.emit('connection.update',{connection:'open'});assert.equal(await engine.avatar('12345','lid:123456789','8801712345678'),'https://pps.whatsapp.net/photo');assert.deepEqual(calls,[['123456789@lid','preview'],['123456789@lid','image'],['8801712345678@s.whatsapp.net','preview']]);}finally{engine.close();fs.rmSync(root,{recursive:true,force:true});}
+});

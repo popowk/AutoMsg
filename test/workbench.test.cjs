@@ -252,3 +252,21 @@ test('receipt address aliases use verified phone mappings and never cross unrela
   assert.equal(s.recordReceipt(alias,'out-alias',1),false);
  }finally{s.close();}
 });
+
+
+test('inbox pagination uses a lookahead row, preserves the legacy fifty-row search and pages recent previews independently',()=>{
+ const clock=1800000000000,s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345'}),getRules:()=>[]});
+ try{
+  const rows=Array.from({length:60},(_,i)=>({id:'page-message-'+i,from:'880170000'+String(i).padStart(4,'0'),name:'Page customer '+i,text:'Message '+i,timestamp:clock-i,history:true}));
+  s.enqueue(rows.slice(0,50));assert.equal(s.search('Page customer','','',1,false,'',true).length,50);
+  s.enqueue(rows.slice(50));
+  const a=s.search('Page customer','','',1,false,'',true),b=s.search('Page customer','','',2,false,'',true);
+  assert.equal(a.length,51);assert.equal(b.length,10);assert.equal(s.search('Page customer').length,50);
+  assert.equal(a[50].phone,b[0].phone);assert.equal(s.search('Page customer','','',3,false,'',true).length,0);
+  const recent1=s.recentPreviews(1),recent2=s.recentPreviews(2);
+  assert.equal(recent1.length,31);assert.equal(recent2.length,30);assert.equal(recent1[30].id,recent2[0].id);
+  assert.equal(s.recentPreviews(3).length,0);assert.equal(s.recentPreviews().length,60);
+  assert.equal(new Set([...recent1.slice(0,30),...recent2].map(r=>r.id)).size,60);
+  assert.equal(s.recentPreviews(1)[0].id,'page-message-0');
+ }finally{s.close();}
+});

@@ -288,3 +288,22 @@ test('manual re-transcription releases a queued STOP after completion or downloa
   }finally{s.close();}
  }
 });
+
+
+test('country hints prioritize explicit per-message and configured languages without assuming India or unknown callers',()=>{
+ const {voiceLanguage}=require('../src/speech.cjs');
+ assert.equal(voiceLanguage({language:'auto'},'BD'),'bn');assert.equal(voiceLanguage({},'NP'),'ne');assert.equal(voiceLanguage({},'PK'),'ur');
+ assert.equal(voiceLanguage({},'IN'),'auto');assert.equal(voiceLanguage({},''),'auto');assert.equal(voiceLanguage({language:'en'},'BD'),'en');assert.equal(voiceLanguage({language:'en'},'BD','auto'),'auto');assert.equal(voiceLanguage({},'BD','hi'),'hi');assert.throws(()=>voiceLanguage({},'BD','invalid'),/语言设置无效/);
+});
+
+
+test('Bangladesh caller and verified LID phone mapping pass Bengali to the configured recognizer; manual override does not replay replies',async()=>{
+ const hints=[],speech={...cfg,language:'auto'},bd='8801712345678',alias='lid:123456789012345';
+ const {s,calls}=setup({speech:()=>speech,recognitionResponse:opts=>{hints.push(opts.body.get('language'));return Response.json({text:'Price list'});}});
+ try{
+  s.enqueue([{...message,id:'bd-voice',from:bd},{...message,id:'lid-voice',from:alias,phoneNumber:bd}]);await settle(s);
+  assert.deepEqual(hints,['bn','bn']);const replies=calls.replies.length;
+  assert.deepEqual(await s.retranscribeVoice(bd,'bd-voice','auto'),{ok:true});await settle(s);assert.equal(hints.at(-1),null);assert.equal(calls.replies.length,replies);
+  assert.deepEqual(await s.retranscribeVoice(bd,'bd-voice','en'),{ok:true});await settle(s);assert.equal(hints.at(-1),'en');assert.equal(calls.replies.length,replies);
+ }finally{s.close();}
+});

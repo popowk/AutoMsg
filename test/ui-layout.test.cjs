@@ -213,3 +213,13 @@ test('chat exposes manual intent classification and verified read indicators wit
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
  assert.ok(html.includes('id="conversation-category"'));assert.ok(js.includes("api('customer-category'"));assert.ok(js.includes('对方已读'));assert.ok(js.includes('receipt_level===2'));assert.ok(!js.includes("'contact-mode'"));assert.ok(css.includes('.receipt-read'));
 });
+
+
+test('inbox keeps recent messages accessible on narrow screens and independent pagination controls',()=>{
+ const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
+ for(const id of ['inbox-view-switch','show-customers','show-recent','first-page','recent-pagination','recent-first','recent-prev','recent-next','recent-page-number'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.ok(js.includes('data.hasMore'));assert.ok(js.includes('data.recentHasMore'));assert.ok(js.includes('recentPage:inboxQuery.recentPage||1'));assert.ok(js.includes('m.translation||m.body'));
+ assert.match(css,/#inbox-workspace:not\(\.has-conversation\)\.show-recent \.chat-pane\{display:flex\}/);
+ assert.ok(css.includes('#contacts,#messages{flex:1;min-height:0;max-height:none;overflow:auto'));
+ assert.ok(css.includes('#chat-history{flex:1;min-height:90px;max-height:none'));
+});

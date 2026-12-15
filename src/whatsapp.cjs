@@ -14,7 +14,7 @@ const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {metadata,download,captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
-const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot}=require('./speech.cjs');
+const {audioAsset,videoAsset,speechAsset,transcribeWithRecovery,withSpeechSlot,voiceLanguage,createSpeechLimiter}=require('./speech.cjs');
 const {classify:classifyIntent}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {number,lid}=require('./message-address.cjs');
@@ -48,7 +48,7 @@ function validateSettings(input,previous={}){
 function publicSettings(s){return {phone:s?.phone||'',version:s?.version||'v25.0',enabled:!!s?.enabled,configured:!!s?.token};}
 function createReception({file,getSettings,getRules,getNotification=()=>null,getSpeech=()=>null,getIntentRecognition=()=>null,intentFetchImpl=globalThis.fetch,getTranslation=()=>null,translationFetchImpl=globalThis.fetch,cloudGuard=createCloudGuard(),getVision=()=>null,getReplyDelay=()=>null,account='',getAccountName=()=>account,backupRoot=null,cacheRoot=null,onChange=()=>{},onInbound=()=>{},fetchImpl=globalThis.fetch,now=Date.now,parallel=3,burstDelayMs=0,translationNotificationWaitMs=2500,isDraining=()=>false}){
   const db=new DatabaseSync(file),chatCache=createChatCache(cacheRoot,{now});
-  const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map();let prefetchRunning=false,avatarTail=Promise.resolve();
+  const mediaFlight=new Map(),prefetchQueue=new Set(),avatarFlight=new Map(),avatarMiss=new Map(),avatarLimiter=createSpeechLimiter({limit:3,maxQueue:61,waitMs:45000});let prefetchRunning=false;
   db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY,name TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',paused INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,phone TEXT NOT NULL,name TEXT NOT NULL,body TEXT NOT NULL,received INTEGER NOT NULL,state TEXT NOT NULL,intent TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',remote_id TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS messages_phone ON messages(phone,received); UPDATE contacts SET paused=1 WHERE phone IN (SELECT phone FROM messages WHERE state='sending'); UPDATE messages SET state='interrupted' WHERE state='sending';");
   db.exec("CREATE TABLE IF NOT EXISTS notifications(message_id TEXT PRIMARY KEY, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT ''); UPDATE notifications SET state='interrupted' WHERE state='sending';");
   const notificationColumns=new Set(statement(db,'PRAGMA table_info(notifications)').all().map(c=>c.name));
@@ -429,35 +429,40 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }finally{prefetchRunning=false;finish();}
   }
   async function customerAvatar(phone){
-    if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
-    const saved=chatCache.get('avatar',phone);if(saved)return saved;
-    const s=getSettings();if(closed||isDraining()||s?.archived||typeof s?.nativeAvatar!=='function'||!cacheRoot||avatarMiss.get(phone)>now())throw Error('头像不可用');
-    if(avatarFlight.has(phone))return avatarFlight.get(phone);
-    if(avatarFlight.size>=12)throw Error('头像请求过多');
-    const job=avatarTail.then(async()=>{
-      if(closed||isDraining()||getSettings()?.archived)throw Error('头像不可用');
-      const url=new URL(await s.nativeAvatar(phone));
+    if(closed)throw Error('头像不可用');
+    const contact=statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone);if(!contact)throw Error('客户不存在');
+    const verified=digits(contact.phone_number),key=verified||phone;
+    const saved=chatCache.get('avatar',key)||chatCache.get('avatar',phone);if(saved)return saved;
+    const s=getSettings();if(isDraining()||s?.archived||typeof s?.nativeAvatar!=='function'||!cacheRoot||s.nativeReady?.()===false||avatarMiss.get(key)>now())throw Error('头像不可用');
+    if(avatarFlight.has(key))return avatarFlight.get(key);
+    if(avatarFlight.size>=64)throw Error('头像请求过多');
+    let attempted=false;
+    const job=avatarLimiter.run(async()=>{
+      const current=getSettings();if(closed||isDraining()||current?.archived||current?.nativeReady?.()===false||typeof current?.nativeAvatar!=='function')throw Error('头像不可用');
+      attempted=true;const url=new URL(await current.nativeAvatar(phone,verified));
       if(url.protocol!=='https:'||!['pps.whatsapp.net','mmg.whatsapp.net','media.whatsapp.net'].includes(url.hostname)||url.username||url.password||url.port)throw Error('头像地址无效');
       const response=await fetchImpl(url.href,{redirect:'error',signal:AbortSignal.timeout(10000)});
       const mime=String(response.headers.get('content-type')||'').split(';')[0].toLowerCase();
       if(!response.ok||!response.body||!['image/jpeg','image/png','image/webp'].includes(mime)||Number(response.headers.get('content-length'))>512*1024){await discardBody(response);throw Error('头像不可用');}
-      const value=await readAttachment(response.body,mime,'avatar',512*1024);chatCache.put('avatar',phone,value);return value;
-    }).catch(e=>{if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(phone,now()+5*60000);throw e;}).finally(()=>{avatarFlight.delete(phone);finish();});
-    avatarFlight.set(phone,job);avatarTail=job.catch(()=>{});return job;
+      const value=await readAttachment(response.body,mime,'avatar',512*1024);chatCache.put('avatar',key,value);avatarMiss.delete(key);return value;
+    }).catch(e=>{if(attempted&&!closed&&getSettings()?.nativeReady?.()!==false){if(avatarMiss.size>=256)avatarMiss.delete(avatarMiss.keys().next().value);avatarMiss.set(key,now()+5*60000);}throw e;}).finally(()=>{avatarFlight.delete(key);finish();});
+    avatarFlight.set(key,job);return job;
   }
-  async function recognizeVoice(asset,s,speech,phone,id,{probe=false}={}){
+  async function recognizeVoice(asset,s,speech,phone,id,{probe=false,languageOverride=''}={}){
     const allowed=()=>!closed&&!isDraining()&&getSpeech()===speech&&!getSettings()?.archived&&(!phone||!statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out&&!pendingStop(db,phone));
+    const contact=statement(db,'SELECT phone_number FROM contacts WHERE phone=?').get(phone),region=country(contact?.phone_number||phone).region;
+    const hint=voiceLanguage(speech,region,languageOverride),recognitionSettings={...speech,language:hint};
     let metadata={language:'',confidence:null};
     const text=await withSpeechSlot(()=>cloudGuard.run('speech',speech,async()=>{
       if(!allowed())throw Error('语音识别配置已变更');
       const audio=await cachedDownload(id,asset,s);
       if(!allowed())throw Error('语音识别配置已变更');
-      return transcribeWithRecovery(speech,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
+      return transcribeWithRecovery(recognitionSettings,audio.mime==='application/octet-stream'&&/^(audio\/|video\/mp4)/i.test(asset.mime||'')?{...audio,mime:asset.mime}:audio,fetchImpl,{allowed,recordUsage:delta=>cloudGuard.recordUsage('speech',delta),onMetadata:value=>{metadata=value;}});
     },{probe}));
     return {text,metadata};
   }
   // Manual retries only recover the transcript; never replay an old reception flow.
-  async function retryVoice(phone,id){
+  async function retryVoice(phone,id,languageOverride=''){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const speech=getSpeech(),s=getSettings();if(!speech?.enabled||!s||s.archived)throw Error('请先启用语音识别');
     const m=statement(db,'SELECT * FROM messages WHERE phone=? AND id=?').get(phone,id);
@@ -467,7 +472,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const recognized=await recognizeVoice(asset,s,speech,phone,id,{probe:true}),text=recognized.text;
+      const recognized=await recognizeVoice(asset,s,speech,phone,id,{probe:true,languageOverride}),text=recognized.text;
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const result=statement(db,"UPDATE messages SET body=?,attachment=?,state=?,error='' WHERE id=? AND phone=? AND body='' AND state=?").run(text,attachment,guided?m.state:'recognized',id,phone,m.state);
@@ -476,7 +481,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     }catch{throw Error('重新识别失败，请检查识别服务或语音附件');}
     finally{active.delete(phone);if(!closed){void drain().catch(()=>{});void notify().catch(()=>{});}finish();}
   }
-  async function retranscribeVoice(phone,id){
+  async function retranscribeVoice(phone,id,languageOverride=''){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const speech=getSpeech(),settings=getSettings();
     if(!speech?.enabled||!settings||settings.archived)throw Error('请先启用语音识别');
@@ -485,7 +490,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     if(active.has(phone)||active.size>=limit)throw Error('消息处理中，请稍后重试');
     active.add(phone);
     try{
-      const recognized=await recognizeVoice(asset,settings,speech,phone,id,{probe:true});
+      const recognized=await recognizeVoice(asset,settings,speech,phone,id,{probe:true,languageOverride});
       if(closed||getSpeech()!==speech||getSettings()?.archived)throw Error('语音识别配置已变更');
       const attachment=JSON.stringify({...asset,...(videoAsset(m.attachment)?{speech:'recognized'}:{}),speechRecognition:recognized.metadata});
       const changed=statement(db,"UPDATE messages SET body=?,attachment=?,translation='',translation_language='',translation_state='' WHERE id=? AND phone=? AND body=? AND state=?").run(recognized.text,attachment,id,phone,m.body,m.state);
@@ -845,8 +850,13 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
   const inboxCounts=cachedQuery(db,()=>statement(db,'SELECT state,COUNT(*) AS total FROM messages GROUP BY state').all());
   const recentMessages=()=>statement(db,"SELECT m.*,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC LIMIT 200").all().map(({ingested_at,...row})=>attribution(row));
   // List previews never need the stored attachment locator or native message envelope.
-  const previewRows=cachedQuery(db,()=>statement(db,"SELECT m.id,m.phone,m.name,m.received,m.state,substr(m.body,1,240) AS body,substr(m.reply,1,240) AS reply,CASE WHEN m.attachment<>'' THEN 1 ELSE 0 END AS attachment,CASE WHEN json_valid(m.attachment) THEN json_extract(m.attachment,'$.kind') ELSE '' END AS message_kind,m.referral,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC,m.rowid DESC LIMIT 200").all().map(attribution));
-  const recentPreviews=()=>structuredClone(previewRows());
+  let previewKey='',previewRows=null;
+  function recentPreviewPage(limit,offset){
+   const key=limit+':'+offset;
+   if(previewKey!==key||!previewRows){previewKey=key;previewRows=cachedQuery(db,()=>statement(db,"SELECT m.id,m.phone,m.name,m.received,m.state,substr(m.body,1,240) AS body,substr(m.reply,1,240) AS reply,substr(m.translation,1,240) AS translation,m.unread,CASE WHEN m.attachment<>'' THEN 1 ELSE 0 END AS attachment,CASE WHEN json_valid(m.attachment) THEN json_extract(m.attachment,'$.kind') ELSE '' END AS message_kind,m.referral,c.phone_number,COALESCE(n.state,'') AS notification_state FROM messages m LEFT JOIN notifications n ON n.message_id=m.id LEFT JOIN contacts c ON c.phone=m.phone ORDER BY m.received DESC,m.rowid DESC LIMIT ? OFFSET ?").all(limit,offset).map(attribution));}
+   return structuredClone(previewRows());
+  }
+  const recentPreviews=(page)=>page===undefined?recentPreviewPage(200,0):recentPreviewPage(31,(Math.max(1,Math.min(10000,Math.floor(Number(page)||1)))-1)*30);
   async function downloadAttachment(id){
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const row=attachmentRow(id);
