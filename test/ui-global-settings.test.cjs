@@ -67,36 +67,18 @@ test('backup mutations cannot be duplicated or refresh an unrelated account',asy
 });
 
 
-test('followup incremental rendering preserves rows for identical account/customer keys and updates only changed text',()=>{
- const code=extract('function patchFollowupRows(','async function loadFollowupOverview()');
- class Node{
-  constructor(text=''){this.textContent=text;this.children=[];this.parent=null;this.scrollTop=0;this.classList={toggle:()=>{}};}
-  get childElementCount(){return this.children.length;}
-  get firstElementChild(){return this.children[0]||null;}
-  get nextElementSibling(){return this.parent?.children[this.parent.children.indexOf(this)+1]||null;}
-  append(...items){for(const item of items){item.parent=this;this.children.push(item);}}
-  replaceChildren(){for(const item of this.children)item.parent=null;this.children=[];this.textContent='';}
-  remove(){if(this.parent){const p=this.parent;p.children.splice(p.children.indexOf(this),1);this.parent=null;}}
-  insertBefore(item,cursor){if(item===cursor)return;item.remove();const i=cursor?this.children.indexOf(cursor):this.children.length;item.parent=this;this.children.splice(i,0,item);}
- }
- const root=new Node(),patch=new Function('Node',`
-  const document={activeElement:null},element=(tag,text='')=>new Node(text),button=()=>new Node(),action=fn=>fn;
-  ${code}
-  return patchFollowupRows;
- `)(Node);
- const a={account:'A',phone:'same',name:'Alice',pendingSince:1000},b={account:'B',phone:'same',name:'Bob',pendingSince:2000};
- patch(root,[a,b],61000,1,false);const [first,second]=root.children;
- patch(root,[{...b,name:'Bob updated'},a],121000,1,false);
- assert.equal(root.children[0],second);assert.equal(root.children[1],first);assert.equal(second.children[0].textContent,'Bob updated');assert.match(first.children[2].textContent,/2 分钟/);
- patch(root,[a],121000,1,false);assert.deepEqual(root.children,[first]);assert.equal(second.parent,null);
-});
-test('followup polling shares the visible-panel scheduler and is opt-in',()=>{
+
+test('overview no longer loads cross-account manual followup but preserves the individual inbox controls',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8');
+ assert.doesNotMatch(html,/多账号待人工跟进|followup-refresh|followup-auto|followup-list/);
+ assert.match(html,/id="pending-only"/);assert.match(html,/id="conversation-takeover"/);
+ assert.doesNotMatch(source,/followup-overview|maybeRefreshFollowup|followup-auto/);
  const code=extract('function pollTask(){','function armPoll(');
  const run=new Function(`
-  let panel='overview',live=true,loadingAccount=false,accountLoadFailed=false,account='A',enabled=false,visibility='visible';
-  const document={get visibilityState(){return visibility;}},$=id=>({hidden:false,checked:enabled}),activePanel=()=>panel,showGatewayStatus=()=>{},scheduleRefresh=()=>{},maybeRefreshFollowup=()=>{};
+  let panel='overview',live=true,loadingAccount=false,accountLoadFailed=false,account='A',visibility='visible';
+  const document={get visibilityState(){return visibility;}},$=id=>({hidden:false}),activePanel=()=>panel,showGatewayStatus=()=>{},scheduleRefresh=()=>{},refreshRules=()=>{};
   ${code}
-  return {pollTask,enable:v=>enabled=v,setLive:v=>live=v,hide:()=>visibility='hidden'};
+  return {pollTask,setLive:v=>live=v,hide:()=>visibility='hidden'};
  `)();
- assert.equal(run.pollTask(),null);run.enable(true);assert.equal(run.pollTask()[0],60000);run.setLive(false);assert.equal(run.pollTask()[0],10000);run.hide();assert.equal(run.pollTask(),null);
+ assert.equal(run.pollTask(),null);run.setLive(false);assert.equal(run.pollTask()[0],10000);run.hide();assert.equal(run.pollTask(),null);
 });

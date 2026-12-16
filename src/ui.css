@@ -275,7 +275,7 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 
 .runtime-health-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.runtime-health-metric,.runtime-health-account{display:grid;gap:4px;border:1px solid var(--border);border-radius:8px;padding:10px;min-width:0;overflow-wrap:anywhere}.runtime-health-accounts{display:grid;gap:8px;margin:10px 0}.runtime-health-metric strong{font-size:16px}.runtime-health-account span{font-size:12px}
 
-.followup-overdue{font-weight:600;color:#b45309}.correction-suggestions{border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0}.correction-suggestions p{margin:6px 0;overflow-wrap:anywhere}
+.correction-suggestions{border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0}.correction-suggestions p{margin:6px 0;overflow-wrap:anywhere}
 
 /* Keep account scope and sync state visible without crowding the editor. */
 .rules-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
