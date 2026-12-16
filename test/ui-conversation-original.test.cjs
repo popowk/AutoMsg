@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8').replace(/\r\n/g,'\n');
 const code=source.slice(source.indexOf('function cancelConversationCopy(){'),source.indexOf("tab('inbox');\nfunction pendingNotificationTarget(){"));
 function setup({clipboardFails=false,fallback=false,response}={}){
  const events=[],dialog={open:false,showModal(){this.open=true;},close(){this.open=false;}},field={value:'',focus(){},select(){}};

@@ -9,6 +9,7 @@ function dingURL(value){
 }
 const LINK_MINUTES=[5,10,30,60,120,360,720,1440];
 const DEFAULT_LINK_MINUTES=10;
+const handoffMinutes=value=>Number.isInteger(value)&&value>=1&&value<=60?value:1;
 function linkMinutes(value){return LINK_MINUTES.includes(value)?value:DEFAULT_LINK_MINUTES;}
 function linkDurationLabel(minutes){return minutes>=60?minutes/60+' 小时':minutes+' 分钟';}
 function validateNotification(input,previous={}){
@@ -23,10 +24,11 @@ function validateNotification(input,previous={}){
  if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
  const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
  if(input.clear!==true&&input.loginLinkMinutes!==undefined&&!LINK_MINUTES.includes(input.loginLinkMinutes))throw Error('无效免密链接有效期');
+ if(input.clear!==true&&input.handoffMinutes!==undefined&&handoffMinutes(input.handoffMinutes)!==input.handoffMinutes)throw Error('等待回复时间须为 1–60 分钟');
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
- return {enabled,url,format,secret,accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,loginLinkMinutes:input.clear===true?DEFAULT_LINK_MINUTES:linkMinutes(input.loginLinkMinutes??previous.loginLinkMinutes),desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
+ return {enabled,url,format,secret,handoffReminder:input.clear!==true&&(input.handoffReminder===undefined?previous.handoffReminder===true:input.handoffReminder===true),handoffMinutes:input.clear===true?1:handoffMinutes(input.handoffMinutes??previous.handoffMinutes),accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,loginLinkMinutes:input.clear===true?DEFAULT_LINK_MINUTES:linkMinutes(input.loginLinkMinutes??previous.loginLinkMinutes),desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }
-function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,loginLinkMinutes:linkMinutes(s?.loginLinkMinutes),desktop:s?.desktop===true,silent:s?.silent!==false};}
+function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',handoffReminder:s?.handoffReminder===true,handoffMinutes:handoffMinutes(s?.handoffMinutes),accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,loginLinkMinutes:linkMinutes(s?.loginLinkMinutes),desktop:s?.desktop===true,silent:s?.silent!==false};}
 function validateNotificationSet(input,previous={}){
  const primary=validateNotification(input,previous),secondary=input.secondary===undefined?previous.secondary:validateNotification(input.secondary,previous.secondary||{});
  if(primary.url&&secondary?.url&&new URL(primary.url).href===new URL(secondary.url).href)throw Error('两个 Webhook 地址不能相同');
@@ -74,12 +76,13 @@ function payload(message,format){
  if(ingested)data.ingested_at=ingested;
  if(dispatch)data.dispatch_at=dispatch;
  if(ingested&&dispatch&&message.dispatchAt>=message.ingested_at)data.queue_delay_ms=message.dispatchAt-message.ingested_at;
+ if(message.handoffMinutes){data.handoff_unanswered=true;data.handoff_wait_minutes=handoffMinutes(message.handoffMinutes);}
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
  if(message.chatUrl){data.chat_url=message.chatUrl;data.chat_link_valid_minutes=linkMinutes(message.chatLinkMinutes);}
  const chatLinkText=data.chat_url?'\n打开客户聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内可免密一次，之后需登录）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
- const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),...(data.ingested_at?['本地接收：'+data.ingested_at.slice(0,19).replace('T',' ')]:[]),...(data.dispatch_at?['开始推送：'+data.dispatch_at.slice(0,19).replace('T',' ')+(Number.isSafeInteger(data.queue_delay_ms)?' · 等待 '+(data.queue_delay_ms/1000).toFixed(1)+' 秒':'')]:[]),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
+ const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':data.handoff_unanswered?'AutoMsg · 人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),...(data.ingested_at?['本地接收：'+data.ingested_at.slice(0,19).replace('T',' ')]:[]),...(data.dispatch_at?['开始推送：'+data.dispatch_at.slice(0,19).replace('T',' ')+(Number.isSafeInteger(data.queue_delay_ms)?' · 等待 '+(data.queue_delay_ms/1000).toFixed(1)+' 秒':'')]:[]),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
  if(format==='dingtalk'){
   const link=chatLinkText;
   let content=text;
@@ -116,4 +119,4 @@ async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
  else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0'){const e=Error('钉钉返回错误');e.rejected=/^-?\d+$/.test(String(value?.errcode??''));throw e;}}
  else try{await response.body?.cancel?.();}catch{}
 }
-module.exports={validateNotification,publicNotification,validateNotificationSet,publicNotificationSet,payload,sendNotification,signedURL,linkMinutes};
+module.exports={validateNotification,publicNotification,validateNotificationSet,publicNotificationSet,payload,sendNotification,signedURL,linkMinutes,handoffMinutes};

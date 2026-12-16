@@ -18,7 +18,7 @@ test('committed text sends through the real composer form and submit control',()
  const {enter,submitted,send}=setup();
  assert.ok(enter().defaultPrevented);
  assert.deepEqual(submitted,[send]);
- assert.match(html,/<form id="manual-form">[^]*?<button type="submit"[^>]*>发送<\/button><\/form>/);
+ assert.match(html,/<form id="manual-form">[^]*?<button id="manual-send" type="submit"[^>]*>发送<\/button><\/div><\/form>/);
 });
 test('Chinese IME commits candidate text without sending, then next Enter sends once',()=>{
  const {enter,fire,submitted}=setup();
