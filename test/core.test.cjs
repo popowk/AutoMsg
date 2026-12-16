@@ -71,6 +71,8 @@ test('combined overview requires authentication and preserves existing read cont
  assert.equal((await request('overview-view')).status,401);await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
  const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});assert.equal(create.status,200);
  for(const scope of ['', '?account=12345']){const r=await request('overview-view'+scope);assert.equal(r.status,200);const data=await r.json();assert.deepEqual(data.summary,await(await request('overview'+scope)).json());assert.deepEqual(data.stats,await(await request('stats'+scope)).json());}
+ const scoped=await(await request('overview-view?account=12345')).json();
+ assert.deepEqual(scoped.intentDistribution,{purchase:0,distributor:0,oem:0,support:0});assert.equal('reception' in scoped,false);
 });
 
 test('combined recognition configuration validates atomically and never exposes keys',async t=>{

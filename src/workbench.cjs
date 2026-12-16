@@ -165,6 +165,16 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   return structuredClone(searchRows());
  }
  function categories(){return statement(db,"SELECT intent,COUNT(*) AS count FROM contacts GROUP BY intent ORDER BY count DESC,intent LIMIT 500").all();}
+ // Count customers, not messages: a contact can belong to only one current category.
+ const intentDistributionSnapshot=cachedQuery(db,()=>{
+  const totals={purchase:0,distributor:0,oem:0,support:0};
+  const keys=new Map([['purchase','purchase'],['采购','purchase'],['购买','purchase'],['distributor','distributor'],['代理','distributor'],['代理商','distributor'],['oem/odm','oem'],['oem','oem'],['odm','oem'],['support','support'],['技术支持','support'],['售后支持','support']]);
+  const values=[...keys.keys()];
+  const groups=statement(db,"SELECT lower(trim(intent)) AS category,COUNT(*) AS total FROM contacts WHERE lower(trim(intent)) IN ("+values.map(()=>'?').join(',')+") GROUP BY 1").all(...values);
+  for(const {category,total} of groups)totals[keys.get(category)]+=total;
+  return totals;
+ });
+ function intentDistribution(){return {...intentDistributionSnapshot()};}
  function contactRow(phone){const row=statement(db,base+' WHERE c.phone=?').get(phone);return row?attribution(row):null;}
  function exportCustomers(){
   // JSON avoids spreadsheet formula injection and includes complete records.
@@ -247,6 +257,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,categories,contactRow,stats,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,search,categories,contactRow,stats,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};

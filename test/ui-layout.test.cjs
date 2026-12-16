@@ -330,3 +330,17 @@ test('intent rule editor keeps shared matching ahead of localized reply controls
  assert.equal((view.match(/ruleAdvanced\(r\)/g)||[]).length,2);
  assert.match(css,/\.rule-copy-toolbar\{grid-column:1\/-1;display:flex/);
 });
+
+test('overview replaces reception efficiency with four labeled customer-count bars',()=>{
+ const js=read('ui.js'),css=read('ui.css');
+ const between=js.slice(js.indexOf('async function readStats('),js.indexOf('const messageState='));
+ const code=between.slice(between.indexOf('function renderIntentDistribution('));
+ const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},append(...items){this.children.push(...items);},setAttribute(){}});
+ const render=new Function('element',code+';return renderIntentDistribution;')(element);
+ assert.doesNotMatch(between,/接待效率|avgManualMs/);
+ assert.match(css,/\.intent-chart-row\{display:grid/);
+ assert.match(render(null).children[1].text,/选择账号/);
+ const labelsAndBars=panel=>panel.children[1].children.map(row=>[row.children[0].text,row.children[1].children[0].style.width,row.children[2].text]);
+ assert.deepEqual(labelsAndBars(render({purchase:4,distributor:2,oem:0,support:1})),[['购买','100%','4 人'],['代理','50%','2 人'],['OEM/ODM','0%','0 人'],['技术支持','25%','1 人']]);
+ assert.ok(labelsAndBars(render({})).every(([,width,count])=>width==='0%'&&count==='0 人'));
+});

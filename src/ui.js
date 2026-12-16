@@ -509,8 +509,8 @@ function loadStats(){
 }
 async function readStats(currentAccount){
  if(!isCurrent(currentAccount))return;
- const {summary,stats:data,reception={}}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
- const fingerprint=JSON.stringify([account,summary,data,reception]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
+ const {summary,stats:data,intentDistribution=null}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
+ const fingerprint=JSON.stringify([account,summary,data,intentDistribution]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
  $('stats-account-label').textContent=accountChoices.find(a=>a.phone===account)?.label||'未选择账号';const overview=$('account-overview'),summaryKey=JSON.stringify([account,summary]);
  if(overview.renderKey!==summaryKey){overview.replaceChildren();
  const grid=element('div','','metric-grid');
@@ -525,7 +525,7 @@ async function readStats(currentAccount){
  if(!summary.accounts.length)list.append(element('p','暂无接入账号','muted'));
  for(const a of summary.accounts){const row=button('',action(async()=>{if(await choose(a.phone)){tab('inbox');}}),{cls:'account-row overview-account'});row.append(element('strong',a.label),element('span',connectionState(a.state),'muted'),element('small','未读 '+a.unread));row.setAttribute('aria-label','查看 '+a.label+' 的客户消息');list.append(row);}
  overview.append(list);overview.renderKey=summaryKey;}
- const box=$('stats'),periodKey=JSON.stringify([account,data,reception]);if(box.renderKey===periodKey)return;box.replaceChildren();
+ const box=$('stats'),periodKey=JSON.stringify([account,data,intentDistribution]);if(box.renderKey===periodKey)return;box.replaceChildren();
  const table=element('table');table.setAttribute('aria-label','周期汇总');
  const thead=element('thead'),head=element('tr');
  for(const label of ['周期','客户','广告来信客户','消息','自动回复','人工回复','异常']){const th=element('th',label);th.scope='col';head.append(th);}thead.append(head);table.append(thead);
@@ -535,18 +535,25 @@ async function readStats(currentAccount){
   for(const value of [d.customers,d.adCustomers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
   body.append(row);
  }table.append(body);box.append(table);
- if(Object.keys(reception).length){
-  box.append(element('h3','接待效率与广告回复'));
-  const detail=element('table');detail.setAttribute('aria-label','接待效率与广告回复');const dh=element('thead'),dr=element('tr');
-  for(const title of ['周期','有效来信客户','人工回复客户','平均首次人工回复','广告来信客户','广告已回复客户','广告回复覆盖率']){const th=element('th',title);th.scope='col';dr.append(th);}dh.append(dr);detail.append(dh);
-  const db=element('tbody'),duration=ms=>Number.isFinite(ms)?(ms<60000?Math.round(ms/1000)+' 秒':ms<3600000?(ms/60000).toFixed(1)+' 分钟':(ms/3600000).toFixed(1)+' 小时'):'—';
-  for(const [key,label] of Object.entries({all:'总计',today:'今日',week:'本周',lastWeek:'上周',month:'本月',lastMonth:'上月'})){
-   const d=reception[key]||{},row=element('tr');row.append(element('td',label));
-   for(const value of [d.eligibleCustomers,d.manualCustomers,duration(d.avgManualMs),d.adCustomers,d.adRepliedCustomers,d.adCustomers?(100*d.adRepliedCustomers/d.adCustomers).toFixed(1)+'%':'—'])row.append(element('td',typeof value==='number'?value.toLocaleString('zh-CN'):String(value??'—')));
-   db.append(row);
-  }
-  detail.append(db);box.append(detail,element('p','按周期内首次有效来信至首次确认人工回复统计；排除历史同步、通话和退订事件。广告回复覆盖率包含自动与人工回复，不代表成交率。','muted'));
- }box.renderKey=periodKey;
+ box.append(renderIntentDistribution(intentDistribution));box.renderKey=periodKey;
+}
+function renderIntentDistribution(distribution){
+ const panel=element('section','','intent-distribution');
+ panel.setAttribute('aria-labelledby','intent-distribution-title');
+ const title=element('h3','客户意向分布');title.id='intent-distribution-title';panel.append(title);
+ if(!distribution){panel.append(element('p','选择账号后查看客户意向分布。','muted'));return panel;}
+ const groups=[['purchase','购买'],['distributor','代理'],['oem','OEM/ODM'],['support','技术支持']];
+ const rows=groups.map(([key,label])=>[label,Number.isSafeInteger(distribution[key])?Math.max(0,distribution[key]):0]);
+ const max=Math.max(1,...rows.map(([,count])=>count));
+ const chart=element('ul','','intent-chart');chart.setAttribute('role','list');
+ for(const [label,count] of rows){
+  const item=element('li','','intent-chart-row');
+  const track=element('span','','intent-chart-track');track.setAttribute('aria-hidden','true');
+  const bar=element('span','','intent-chart-bar');bar.style.width=(100*count/max)+'%';track.append(bar);
+  item.append(element('span',label,'intent-chart-label'),track,element('strong',count.toLocaleString('zh-CN')+' 人','intent-chart-value'));chart.append(item);
+ }
+ panel.append(chart,element('p','仅统计当前账号的这四类客户；每位客户按当前意向计一次。','muted'));
+ return panel;
 }
 const messageState=s=>({sent:'已发送',pending:'待处理',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
