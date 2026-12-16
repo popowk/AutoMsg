@@ -330,12 +330,12 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         if(!handoffStillUnanswered(m,latest)){mark('cancelled');continue;}
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
-        statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now();
-        try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),handoffMinutes:m.notification_handoff_minutes,chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
+        statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now(),timing={ingestedAt:m.ingested_at,dispatchAt:now(),slot};
+        try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),handoffMinutes:m.notification_handoff_minutes,chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent','',timing);}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
-          utilities.task(m.id,'webhook',started,e.rejected===true?'failed':'uncertain',Number.isInteger(e.status)&&e.status>=100&&e.status<=599?'HTTP '+e.status:'');
+          utilities.task(m.id,'webhook',started,e.rejected===true?'failed':'uncertain',Number.isInteger(e.status)&&e.status>=100&&e.status<=599?'HTTP '+e.status:'',timing);
           const attempt=m.notification_attempts;
           const delay=Math.max([5000,15000,45000][attempt]||0,e.retryAfterMs||0);
           if(e.status===429&&attempt<3&&delay<=900000){

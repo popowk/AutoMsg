@@ -170,8 +170,8 @@ test('expired notification links require normal login and then resolve the exact
  reception.enqueue([{id:'fixture',from:phone,name:'Synthetic customer',text:'hello',timestamp:Date.now(),history:true}]);reception.close();
  const origin='http://localhost:8765';
  const fixture=createNotificationLinks({getConfig:()=>({password:{},notification:{enabled:true,loginLink:true}}),getOrigin:()=>origin,activeAccount:()=>true,getTargetKey:()=>key});
- const params=new URLSearchParams(new URL(fixture.issue(account,phone)).hash.slice(1)),target=params.get('target');
- const stale=()=>post('notification-login',{token:params.get('chat'),target});
+ const [,token,target]=/^#c=([\w-]{43})\.(v1\.[\w-]+)$/.exec(new URL(fixture.issue(account,phone)).hash);
+ const stale=()=>post('notification-login',{token,target});
  post=await boot();
  let response=await stale();assert.equal(response.status,401);assert.equal(response.headers.get('set-cookie'),null);
  assert.equal((await post('notification-target',{target})).status,401);

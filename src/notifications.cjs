@@ -70,19 +70,14 @@ function payload(message,format){
  const routing=String(message.phone||''),phone=digits(message.phone_number)||digits(routing)||(/^\d{5,30}$/.test(routing)?routing:''),info=country(phone),kind=messageType(message);
  let transcript=false;try{transcript=(typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment)?.speech==='recognized';}catch{}
  const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:displayCustomerName(message),customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:beijingTimestamp(message.received)};
- // Keep the historical received_at field (platform event time) for existing consumers.
- // Local arrival and dispatch are distinct; dispatch is not a delivery receipt.
- const ingested=beijingTimestamp(message.ingested_at),dispatch=beijingTimestamp(message.dispatchAt);
- if(ingested)data.ingested_at=ingested;
- if(dispatch)data.dispatch_at=dispatch;
- if(ingested&&dispatch&&message.dispatchAt>=message.ingested_at)data.queue_delay_ms=message.dispatchAt-message.ingested_at;
  if(message.handoffMinutes){data.handoff_unanswered=true;data.handoff_wait_minutes=handoffMinutes(message.handoffMinutes);}
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
  if(message.chatUrl){data.chat_url=message.chatUrl;data.chat_link_valid_minutes=linkMinutes(message.chatLinkMinutes);}
- const chatLinkText=data.chat_url?'\n打开客户聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内可免密一次，之后需登录）：'+data.chat_url:'';
+ const chatLinkText=data.chat_url?'\n打开聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内免密一次）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
- const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':data.handoff_unanswered?'AutoMsg · 人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),...(data.ingested_at?['本地接收：'+data.ingested_at.slice(0,19).replace('T',' ')]:[]),...(data.dispatch_at?['开始推送：'+data.dispatch_at.slice(0,19).replace('T',' ')+(Number.isSafeInteger(data.queue_delay_ms)?' · 等待 '+(data.queue_delay_ms/1000).toFixed(1)+' 秒':'')]:[]),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
+ const title=message.test?'通知测试':(kind==='voice_call'||kind==='video_call')?'WhatsApp 来电':data.handoff_unanswered?'人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'WhatsApp 新消息';
+ const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
  if(format==='dingtalk'){
   const link=chatLinkText;
   let content=text;

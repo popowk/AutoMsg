@@ -416,6 +416,12 @@ test('notification route stays across password login and already signed-in skips
  manual.signIn();
  assert.equal(await manual.openNotificationConversation(),true);
  assert.deepEqual(manual.calls.slice(-5),[['notification-target',{target}],['choose','target-account'],['tab','inbox'],['open','customer-id'],['hash','']]);
+ const short=boot(code),compact='A'.repeat(43);
+ short.location.hash='#c='+compact+'.'+target;
+ assert.equal(await short.consumeNotificationLink(),null);
+ assert.equal(short.location.hash,'#target='+target);
+ assert.deepEqual(short.calls.find(([name])=>name==='notification-login'),['notification-login',{token:compact,target}]);
+ short.signIn();assert.equal(await short.openNotificationConversation(),true);
  const already=boot(code);already.signIn();
  await already.consumeNotificationLink();
  assert.equal(await already.openNotificationConversation(),true);

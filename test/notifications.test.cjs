@@ -148,16 +148,16 @@ test('webhook preserves original visual captions even for old unnormalized messa
  assert.equal(payload({...m,body:'Existing text'},'json').message,'Existing text');
 });
 
-test('notification exposes event, local arrival and dispatch timing without claiming delivery',()=>{
- const m={name:'Customer',phone:'123456789',id:'timing',body:'Hello',received:1800000000000,ingested_at:1800000005000,dispatchAt:1800000007500};
+test('notification shows the account in the title and keeps processing timing out of all payloads',()=>{
+ const m={accountName:'Jovision',name:'Customer',phone:'123456789',id:'timing',body:'Hello',received:1800000000000,ingested_at:1800000005000,dispatchAt:1800000007500};
  const data=payload(m,'json');
- assert.equal(data.queue_delay_ms,2500);assert.equal(data.received_at,'2027-01-15T16:00:00.000+08:00');
- assert.equal(data.ingested_at,'2027-01-15T16:00:05.000+08:00');assert.equal(data.dispatch_at,'2027-01-15T16:00:07.500+08:00');
- assert.equal(data.delivered_at,undefined);
- assert.match(payload(m,'dingtalk').text.content,/等待 2\.5 秒/);
- assert.match(payload(m,'feishu').content.text,/开始推送/);
- const missing=payload({...m,ingested_at:0},'json');assert.equal(missing.ingested_at,undefined);assert.equal(missing.queue_delay_ms,undefined);
- const skew=payload({...m,dispatchAt:m.ingested_at-1},'json');assert.equal(skew.queue_delay_ms,undefined);
+ assert.equal(data.received_at,'2027-01-15T16:00:00.000+08:00');
+ for(const key of ['queue_delay_ms','ingested_at','dispatch_at','delivered_at'])assert.equal(data[key],undefined,key);
+ for(const type of ['dingtalk','feishu']){
+  const render=payload(m,type),text=render.text?.content??render.content.text;
+  assert.match(text,/^Jovision · WhatsApp 新消息/);
+  assert.doesNotMatch(text,/本地接收|开始推送|等待|账号：Jovision/);
+ }
 });
 test('notification worker distinguishes platform timestamp from local ingestion',async()=>{
  const clock=1800000000000,calls=[];
@@ -165,7 +165,9 @@ test('notification worker distinguishes platform timestamp from local ingestion'
  try{
   s.enqueue([{id:'timing',from:'123456789',name:'Customer',text:'Hi',timestamp:clock-5000}]);
   for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
-  assert.equal(calls.length,1);assert.equal(calls[0].ingested_at,calls[0].dispatch_at);assert.notEqual(calls[0].received_at,calls[0].ingested_at);assert.equal(calls[0].queue_delay_ms,0);
+  assert.equal(calls.length,1);assert.equal(calls[0].received_at,'2027-01-15T15:59:55.000+08:00');assert.equal(calls[0].queue_delay_ms,undefined);
+  const log=s.utilities.tasks().find(row=>row.stage==='webhook'&&row.event_id==='timing');
+  assert.equal(log.detail,'Webhook 1 · 本地接收：2027-01-15 16:00:00.000 · 开始推送：2027-01-15 16:00:00.000 · 等待 0.0 秒');
  }finally{s.close();}
 });
 
@@ -360,7 +362,7 @@ test('both queued destinations receive their own login link, duration and provid
    assert.equal(data.chat_link_valid_minutes,target.loginLinkMinutes);assert.ok(data.chat_url.endsWith('#chat='+slot));
    const msg={phone:'123456789',body:'Hello',received:clock,chatUrl:data.chat_url,chatLinkMinutes:target.loginLinkMinutes};
    for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
-    assert.ok(text.includes(slot==='primary'?'30 分钟内可免密一次':'6 小时内可免密一次'));assert.ok(text.endsWith(data.chat_url));
+    assert.ok(text.includes(slot==='primary'?'30 分钟内免密一次':'6 小时内免密一次'));assert.ok(text.endsWith(data.chat_url));
    }
    assert.equal(payload({...msg,chatUrl:''},'json').chat_link_valid_minutes,undefined);
   }
@@ -373,16 +375,21 @@ test('the opaque destination survives single-use, expiry, revocation and restart
  const origin='http://localhost:8765';
  let now=100000;
  const make=()=>createNotificationLinks({getConfig:()=>config,getOrigin:()=>origin,activeAccount:()=>true,getTargetKey:()=>key,now:()=>now});
- const parse=url=>Object.fromEntries(new URLSearchParams(new URL(url).hash.slice(1)));
+ const parse=url=>{const [,chat,target]=/^#c=([\w-]{43})\.(v1\.[\w-]+)$/.exec(new URL(url).hash);return {chat,target};};
  const a=make(),one=parse(a.issue('account-1','lid:1020304')),two=parse(a.issue('account-2','12345678'));
  assert.doesNotMatch(one.target,/account-1|1020304/);
+ assert.equal(Buffer.from(one.chat,'base64url').length,32);
+ assert.equal((origin+'/#chat='+'x'.repeat(64)+'&target='+one.target).length-(origin+'/#c='+one.chat+'.'+one.target).length,31);
  const target=a.resolve(one.target);
  assert.deepEqual(target,{account:'account-1',phone:'lid:1020304'});
+ assert.equal(a.consume(one.chat,origin,true),null);
+ assert.equal(a.consume(one.chat,origin,false,target),null);
+ assert.equal(a.consume(one.chat,origin+':invalid',true,target),null);
  assert.equal(a.consume(one.chat,origin,true,a.resolve(two.target)),null);
  assert.deepEqual(a.consume(one.chat,origin,true,target),target);
  assert.equal(a.consume(one.chat,origin,true,target),null);
  assert.deepEqual(a.resolve(one.target),target);
- now+=86400000;a.sweep();assert.equal(a.consume(two.chat,origin,true),null);
+ now+=86400000;a.sweep();assert.equal(a.consume(two.chat,origin,true,a.resolve(two.target)),null);
  config.notification.loginLink=false;a.clear();
  assert.deepEqual(make().resolve(two.target),{account:'account-2',phone:'12345678'});
  assert.equal(make().consume(two.chat,origin,true),null);
