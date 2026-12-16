@@ -90,7 +90,7 @@ test('unused Cloud API and WAHA response streams are cancelled without retrying'
  assert.equal(cancelled,7);assert.equal(calls,7);
 });
 
-test('catalogue completion sends the original PDF on native accounts, including zero-step completion attachments',async()=>{
+test('catalogue requests enter the purchase flow and its completion sends the original PDF',async()=>{
  let clock=1800000000000;const calls=[],phone='123456789',rules=[];
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',enabled:true,phone:'12345',nativeReady:()=>true,nativeSend:async(p,text,asset)=>{calls.push({p,text,asset});return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  const tick=async()=>{for(let i=0;i<60&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
@@ -99,7 +99,8 @@ test('catalogue completion sends the original PDF on native accounts, including 
  const enqueue=async(id,p,text)=>{clock+=1000;s.enqueue([{id,from:p,name:'Customer',text,timestamp:clock}]);await tick();};
  await enqueue('a',phone,'buy');await enqueue('b',phone,'NVR');await enqueue('c',phone,'12');
  assert.equal(calls.length,3);assert.equal(calls[2].asset.name,'Product Manual.pdf');assert.deepEqual(Buffer.from(calls[2].asset.data),bytes);assert.equal(calls[2].asset.kind,'document');assert.equal(s.contactRow(phone).paused,0);assert.equal(s.conversation(phone,true).awaitingFollowup,true);assert.equal(s.conversation(phone,true).inbound[0].reply_media_id,doc.id);
- await enqueue('d','987654321','catalog');assert.equal(calls.length,4);assert.equal(calls[3].asset.name,'Product Manual.pdf');
+ await enqueue('d','987654321','catalog');assert.equal(calls.length,4);assert.equal(calls[3].asset,null);assert.equal(s.contactRow('987654321').intent,'Purchase');
+ await enqueue('e','987654321','NVR');await enqueue('f','987654321','12');assert.equal(calls.length,6);assert.equal(calls[5].asset.name,'Product Manual.pdf');assert.deepEqual(Buffer.from(calls[5].asset.data),bytes);
  }finally{s.close();}
 });
 test('an upload failure never reports catalogue delivery or advances the automatic flow',async()=>{

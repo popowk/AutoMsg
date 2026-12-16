@@ -24,7 +24,7 @@ test('one combined sales question then PDF, no company or country question and n
  const direct=routeIntent(matcher,'Solar CCTV 20 pcs',opts);assert.equal(direct.plan.mediaId,doc);assert.equal(direct.plan.done,true);
  const d=routeIntent(matcher,'I want to be a distributor',opts);assert.match(d.plan.reply,/cooperation/i);assert.doesNotMatch(d.plan.reply,/company name|country/i);
  const done=routeIntent(matcher,'Solar cameras for local dealers',{...opts,state:d.plan.state});assert.equal(done.plan.done,true);assert.equal(done.plan.mediaId,doc);
- const c=routeIntent(matcher,'catalog',opts);assert.equal(c.plan.mediaId,'');
+ const c=routeIntent(matcher,'catalog',opts);assert.equal(c.rule.intent,'Purchase');assert.equal(c.plan.mediaId,'');
  assert.equal(routeIntent(matcher,'Hello',opts).plan.mediaId,'');
 });
 

@@ -43,6 +43,17 @@ function phrasePresent(input,{words,needle},negation=true){
  }
  return false;
 }
+const catalogueTerms=[...groups[3].filter(x=>x!=='product manual'),...groups.find(group=>group[0]==='brochure')].map(termSpec);
+const isCatalogueRule=rule=>['catalog','catalogue','产品目录','目录'].includes(normalize(rule?.intent));
+function catalogueRequest(message){
+ const raw=normalize(message);
+ if(!raw||raw.length>1500)return false;
+ const cleaned=raw.replace(/[?？!！.。؟]+$/u,'').trim(),input={raw:cleaned,words:' '+lexical(cleaned)+' '};
+ if(catalogueTerms.some(t=>t.term===cleaned))return true;
+ if(/\b(?:don't|do not|no need to)\s+(?:send|share|forward|provide)\b|(?:不用|不要|无需)(?:再)?(?:发|寄|发送)/iu.test(cleaned))return false;
+ if(!catalogueTerms.some(t=>phrasePresent(input,t)))return false;
+ return /\b(?:send|share|show|provide|give|request|need|want|have|see|looking for|download|can i get|please|por favor|env[ií]a|enviar|mande|envie|envoyez|envoyer|partagez|puis-je|kirim|hantar|minta|tolong|boleh)\b|(?:发|给我|需要|想看|有没有|请提供|要一份)|gửi|cho tôi|vui lòng|أرسل|أريد|ارسل|أحتاج|أعطني|পাঠান|দিন|চাই|पठाउनुहोस्|चाहिन्छ|भेजें|بھیجیں/u.test(cleaned);
+}
 function adRole(rule){
  if(rule.adRole)return rule.adRole==='none'?'':rule.adRole;
  const name=normalize(rule.intent);
@@ -73,11 +84,11 @@ function compileRules(rules=[],presentation=null){
   rule,terms:[...new Set(rule.keywords.map(normalize).filter(Boolean))].map(term=>({...termSpec(term),aliases:(aliasByTerm.get(term)||[]).filter(t=>t!==term).map(termSpec)})),exclusions:(rule.exclusions||[]).map(normalize).filter(Boolean).map(termSpec)
  }));
  const welcomes=ordered.filter(r=>r.mode==='welcome'),fallbacks=ordered.filter(r=>r.mode==='fallback');
- function decide(message,clock=Date.now()){
+ function decide(message,clock=Date.now(),accept=()=>true){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const hits=[];
   for(const {rule,terms,exclusions} of entries){
-   if(!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
+   if(!accept(rule)||!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
    if(rule.mode==='exact'){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
@@ -153,4 +164,4 @@ function validateRules(rules) {
 }
 // Static audit uses the same configured alias vocabulary as the runtime matcher.
 function keywordAliasKey(keyword){return aliasByTerm.get(normalize(keyword))?.[0]||'';}
-module.exports = {matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, keywordAliasKey};
+module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, keywordAliasKey};

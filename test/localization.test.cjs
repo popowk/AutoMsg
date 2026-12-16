@@ -96,10 +96,10 @@ test('purchase, distributor and catalogue templates detect local intent and repl
  ['报价','zh','Purchase'],['代理合作','zh','Distributor'],['规格书','zh','Catalog'],
  ['sebut harga','ms','Purchase'],['pengedar','ms','Distributor'],['helaian data','ms','Catalog'],
  ['penawaran harga','id','Purchase'],['distribusi','id','Distributor'],['lembar data','id','Catalog'],
- ['mua hàng','vi','Purchase'],['đại lý','vi','Distributor'],['danh mục sản phẩm','vi','Catalog'],
- ['precio','es','Purchase'],['distribución','es','Distributor'],['folleto','es','Catalog'],
+ ['mua hàng','vi','Purchase'],['đại lý','vi','Distributor'],['danh mục sản phẩm','vi','Purchase'],
+ ['precio','es','Purchase'],['distribución','es','Distributor'],['folleto','es','Purchase'],
  ['devis','fr','Purchase'],['distributeur','fr','Distributor'],['fiche technique','fr','Catalog'],
- ['cotação','pt','Purchase'],['distribuição','pt','Distributor'],['folheto','pt','Catalog'],
+ ['cotação','pt','Purchase'],['distribuição','pt','Distributor'],['folheto','pt','Purchase'],
  ['السعر','ar','Purchase'],['موزع','ar','Distributor'],['ورقة المواصفات','ar','Catalog']
  ]){
   assert.equal(language(message),lang,message);
@@ -121,7 +121,7 @@ test('Bengali and Nepali business templates and localized quantities',()=>{
  const supportTemplate=new Function('templateLocaleCopy','supportReplies',code+';return supportTemplate;')(templateLocaleCopy,supportReplies);
  const make=(intent,keywords,fields)=>({...raw,id:intent,intent,keywords,steps:fields.map(field=>({field,question:field+'?',type:field==='Quantity'?'number':'text'})),locales:Object.fromEntries(Object.entries(templateLocales(intent)).map(([lang,l])=>[lang,{...l,steps:fields.map(field=>({field,question:templateLocaleCopy[lang][6+['Product','Quantity','Country','Company'].indexOf(field)]}))}]))});
  const matcher=compileRules(validateRules([make('Purchase',['price','buy'],['Quantity']),make('Distributor',['dealer'],['Company']),make('Catalog',['catalog'],['Product']),supportTemplate('Support')]));
- for(const [message,lang,intent] of [['দাম','bn','Purchase'],['ডিলার','bn','Distributor'],['ক্যাটালগ','bn','Catalog'],['পাসওয়ার্ড','bn','Support'],['मूल्य','ne','Purchase'],['वितरक','ne','Distributor'],['क्याटलग','ne','Catalog'],['पासवर्ड','ne','Support'],['كلمة المرور','ar','Support']]){
+ for(const [message,lang,intent] of [['দাম','bn','Purchase'],['ডিলার','bn','Distributor'],['ক্যাটালগ','bn','Purchase'],['পাসওয়ার্ড','bn','Support'],['मूल्य','ne','Purchase'],['वितरक','ne','Distributor'],['क्याटलग','ne','Purchase'],['पासवर्ड','ne','Support'],['كلمة المرور','ar','Support']]){
   assert.equal(language(message),lang);const route=routeIntent(matcher,message,{first:true,clock,account});
   assert.equal(route.rule.id,intent,message);assert.ok(route.plan.reply.startsWith(route.rule.locales[lang].reply),message);
  }

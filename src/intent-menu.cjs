@@ -4,7 +4,7 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
-const {explicitRequestRole}=require('./rules.cjs');
+const {explicitRequestRole,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -275,6 +275,22 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const reply=localized(purchaseRule,lang,'completion')||localized(purchaseRule,lang,'reply');
   return {rule:purchaseRule,match:{id:purchaseRule.id,intent:purchaseRule.intent,reply},reason:{kind:'project'},plan:{reply,mediaId:purchaseRule.completionMediaId||'',state:null,fields:[{field:'Project brief',value:projectText.slice(0,2000)}],done:true,handoff:true}};
  }
+ // Catalog is sales material, not a separate reception branch. Keep
+ // explicit support/OEM/partner requests and existing menu numbering.
+ if(catalogueRequest(message)){
+  const partner=role==='distributor'?matcher.semanticFor?.('distributor',message,clock):null;
+  if(partner)return choose(partner,{kind:'catalogue_sales'},prefillInput||message);
+  const salesDecision=matcher.decide(message,clock,rule=>!isCatalogueRule(rule));
+  const matched=salesDecision.match&&matcher.find(salesDecision.match.id);
+  if(matched)return choose(matched,{kind:'match',evidence:salesDecision.evidence},prefillInput||message);
+  if(!salesDecision.candidates.length){
+   const sales=role==='distributor'?matcher.semanticFor?.('distributor',message,clock):purchaseRule;
+   if(sales)return choose(sales,{kind:'catalogue_sales'},prefillInput||message);
+  }else{
+   const route=guide(matcher,clock,account,false,salesDecision.candidates,lang);
+   if(route)return {...route,reason:{kind:'conflict',candidates:salesDecision.candidates.slice(0,20).map(r=>label(r,lang))}};
+  }
+ }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
  // Ad entrants are sales leads, not automatically retail purchasers.
@@ -307,7 +323,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  const decision=matcher.decide(message,clock);
  if(preferSemantic&&semanticIntent&&!valid&&!advertisement&&input){
-  const candidate=matcher.quickFor?.(semanticIntent,message,clock);
+  const candidate=semanticIntent==='catalog'?(!decision.match||isCatalogueRule(decision.match)?purchaseRule:null):matcher.quickFor?.(semanticIntent,message,clock);
   if(candidate&&(!decision.match||matcher.find(decision.match.id)?.receptionMode==='quick'&&matcher.find(decision.match.id)?.mode==='contains')&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'))return choose(candidate,{kind:'cloud_intent'},prefillInput||message);
  }
  if(decision.match){
@@ -316,7 +332,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
  if(semanticIntent&&(!valid||waiting&&!state.adChoice)&&!advertisement&&input){
-  const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):matcher.semanticFor?.(semanticIntent,message,clock);
+  const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):semanticIntent==='catalog'?purchaseRule:matcher.semanticFor?.(semanticIntent,message,clock);
   if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
  }
  if(input&&waiting){
