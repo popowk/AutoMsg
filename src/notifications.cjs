@@ -71,13 +71,26 @@ function payload(message,format){
  let transcript=false;try{transcript=(typeof message.attachment==='string'?JSON.parse(message.attachment):message.attachment)?.speech==='recognized';}catch{}
  const data={event:'whatsapp.inbound',account_id:message.account||'',account_name:String(message.accountName||message.account||''),customer_name:displayCustomerName(message),customer_id:routing,customer_phone:phone,customer_country:info.country,customer_calling_code:info.callingCode,customer_source:sourceType(message.customer_referral||message.referral),message_source:sourceType(message.referral),message_id:message.id,message_type:kind,recognition_status:kind==='audio'||kind==='video'?((kind==='audio'&&message.body||transcript)?'recognized':message.state==='failed'&&String(message.error||'').startsWith('语音识别')?'failed':'unrecognized'):undefined,message:captionText(message.body,message.attachment),received_at:beijingTimestamp(message.received)};
  if(message.handoffMinutes){data.handoff_unanswered=true;data.handoff_wait_minutes=handoffMinutes(message.handoffMinutes);}
+ if(data.handoff_unanswered&&message.handoffRecords?.length){
+  data.handoff_message_count=message.handoffCount;
+  data.handoff_messages=[message,...message.handoffRecords].map((row,index)=>({
+   message_id:row.id,message_type:index?messageType(row):kind,
+   message:truncateUtf8(captionText(row.body,row.attachment),index?700:1800),
+   received_at:beijingTimestamp(row.received)
+  }));
+ }
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
  if(message.chatUrl){data.chat_url=message.chatUrl;data.chat_link_valid_minutes=linkMinutes(message.chatLinkMinutes);}
  const chatLinkText=data.chat_url?'\n打开聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内免密一次）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
  const title=message.test?'通知测试':(kind==='voice_call'||kind==='video_call')?'WhatsApp 来电':data.handoff_unanswered?'人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'WhatsApp 新消息';
- const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
+ const groupedText=data.handoff_messages&&[
+  '合并 '+data.handoff_message_count+' 条来信：',
+  ...data.handoff_messages.map((row,i)=>(i+1)+'．'+(row.message_type==='text'?'':'['+typeLabel[row.message_type]+'] ')+(row.message||'非文本消息')),
+  ...(data.handoff_message_count>data.handoff_messages.length?['其余 '+(data.handoff_message_count-data.handoff_messages.length)+' 条请在会话中查看。']:[])
+ ].join('\n');
+ const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),groupedText||'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
  if(format==='dingtalk'){
   const link=chatLinkText;
   let content=text;
