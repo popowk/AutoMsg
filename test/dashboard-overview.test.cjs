@@ -1,0 +1,53 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs');
+test('dashboard trend follows Beijing midnight, fills empty days and does not count future messages',()=>{
+ let clock=Date.parse('2026-12-16T15:59:59Z');
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT,received INTEGER,state TEXT);CREATE INDEX by_received ON messages(received)');
+  const wb=createWorkbench(db,{getSettings:()=>null,now:()=>clock});
+  const add=db.prepare("INSERT INTO messages(id,phone,received,state) VALUES(?,'12345',?,'sent')");
+  for(const [id,time] of [['before','2026-12-09T15:59:59Z'],['start','2026-12-09T16:00:00Z'],['last','2026-12-16T15:59:00Z'],['future','2026-12-16T16:00:00Z']]) add.run(id,Date.parse(time));
+  const points=wb.dashboardTrend();
+  assert.equal(points[0].date,'2026-12-10');assert.equal(points[6].date,'2026-12-16');
+  assert.deepEqual(points.map(p=>p.messages),[1,0,0,0,0,0,1]);
+  points[0].messages=999;assert.equal(wb.dashboardTrend()[0].messages,1);
+  clock+=1000;
+  assert.equal(wb.dashboardTrend()[6].date,'2026-12-17');
+  assert.deepEqual(wb.dashboardTrend().map(p=>p.messages),[0,0,0,0,0,1,1]);
+ }finally{db.close();}
+});
+test('dashboard presents accessible trend counts before the detail table',()=>{
+ const js=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const block=js.slice(js.indexOf('async function readStats('),js.indexOf('const messageState='));
+ assert.ok(block.indexOf('box.append(charts)')<block.indexOf("table.setAttribute('aria-label','周期汇总')"));
+ assert.match(block,/今日来信.*今日广告来信客户.*当前未读消息/);
+ assert.match(block,/不限周期/);
+ const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},attrs:{},append(...items){this.children.push(...items);},setAttribute(key,value){this.attrs[key]=value;}});
+ const trend=new Function('element','document',block.slice(block.indexOf('function renderInboundTrend('))+';return renderInboundTrend;')(element,{createElementNS:(_,tag)=>element(tag)});
+ const rows=trend([{date:'2026-12-16',messages:2},{date:'2026-12-17',messages:0}]).children[2].children;
+ assert.equal(rows[0].attrs['aria-label'],'2026-12-16（北京时间）：2 条来信');
+ assert.equal(rows[0].children[1].text,'2');
+ assert.equal(rows[1].children[1].text,'0');
+});
+
+test('overview has a single shell title and starts with the KPI region',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8');
+ const body=html.slice(html.indexOf('<section data-panel="overview"'),html.indexOf('<section data-panel="media"'));
+ assert.match(body,/aria-labelledby="page-title"/);
+ assert.doesNotMatch(body,/<h2>|page-heading/);
+ assert.match(body,/id="stats-account-label" class="sr-only"/);
+});
+
+test('overview selects actual account name and state without confusing a different connected account',()=>{
+ const js=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
+ const code=js.slice(js.indexOf('function renderOverviewAccount('),js.indexOf('function renderInboundTrend('));
+ const node=(tag,text='')=>({tag,text,children:[],attrs:{},append(...items){this.children.push(...items);},setAttribute(key,value){this.attrs[key]=value;}});
+ const render=new Function('element','button','action','connectionState',code+';return renderOverviewAccount;')(node,()=>node('button'),fn=>fn,s=>s==='connected'?'在线':'未连接');
+ const selected=render([{phone:'other',state:'offline',label:'Other'},{phone:'current',state:'connected',label:'海外销售'}],'current','Fallback');
+ assert.deepEqual(selected.children.map(x=>x.text),['当前账号','海外销售','在线']);
+ assert.match(selected.attrs['aria-label'],/海外销售/);
+ assert.deepEqual(render([{phone:'other',state:'connected',label:'Other'}],'current','Actual label').children.map(x=>x.text),['当前账号','Actual label','状态未同步']);
+ assert.match(js,/runtime\.hidden=summary\.accounts\.length<2/);
+});
