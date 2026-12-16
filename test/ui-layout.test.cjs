@@ -294,3 +294,18 @@ test('quick language restore retains translated sales, ad and support wording fo
   assert.equal(support.reply,templates.supportReplies[lang]||'fallback');
  }
 });
+
+test('contact level stays in the name row and its display preference survives reload without filtering',()=>{
+ const js=read('ui.js'),css=read('ui.css'),html=read('index.html');
+ assert.match(html,/id="show-contact-level" checked>显示意向等级/);
+ assert.match(js,/heading\.append\(element\('span',levelNames\[c.level\],'contact-level'\)\)/);
+ assert.match(css,/\.contact-name-row>\.unread-count\{position:static/);
+ assert.match(css,/#contacts\.hide-contact-level \.contact-name-row>\.contact-level\{display:none/);
+ const start=js.indexOf('function setupContactLevelDisplay()');
+ const init=new Function('$','localStorage',js.slice(start,js.indexOf("$('customer-search').oninput=",start)));
+ const prefs=new Map(),storage={getItem:k=>prefs.get(k),setItem:(k,v)=>prefs.set(k,v)};
+ let hidden=false;
+ const load=()=>{const toggle={checked:true};init(id=>id==='show-contact-level'?toggle:{classList:{toggle:(key,value)=>{assert.equal(key,'hide-contact-level');hidden=value;}}},storage);return toggle;};
+ let box=load();assert.equal(hidden,false);box.checked=false;box.onchange();assert.equal(hidden,true);
+ box=load();assert.equal(box.checked,false);box.checked=true;box.onchange();assert.equal(hidden,false);assert.equal(load().checked,true);
+});
