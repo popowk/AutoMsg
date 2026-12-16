@@ -169,6 +169,12 @@ function updateStepChoices(rule,step,choices){
  step.choices=choices;return true;
 }
 let advancedRuleId='',advancedRuleOpen=false;
+function ruleAdvanced(rule){
+ const advanced=element('details','','rule-advanced');advanced.append(element('summary','高级设置 · 排除词 / 优先级 / 等级 / 时段'));
+ if(advancedRuleId!==rule.id){advancedRuleId=rule.id;advancedRuleOpen=false;}
+ advanced.open=advancedRuleOpen;advanced.ontoggle=()=>{if(advanced.isConnected&&advancedRuleId===rule.id)advancedRuleOpen=advanced.open;};
+ return advanced;
+}
 function render(){
   $('rules').replaceChildren();
   const visible=matchingRules();
@@ -178,15 +184,34 @@ function render(){
   if(i<0){$('rules').append(element('p','选择或新增规则开始编辑','muted rule-empty'));return;}
   const r=rules[i],panel=element('div','','rule-edit-panel'),header=element('div','','rule-editor-heading');
   header.append(element('h3',ruleTitle(r)),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending||ruleConflict)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{const result=await api('rule-delete',{id:r.id,version:rulesVersion},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);rememberRuleVersion(result.version);render();$('error').textContent='规则已删除';}catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}}),{cls:'rule-delete'}));panel.append(header);
+  const enabled=field(header,'启用规则',r.enabled!==false,v=>r.enabled=v,'checkbox');enabled.parentElement.className='rule-header-enabled';
+  header.insertBefore(enabled.parentElement,header.children[1]);
   const editor=element('div','','rule-editor-body');
-  const languageBar=ruleGroup(editor,'话术语言'),configured=Object.keys(r.locales||{});
-  const picker=options(element('select'),[['',r.receptionMode==='quick'?'默认英语话术':'默认话术（编辑流程）'],...replyLanguages.filter(([code])=>r.receptionMode!=='quick'||code!=='en').map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
-  labeled(languageBar,'编辑内容',picker);
-  picker.onchange=()=>{localeEdit=picker.value;render();};
-  languageBar.append(element('p',localeEdit?'仅编辑当前语言文字；流程、附件和采集字段共用默认配置。':'客户语言自动识别；选择语言可编辑对应话术。','muted wide'));
+  const node=ruleGroup(editor,'识别客户需求');
+  field(node,'意向名称',r.intent,v=>{r.intent=v;header.querySelector('h3').textContent=v||'未命名规则';});
+  selectField(node,'匹配方式',[['contains','任一关键词'],['all','全部关键词'],['exact','完全匹配'],['welcome','目录欢迎语（首次未匹配）'],['fallback','默认回复（未匹配）']],r.mode,v=>{r.mode=v;render();});
+  const regular=!['welcome','fallback'].includes(r.mode);
+  if(regular){
+    const keywords=field(node,'关键词（逗号分隔）',r.keywords.join(', '),v=>r.keywords=splitWords(v));keywords.parentElement.classList.add('wide');keywords.placeholder='例如：price, buy, 报价';
+  }
+  const canChooseMode=r.mode==='contains'&&['Purchase','Distributor','OEM/ODM','Support','Catalog'].includes(r.intent);
+  if(regular){
+    const reception=ruleGroup(editor,'接待设置');
+    if(canChooseMode)selectField(reception,'接待模式',[['quick','直接接待 · 转人工'],['flow','多轮问答']],r.receptionMode||'flow',v=>{r.receptionMode=v;if(v==='quick')r.handoff=true;localeEdit='';markRulesDirty();render();});
+    selectField(reception,'广告客户入口',[['','自动（按采购/代理名称）'],['purchase','采购销售'],['distributor','代理合作'],['none','不作为广告入口']],r.adRole||'',v=>{if(v)r.adRole=v;else delete r.adRole;});
+    const menu=field(reception,'显示在接待菜单',r.menu!==false,v=>r.menu=v,'checkbox');menu.parentElement.classList.add('toggle');
+  }
+  const response=ruleGroup(editor,'回复话术','rule-copy');
+  const toolbar=element('div','','rule-copy-toolbar');
+  toolbar.append(response.firstElementChild);response.append(toolbar);
+  const configured=Object.keys(r.locales||{});
+  const picker=options(element('select'),[['',r.receptionMode==='quick'?'默认英语':'默认话术'],...replyLanguages.filter(([code])=>r.receptionMode!=='quick'||code!=='en').map(([code,name])=>[code,name+(configured.includes(code)?' · 已配置':'')])],localeEdit);
+  picker.dataset.ruleLocale='true';
+  labeled(toolbar,'话术语言',picker);
+  picker.onchange=()=>{localeEdit=picker.value;render();$('rules').querySelector('[data-rule-locale]')?.focus({preventScroll:true});};
   if(localeEdit){
-    const localeGroup=ruleGroup(editor,'当前语言话术');
-    const form=element('div','','stack wide');localeGroup.append(form);
+    response.append(element('p','仅修改当前语言文字；流程与附件共用默认配置。','muted wide'));
+    const form=element('div','','stack wide');response.append(form);
     function localizedEditor(){
       form.replaceChildren();const lang=localeEdit;
       const current=()=>r.locales?.[lang]||{};
@@ -205,21 +230,7 @@ function render(){
 
     localizedEditor();panel.append(editor);$('rules').append(panel);return;
   }
-  const node=ruleGroup(editor,'识别客户需求');
-    field(node,'意向名称',r.intent,v=>{r.intent=v;header.querySelector('h3').textContent=v||'未命名规则';});
-    const toggle=field(node,'启用规则',r.enabled!==false,v=>r.enabled=v,'checkbox');toggle.parentElement.classList.add('toggle');
-    const matchGroup=node;
-    selectField(matchGroup,'匹配方式',[['contains','任一关键词'],['all','全部关键词'],['exact','完全匹配'],['welcome','目录欢迎语（首次未匹配）'],['fallback','默认回复（未匹配）']],r.mode,v=>{r.mode=v;render();});
-    if(!['welcome','fallback'].includes(r.mode)){
-      const keywords=field(matchGroup,'关键词（逗号分隔）',r.keywords.join(', '),v=>r.keywords=splitWords(v));keywords.parentElement.classList.add('wide');keywords.placeholder='例如：price, buy, 报价';
-      const menu=field(matchGroup,'显示在业务目录',r.menu!==false,v=>r.menu=v,'checkbox');menu.parentElement.classList.add('toggle');
-      selectField(matchGroup,'广告客户入口',[['','自动（按采购/代理名称）'],['purchase','采购销售'],['distributor','代理合作'],['none','不作为广告入口']],r.adRole||'',v=>{if(v)r.adRole=v;else delete r.adRole;});
-    }
-    if(r.mode==='contains'&&['Purchase','Distributor','OEM/ODM','Support','Catalog'].includes(r.intent)){
-      selectField(node,'接待模式',[['quick','直接接待 · 转人工'],['flow','多轮问答']],r.receptionMode||'flow',v=>{r.receptionMode=v;if(v==='quick')r.handoff=true;markRulesDirty();render();});
-    }
     if(r.receptionMode==='quick'){
-      const response=ruleGroup(editor,'实际执行话术');
       const reply=field(response,'普通客户 · 明确需求回复',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');
       if(['Purchase','Distributor'].includes(r.intent)){
         const ending=field(response,'广告客户 · 结束回复',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
@@ -228,24 +239,21 @@ function render(){
         mediaField(response,'发送产品 PDF',r.completionMediaId||r.mediaId||'',v=>{r.completionMediaId=v;r.mediaId='';},true);
         if(!r.completionMediaId&&!r.mediaId)response.append(element('p','未关联产品 PDF：仅发送话术。请在素材管理或目录配置中选择。','muted wide'));
       }
-      response.append(element('p','明确意向直接回复；广告客户未明确时先询问采购或代理。发送结束后转人工，不再执行旧问答步骤。','muted wide'));
       const handoff=field(response,'完成后转人工',!!r.handoff,v=>r.handoff=v,'checkbox');handoff.parentElement.classList.add('toggle');
-      const advanced=ruleGroup(editor,'匹配条件');
-      const exclude=field(advanced,'排除词（选填）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));exclude.parentElement.classList.add('wide');
-      field(advanced,'优先级',r.priority,v=>r.priority=Number(v),'number');
-      selectField(advanced,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
+      const advanced=ruleAdvanced(r);
+      const match=ruleGroup(advanced,'匹配条件');
+      const exclude=field(match,'排除词（选填）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));exclude.parentElement.classList.add('wide');
+      field(match,'优先级',r.priority,v=>r.priority=Number(v),'number');
+      selectField(match,'意向等级',Object.entries(levelNames),r.level||'normal',v=>r.level=v);
       const defaultSchedule={zone:'Asia/Shanghai',days:[1,2,3,4,5],start:'09:00',end:'18:00'};
-      const timing=ruleGroup(editor,'触发时段');r.schedule??={...defaultSchedule,mode:'any'};
-      selectField(timing,'触发时间',[['any','全天'],['inside','工作时间'],['outside','非工作时间']],r.schedule.mode,v=>{r.schedule={...defaultSchedule,...r.schedule,mode:v};render();});
+      const timing=ruleGroup(advanced,'触发时段');r.schedule??={...defaultSchedule,mode:'any'};
+      selectField(timing,'触发时间',[['any','全天'],['inside','工作时间'],['outside','非工作时间']],r.schedule.mode,v=>{r.schedule={...defaultSchedule,...r.schedule,mode:v};advancedRuleOpen=true;render();});
       if(r.schedule.mode!=='any'){field(timing,'时区（IANA）',r.schedule.zone,v=>r.schedule.zone=v);field(timing,'工作日（0=周日，6=周六）',r.schedule.days.join(','),v=>r.schedule.days=v.split(/[,，]/).map(x=>Number(x.trim())));field(timing,'工作开始',r.schedule.start,v=>r.schedule.start=v,'time');field(timing,'工作结束',r.schedule.end,v=>r.schedule.end=v,'time');}
-      panel.append(editor);$('rules').append(panel);return;
+      editor.append(advanced);panel.append(editor);$('rules').append(panel);return;
     }
-    const response=ruleGroup(editor,'首轮回复');
-    const reply=field(response,'回复内容',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');reply.placeholder='支持 {{name}}、{{phone}}、{{field:字段名}}';
+    const reply=field(response,'首轮回复',r.reply,v=>r.reply=v,'textarea');reply.rows=3;reply.parentElement.classList.add('wide');reply.placeholder='支持 {{name}}、{{phone}}、{{field:字段名}}';
     mediaField(response,'附件',r.mediaId,v=>r.mediaId=v);
-    const advanced=element('details','','rule-advanced');advanced.append(element('summary','高级设置 · 排除词 / 优先级 / 等级 / 时段'));
-    if(advancedRuleId!==r.id){advancedRuleId=r.id;advancedRuleOpen=false;}
-    advanced.open=advancedRuleOpen;advanced.ontoggle=()=>{if(advanced.isConnected&&advancedRuleId===r.id)advancedRuleOpen=advanced.open;};
+    const advanced=ruleAdvanced(r);
     const matchAdvanced=ruleGroup(advanced,'规则细节');
     if(!['welcome','fallback'].includes(r.mode)){const exclude=field(matchAdvanced,'排除词（选填）',(r.exclusions||[]).join(', '),v=>r.exclusions=splitWords(v));exclude.parentElement.classList.add('wide');}
     field(matchAdvanced,'优先级',r.priority,v=>r.priority=Number(v),'number');
