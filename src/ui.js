@@ -1666,7 +1666,7 @@ function pendingNotificationTarget(){
  return /^#target=(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)?.[1]||'';
 }
 async function consumeNotificationLink(){
- const match=/^#chat=([a-f0-9]{64})(?:&target=(v1\.[A-Za-z0-9_-]{38,1600}))?$/.exec(location.hash);
+ const match=/^#c=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])\.(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)||/^#chat=([a-f0-9]{64})(?:&target=(v1\.[A-Za-z0-9_-]{38,1600}))?$/.exec(location.hash);
  if(!match)return null;
  const [,token,target]=match;
  // Keep only the non-login locator across password attempts and reloads.
@@ -1696,7 +1696,7 @@ action(async()=>{try{
  else await openNotificationConversation(target);
 }finally{startUpdateWatch();}})();
 window.addEventListener('hashchange',action(async()=>{
- if(!location.hash.startsWith('#chat='))return;
+ if(!/^#(?:chat|c)=/.test(location.hash))return;
  const target=await consumeNotificationLink();
  if($('dashboard').hidden)await init();
  if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';

@@ -115,9 +115,15 @@ function createUtilities(db,now=Date.now){
  }
  const putTask=statement(db,'INSERT INTO task_log(event_id,stage,time,duration_ms,state,detail) VALUES(?,?,?,?,?,?)');
  let taskWrites=0;
- function task(eventId,stage,start,state,detail=''){
+ function task(eventId,stage,start,state,detail='',timing=null){
   try{
    if(typeof eventId!=='string'||eventId.length>256||!['reception','intent','speech','vision','translation','delivery','webhook'].includes(stage)||!/^[a-z_]{1,40}$/.test(state)||!/^([a-z_]{1,60}|HTTP [0-9]{3})?$/.test(detail))return;
+   if(stage==='webhook'&&timing){
+    const stamp=t=>Number.isSafeInteger(t)&&t>0&&t<=8640000000000000-28800000?new Date(t+28800000).toISOString().slice(0,23).replace('T',' '):'';
+    const {ingestedAt,dispatchAt,slot}=timing,ingested=stamp(ingestedAt),dispatch=stamp(dispatchAt);
+    const wait=ingested&&dispatch&&dispatchAt>=ingestedAt?' · 等待 '+((dispatchAt-ingestedAt)/1000).toFixed(1)+' 秒':'';
+    detail=[slot==='secondary'?'Webhook 2':'Webhook 1',detail,ingested?'本地接收：'+ingested:'',dispatch?'开始推送：'+dispatch+wait:''].filter(Boolean).join(' · ');
+   }
    putTask.run(eventId,stage,now(),Math.max(0,Math.min(86400000,Math.round(performance.now()-start))),state,detail);
    if(++taskWrites%100===0)statement(db,'DELETE FROM task_log WHERE id <= (SELECT id FROM task_log ORDER BY id DESC LIMIT 1 OFFSET 10000)').run();
   }catch{}

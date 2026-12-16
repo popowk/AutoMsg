@@ -3,6 +3,9 @@ const crypto=require('node:crypto');
 const {linkMinutes}=require('./notifications.cjs');
 const hash=token=>crypto.createHash('sha256').update(token).digest('hex');
 const MAX_LINKS=4096;
+const LEGACY_TOKEN=/^[a-f0-9]{64}$/;
+const COMPACT_TOKEN=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/; // Canonical base64url of 32 random bytes.
+const validNotificationToken=token=>typeof token==='string'&&(LEGACY_TOKEN.test(token)||COMPACT_TOKEN.test(token));
 const TARGET_FORMAT=/^v1\.[A-Za-z0-9_-]{38,1600}$/;
 const targetContext=Buffer.from('AutoMsg notification conversation v1');
 const validAddress=x=>typeof x==='string'&&x.length>0&&x.length<=256;
@@ -56,13 +59,13 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
     const time=now(),expires=time+linkMinutes(settings.loginLinkMinutes)*60000;
     sweep(time);
     if(rows.size>=MAX_LINKS)rows.delete(rows.keys().next().value);
-    const token=crypto.randomBytes(32).toString('hex');
+    const token=crypto.randomBytes(32).toString(destination?'base64url':'hex');
     rows.set(hash(token),{account,phone,origin,slot,expires});
     nextExpiry=Math.min(nextExpiry,expires);
-    return origin+'/#chat='+token+(destination?'&target='+destination:'');
+    return origin+(destination?'/#c='+token+'.'+destination:'/#chat='+token);
   }
   function consume(token,origin,local,expected){
-    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;
+    if(!validNotificationToken(token)||(COMPACT_TOKEN.test(token)&&!expected))return null;
     const key=hash(token),row=rows.get(key);
     if(!row)return null;
     if(row.expires<=now()||!policy(row.slot)){rows.delete(key);return null;}
@@ -74,4 +77,4 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
   function clear(){rows.clear();nextExpiry=Infinity;}
   return {issue,consume,resolve:target=>openTarget(getTargetKey?.(false),target),clear,sweep,size:()=>rows.size};
 }
-module.exports={createNotificationLinks};
+module.exports={createNotificationLinks,validNotificationToken};

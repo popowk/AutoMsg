@@ -20,7 +20,7 @@ const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
-const {createNotificationLinks}=require('./notification-links.cjs');
+const {createNotificationLinks,validNotificationToken}=require('./notification-links.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {migrateSalesConfig}=require('./sales-templates.js');
@@ -202,7 +202,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/notification-login'){
         const {token,target:locator}=await body(req);
-        if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
+        if(!validNotificationToken(token))return json(res,401,{error:'通知链接无效或已过期'});
         const expected=locator===undefined?undefined:notificationLinks.resolve(locator);
         if(expected===null)return json(res,401,{error:'通知链接无效或已过期'});
         const row=notificationLinks.consume(token,'http://'+host,local,expected);
