@@ -297,7 +297,7 @@ test('quick language restore retains translated sales, ad and support wording fo
 
 test('contact level stays in the name row and its display preference survives reload without filtering',()=>{
  const js=read('ui.js'),css=read('ui.css'),html=read('index.html');
- assert.match(html,/id="show-contact-level" checked>显示意向等级/);
+ assert.match(html,/id="show-contact-level" checked><span>显示意向等级/);
  assert.match(js,/heading\.append\(element\('span',levelNames\[c.level\],'contact-level'\)\)/);
  assert.match(css,/\.contact-name-row>\.unread-count\{position:static/);
  assert.match(css,/#contacts\.hide-contact-level \.contact-name-row>\.contact-level\{display:none/);
@@ -308,4 +308,14 @@ test('contact level stays in the name row and its display preference survives re
  const load=()=>{const toggle={checked:true};init(id=>id==='show-contact-level'?toggle:{classList:{toggle:(key,value)=>{assert.equal(key,'hide-contact-level');hidden=value;}}},storage);return toggle;};
  let box=load();assert.equal(hidden,false);box.checked=false;box.onchange();assert.equal(hidden,true);
  box=load();assert.equal(box.checked,false);box.checked=true;box.onchange();assert.equal(hidden,false);assert.equal(load().checked,true);
+});
+
+
+test('customer filter checkboxes are grouped, follow the sort controls, and wrap within narrow panes',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ const group=html.match(/id="customer-sort"[\s\S]*?id="clear-customer-filters"[\s\S]*?<div class="customer-filter-toggles"[^>]*>([^]*?)<\/div>/);
+ assert.ok(group);
+ assert.deepEqual([...group[1].matchAll(/<label class="toggle"><input type="checkbox" id="([^"]+)"(?: checked)?><span>[^<]+<\/span><\/label>/g)].map(m=>m[1]),['unread-only','pending-only','search-messages','show-contact-level']);
+ assert.match(css,/\.customer-filter-toggles\{grid-column:1\/-1;display:grid;grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,7\.25rem\),1fr\)\)/);
+ assert.match(css,/\.customer-filter-toggles>\.toggle>span\{min-width:0;overflow-wrap:anywhere\}/);
 });
