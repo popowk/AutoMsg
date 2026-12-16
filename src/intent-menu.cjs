@@ -250,8 +250,16 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):matcher.semanticFor?.(semanticIntent,message,clock);
   if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
  }
- if(input&&(first||waiting)){
-  const menu=guide(matcher,clock,account,waiting,null,lang);
+ if(input&&waiting){
+  // Keep the original choices for unrecognized follow-ups instead of
+  // sending an automatic reminder on every incoming message.
+  const rule={intent:'业务目录'};
+  const draft=splitProductQuantity(message)?String(message).normalize('NFKC').trim():'';
+  const next={...state};if(draft)next.purchaseDraft=draft;else delete next.purchaseDraft;
+  return {rule,match:{intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state:next,fields:[],done:false,handoff:false,menu:true},reason:{kind:'menu_wait'}};
+ }
+ if(input&&first){
+  const menu=guide(matcher,clock,account,false,null,lang);
   if(menu){
    // Remember a strictly parsed bare pair only until the customer chooses
    // the actual business. A new unrelated message discards the draft.
