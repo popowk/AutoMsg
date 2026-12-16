@@ -233,11 +233,14 @@ function specialRequest(message,lang='en'){
  // mistaken for a product answer in an active purchase flow.
  const channels=/^(?:(?:(?:what (?:is|are)|what's|can you|could you|please|may i|can i|could i) )?(?:(?:send|share|provide|give|get|have) (?:me )?)?(?:your |the |company |official )?(?:e-?mail(?: address| id)?\s*(?:and|&|,)\s*(?:your |official |company )?(?:website|web site)(?: (?:address|link))?|(?:website|web site)(?: (?:address|link))?\s*(?:and|&|,)\s*(?:your |company )?e-?mail(?: address| id)?)(?: please| pls)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方)?(?:邮箱(?:地址)?(?:和|及|、|与)官网(?:地址)?|官网(?:地址)?(?:和|及|、|与)邮箱(?:地址)?))$/iu;
  if(channels.test(t))return {kind:'contact_details',intent:'Contact details',reply:/\p{Script=Han}/u.test(t)?'邮箱：'+facts.email+'\n官网：'+facts.website:'Email: '+facts.email+'\nWebsite: '+facts.website};
+ // These shared bare spellings inherit the conversation language.
+ if(/^e-?mail(?: (?:address|id))?$/iu.test(t))return {kind:'email',intent:'Email',lang,reply:facts.email};
+ if(/^(?:website|web site)$/iu.test(t))return {kind:'website',intent:'Website',lang,reply:facts.website};
  const multilingual=multilingualFAQ(t,lang);if(multilingual)return multilingual;
  if(requestsEmail(raw))return {kind:'email',intent:'Email',reply:facts.email};
  if(website.test(t)||/^(?:(?:what is|what's|please (?:send|share|provide)|(?:can|could) you (?:send|share|provide)) (?:me )?)?(?:your |company |official )*(?:website|web site) (?:address|link|url)(?: please| pls)?$/iu.test(t))return {kind:'website',intent:'Website',reply:facts.website};
  if(technical.test(t)&&!/微信/u.test(t))return {kind:'support_contact',intent:'Technical support contact',reply:'WhatsApp: '+facts.support};
- for(const [code,re] of headquartersLocation)if(re.test(t))return {kind:'headquarters',intent:'Headquarters',reply:headquarters[code]||headquarters.en};
+ for(const [code,re] of headquartersLocation)if(re.test(t))return {kind:'headquarters',intent:'Headquarters',lang:code,reply:headquarters[code]||headquarters.en};
  const explicit=explicitLocation(raw);
  if(explicit)return {kind:'location',intent:'Location',lang:explicit.lang,place:explicit.place};
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
@@ -258,7 +261,13 @@ function specialRequest(message,lang='en'){
  if(!question&&!short)return null;
  const cues=[['fr',/frais de livraison|délai de livraison|conditions de paiement|quantité minimale/iu],['es',/tiempo de entrega|cost[eo] de envío|cantidad mínima|formas? de pago/iu],['pt',/prazo de entrega|frete|quantidade mínima|formas? de pagamento/iu],['vi',/phí vận chuyển|thời gian giao hàng|số lượng tối thiểu/iu],['ms',/kos penghantaran/iu],['id',/ongkos kirim|biaya pengiriman|jumlah minimum/iu]];
  const answerLang=cues.find(([,re])=>re.test(t))?.[0]||lang;
- return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],reply:followup[answerLang]||followup.en,handoff:true};
+ return {kind:'special_followup',intent:({commercial:'Commercial inquiry',logistics:'Shipping inquiry',local:'Location inquiry'})[topic[0]],lang:answerLang,reply:followup[answerLang]||followup.en,handoff:true};
 }
 function pendingReply(lang){return followup[lang]||followup.en;}
-module.exports={specialRequest,requestsEmail,localDealerRequest,dealerReply,pendingReply};
+function specialDefaults(lang){
+ const international=internationalFAQ.find(row=>row[0]===lang),labels=lang==='zh'?['邮箱','官网']:international?international.slice(1,3):['Email','Website'];
+ return {email:facts.email,website:facts.website,contact_details:labels[0]+': '+facts.email+'\n'+labels[1]+': '+facts.website,headquarters:headquarters[lang]||headquarters.en,
+  support_contact:'WhatsApp: '+facts.support,local_unknown:dealerReply(lang,0),local_known:dealerReply(lang,2),
+  commercial:pendingReply(lang),shipping:pendingReply(lang),technical_parameters:pendingReply(lang)};
+}
+module.exports={specialRequest,requestsEmail,localDealerRequest,dealerReply,pendingReply,specialDefaults};

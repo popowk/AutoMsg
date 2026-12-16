@@ -6,7 +6,10 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
-const {routeIntent}=require('./intent-menu.cjs');
+const {routeIntent,menuCopy}=require('./intent-menu.cjs');
+const {languages}=require('./localization.cjs');
+const {validatePresentation}=require('./reception-presentation.cjs');
+const {specialDefaults}=require('./special-requests.cjs');
 const {publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
 const {simulate,previewIntent,auditRules}=require('./reception-tools.cjs');
@@ -33,6 +36,11 @@ const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
+const ruleVersions=new WeakMap();
+function ruleVersion(rules){
+  if(!ruleVersions.has(rules))ruleVersions.set(rules,crypto.createHash('sha256').update(JSON.stringify(rules)).digest('hex'));
+  return ruleVersions.get(rules);
+}
 function addresses(source=os.networkInterfaces) {
   return ['127.0.0.1', ...Object.values(readInterfaces(source)).flat().filter(x => x && x.family === 'IPv4' && !x.internal).map(x => x.address)];
 }
@@ -101,10 +109,17 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const notificationLinks=createNotificationLinks({
     getConfig:()=>config,
+    getTargetKey:create=>{
+      // Keep the encrypted conversation locator valid across restarts and
+      // password changes. This key is not a login credential.
+      if(!config.notificationTargetKey&&create)save({...config,notificationTargetKey:crypto.randomBytes(32).toString('hex')});
+      return /^[a-f0-9]{64}$/.test(config.notificationTargetKey||'')?Buffer.from(config.notificationTargetKey,'hex'):null;
+    },
     getOrigin:()=>lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
     activeAccount:id=>{const a=accounts.find(id);return !!a&&!a.archived;}
   });
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const liveNotificationTarget=row=>{const a=row&&accounts.find(row.account);return !!a&&!a.archived&&!!accounts.service(row.account).contactRow(row.phone);};
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
@@ -186,12 +201,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,200,{ok:true});
       }
       if(method==='POST'&&route==='/api/notification-login'){
-        const {token}=await body(req);
+        const {token,target:locator}=await body(req);
         if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
-        const row=notificationLinks.consume(token,'http://'+host,local);
+        const expected=locator===undefined?undefined:notificationLinks.resolve(locator);
+        if(expected===null)return json(res,401,{error:'通知链接无效或已过期'});
+        const row=notificationLinks.consume(token,'http://'+host,local,expected);
         if(!row)return json(res,401,{error:'通知链接无效或已过期'});
-        const target=accounts.find(row.account);
-        if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
+        if(!liveNotificationTarget(row))return json(res,404,{error:'客户或账号已不可用'});
         if(!authed){
           const session=crypto.randomBytes(32).toString('hex');
           while(sessions.size>=256)sessions.delete(sessions.keys().next().value);
@@ -201,6 +217,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,200,{ok:true,account:row.account,phone:row.phone});
       }
       if(!authed) return json(res,401,{error:'请先登录'});
+      if(method==='POST'&&route==='/api/notification-target'){
+        const {target}=await body(req),row=notificationLinks.resolve(target);
+        if(!liveNotificationTarget(row))return json(res,404,{error:'客户对话或账号已不可用'});
+        return json(res,200,{ok:true,account:row.account,phone:row.phone});
+      }
       if(method==='POST' && route==='/api/logout') {
         sessions.delete(sid);notificationLinks.clear();events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
@@ -219,13 +240,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const accountId=url.searchParams.get('account')||'';
       const account=accountId?accounts.find(accountId):null;
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
-      const currentRules=account?.rules||config.rules;
+      const currentRules=account?.rules||config.rules,presentation=accountId?account?.presentation||null:config.presentation||null;
       const service=()=>accounts.service(accountId),ok=value=>json(res,200,value),q=key=>url.searchParams.get(key);
       const endpoint=route.slice(5),accountSettings=()=>({...publicSettings(account),replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(route.startsWith('/api/')){
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{},reception:account?service().receptionStats():{}});
-          if(endpoint==='account-view')return ok({rules:currentRules,whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
+          if(endpoint==='account-view')return ok({rules:currentRules,rulesVersion:ruleVersion(currentRules),whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
           const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'');
           if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(),selectedContact:selected&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount()});}
           const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
@@ -420,9 +441,26 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/proxy-check'){const {id}=await body(req);return ok(await accounts.proxyCheck(id));}
       if(method==='POST'&&route==='/api/network-check')return account?json(res,200,await accounts.networkCheck(accountId)):json(res,400,{error:'请先保存账号'});
       if(method==='POST'&&route==='/api/account-check')return account?json(res,200,await accounts.check(accountId)):json(res,400,{error:'请先选择账号'});
+      if(route==='/api/reception-presentation'&&['GET','POST'].includes(method)){
+        let value=presentation||{order:[],locales:{}};
+        const stamp=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+        if(method==='POST'){
+          const {version,settings}=await body(req);
+          const latest=accountId?accounts.find(accountId):null;
+          if(accountId&&!latest)return json(res,404,{error:'账号不存在'});
+          const active=(accountId?latest.presentation:config.presentation)||{order:[],locales:{}};
+          if(version!==stamp(active))return json(res,409,{error:'接待设置已更新，当前草稿未保存。'});
+          value=validatePresentation(settings,accountId?latest.rules:config.rules);
+          if(accountId)accounts.setPresentation(accountId,value);else save({...config,presentation:value});
+        }
+        const matcher=compileRules(currentRules),defaults={},clock=Date.now();
+        for(const lang of languages){const {welcome,prompt,invalid}=menuCopy(matcher,clock,lang);defaults[lang]={...specialDefaults(lang),welcome,prompt,invalid};}
+        const items=currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)&&r.menu!==false).slice().sort((a,b)=>b.priority-a.priority).map(r=>({id:r.id,name:r.intent,enabled:r.enabled!==false,labels:Object.fromEntries(Object.entries(r.locales||{}).filter(([,v])=>v.label).map(([k,v])=>[k,v.label]))}));
+        return ok({version:stamp(value),settings:value,defaults,items});
+      }
       if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
-      if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard}));}
-      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??''})});}
+      if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard,presentation}));}
+      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??'',presentation})});}
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});
         try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, max-age=3600'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
@@ -490,24 +528,32 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         service().pause(phone,paused);return ok({ok:true});
       }
       if(method==='GET' && route==='/api/rules') return ok({rules:currentRules});
+      if(method==='GET'&&route==='/api/rules-state'){
+        const version=ruleVersion(currentRules);
+        return ok({version,...(q('version')===version?{}:{rules:currentRules})});
+      }
       if(method==='POST'&&route==='/api/rule-delete'){
-        const {id}=await body(req);
+        const {id,version}=await body(req);
         if(typeof id!=='string'||!id||id.length>512)return json(res,400,{error:'无效规则编号'});
         const latest=accountId?accounts.find(accountId)?.rules:config.rules;
         if(!latest)return json(res,404,{error:'账号不存在'});
+        if(version!==undefined&&version!==ruleVersion(latest))return json(res,409,{error:'后台规则已更新。已保留当前编辑，请先核对后再读取后台版本。'});
         const next=latest.filter(r=>r.id!==id);
-        if(next.length!==latest.length){if(accountId)accounts.setRules(accountId,next);else save({...config,rules:next});}
-        return ok({ok:true,deleted:next.length!==latest.length});
+        if(next.length!==latest.length){if(accountId)accounts.setRules(accountId,next);else save({...config,rules:next});events.emit(accountId);}
+        return ok({ok:true,deleted:next.length!==latest.length,version:ruleVersion(next)});
       }
       if(method==='POST' && route==='/api/rules') {
-        const {rules}=await body(req);
-        const validated=validateRules(rules);const available=new Set(account?service().media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id))))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(account)accounts.setRules(accountId,validated);else save({...config,rules:validated});
-        return ok({ok:true,rules:validated});
+        const {rules,version}=await body(req);
+        const latest=accountId?accounts.find(accountId)?.rules:config.rules;
+        if(!latest)return json(res,404,{error:'账号不存在'});
+        if(version!==undefined&&version!==ruleVersion(latest))return json(res,409,{error:'后台规则已更新。已保留当前编辑，请先核对后再读取后台版本。'});
+        const validated=validateRules(rules);const available=new Set(account?service().media.list().map(m=>m.id):[]);if(validated.some(r=>mediaIds(r).some(id=>!available.has(id))))return json(res,400,{error:'规则引用了当前账号不存在的素材'});if(accountId)accounts.setRules(accountId,validated);else save({...config,rules:validated});
+        events.emit(accountId);return ok({ok:true,rules:validated,version:ruleVersion(validated)});
       }
       if(method==='POST' && route==='/api/preview') {
         const {message}=await body(req);
         if(typeof message!=='string') return json(res,400,{error:'无效消息'});
-        const {match,plan}=routeIntent(compileRules(currentRules),message,{first:true,account:'preview'})||{};
+        const {match,plan}=routeIntent(compileRules(currentRules,presentation),message,{first:true,account:'preview'})||{};
         return ok({match:match?{...match,reply:plan.reply}:null});
       }
       return json(res,404,{error:'接口不存在'});
