@@ -198,6 +198,16 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   return {value,clock,until:Math.min(ranges.today[0]+86400000,next??Infinity)};
  }
  const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ const dayMs=86400000;
+ const trendSnapshot=cachedQuery(db,clock=>{
+  const day=periods(clock).today[0],start=day-6*dayMs;
+  const points=Array.from({length:7},(_,i)=>({date:new Date(start+i*dayMs+8*3600000).toISOString().slice(0,10),messages:0}));
+  const rows=statement(db,"SELECT CAST((received-?)/86400000 AS INTEGER) AS bucket,COUNT(*) AS total FROM messages WHERE received>=? AND received<=? GROUP BY 1").all(start,start,clock);
+  for(const {bucket,total} of rows)points[bucket].messages=total;
+  const next=statement(db,"SELECT MIN(received) AS due FROM messages WHERE received>?").get(clock).due;
+  return {points,clock,until:Math.min(day+dayMs,next??Infinity)};
+ },(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ function dashboardTrend(){return structuredClone(trendSnapshot(now()).points);}
  function stats(){return structuredClone(statsSnapshot(now()).value);}
  // A period cohort measures from the first eligible inbound in that
  // period, not from takeover time. Only confirmed live manual sends count.
@@ -257,6 +267,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,categories,contactRow,stats,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};
