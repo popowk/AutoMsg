@@ -252,6 +252,22 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 /* One bounded history page at a time; toolbar stays usable on narrow screens. */
 .history-toolbar{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;padding:3px 0}.history-toolbar form{display:flex;align-items:center;gap:4px;flex:1;min-width:130px;margin:0}.history-toolbar input{width:100%;min-width:70px;height:30px}.history-toolbar button{min-height:30px;font-size:12px;white-space:nowrap;padding:3px 7px}.history-toolbar #history-position{font-size:11px;color:var(--muted);white-space:nowrap}
 
+/* Maintenance: two task groups, secondary tools collapsed. */
+[data-settings-page=maintenance]{gap:10px}
+[data-settings-page=maintenance] .maintenance-card{padding:12px}
+[data-settings-page=maintenance] .maintenance-heading{margin:0 0 5px;padding:0 0 7px;gap:7px 12px}
+.maintenance-title,.maintenance-health{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.maintenance-title .version-label{white-space:nowrap}
+[data-settings-page=maintenance] .maintenance-heading .settings-actions{margin:0}
+.maintenance-update-status p,.maintenance-health p,.maintenance-export-note{margin:5px 0;font-size:12px}
+.maintenance-update-status p:empty,.maintenance-card #diagnostics:empty{display:none}
+.maintenance-detail{margin:4px 0 0;padding:0 8px}
+.maintenance-detail>summary,.maintenance-records summary{font-size:12px}
+.maintenance-detail[open]{padding-bottom:7px}
+.maintenance-options .toggle{align-self:end}
+.maintenance-records details{margin:4px 0}
+.maintenance-card .maintenance-export-note{margin-bottom:0}
+
 /* Recognition cards share the same outer grid, spacing, control widths and footer rhythm. */
 [data-settings-page=recognition]{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:10px}
 #recognition-form{grid-column:1/-1;display:block;min-width:0;margin:0}
@@ -264,6 +280,9 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 [data-settings-page=recognition] .recognition-toggles{gap:6px 12px}
 [data-settings-page=recognition] .settings-actions{grid-column:1/-1}
 [data-settings-page=recognition] p[role=status]:empty{display:none}
+[data-settings-page=recognition] .recognition-inline{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+[data-settings-page=recognition] .recognition-limit{display:inline-flex;flex-direction:row;align-items:center;gap:6px;white-space:nowrap}
+[data-settings-page=recognition] .recognition-limit input[type=number]{width:70px;min-width:0}
 [data-settings-page=recognition] .settings-card .stack input:not([type=checkbox]):not([type=hidden]),[data-settings-page=recognition] .settings-card .stack select{width:100%;height:34px;min-height:34px}
 [data-settings-page=recognition] .settings-card p.muted{font-size:12px;line-height:1.45;margin:0;grid-column:1/-1}
 [data-settings-page=recognition] .settings-card .settings-actions{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}

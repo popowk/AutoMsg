@@ -345,6 +345,18 @@ test('overview replaces reception efficiency with four labeled customer-count ba
  assert.ok(labelsAndBars(render({})).every(([,width,count])=>width==='0%'&&count==='0 人'));
 });
 
+
+test('maintenance groups update, logs and diagnostics while retaining all controls',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ const view=html.slice(html.indexOf('data-settings-page="maintenance"'),html.indexOf('</section><section data-panel=',html.indexOf('data-settings-page="maintenance"')));
+ assert.equal((view.match(/<section class="settings-card/g)||[]).length,2);
+ for(const id of ['installed-version','check-update','apply-update','update-channel','update-proxy','update-automatic','save-update-channel','refresh-logs','system-diagnostics','log-days','save-log-days','clear-logs','runtime-health-refresh','runtime-health','notification-failures','intent-corrections','task-diagnostics'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.match(view,/<summary>运行健康<\/summary>/);
+ assert.match(view,/<summary>更多记录<\/summary>/);
+ assert.match(view,/不含客户原文或密钥/);
+ assert.match(css,/\[data-settings-page=maintenance\] \.maintenance-card/);
+});
+
 test('compact recognition copy retains service routing, budgets and protected defaults',()=>{
  const html=read('index.html'),css=read('ui.css');
  const card=html.slice(html.indexOf('data-settings-page="recognition"'),html.indexOf('data-settings-page="notify"'));
@@ -352,4 +364,10 @@ test('compact recognition copy retains service routing, budgets and protected de
  for(const phrase of ['语音发送至指定识别服务','识别失败不自动回复','文字未匹配才发送画面','5 MB','文本发送至 Azure','不参与自动回复','本地兜底','号码字段','人工接管优先'])assert.ok(card.includes(phrase),phrase);
  assert.equal((card.match(/class="recognition-pair"/g)||[]).length,6);
  assert.match(css,/recognition\] \.settings-actions\{grid-column:1\/-1\}/);
+});
+
+test('speech and vision settings have no nested disclosure and keep explicit local budget',()=>{
+ const html=read('index.html');const from=html.indexOf('<section class="settings-card recognition-section"'),to=html.indexOf('<h3>意向识别</h3>',from),view=html.slice(from,to);
+ assert.doesNotMatch(view,/<details\b/);assert.match(view,/本机用量保护，不是云服务免费额度/);
+ for(const id of ['speech-budget','speech-clear-key','speech-clear','vision-clear-key','vision-clear','recognition-save'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
 });
