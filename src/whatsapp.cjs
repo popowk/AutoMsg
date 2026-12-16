@@ -668,8 +668,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
-        const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
-        if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
+        const oldLang=c.language||(state&&state.account===s?.phone&&now()<state.expires?state.lang:'');
+        let lang=language(m.body,oldLang);
         let prefillInput;
         if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='opening'){
           m={...m,body:JSON.parse(m.purchase_group).input};
@@ -690,6 +690,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
           if(!details||check.fields.length!==prefillCount(details)){set('failed','','','','合并接待流程已变更，请人工查看');return;}
           prefillInput=group.input;
         }
+        lang=language(m.body,oldLang);
+        if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         let advertisement=false;
         try{advertisement=referral(JSON.parse(m.referral||'null'))?.type==='ad'||first&&referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
         const phoneInfo=country(c.phone_number||c.phone);
@@ -780,7 +782,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // valid continuation must advance, while invalid answers and
         // repeated standalone responses retain the ordinary cooldown.
         const advancing=route?.reason?.kind==='flow'&&!plan.invalid&&!plan.menu;
-        if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
+        if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&route?.reason?.kind!=='language_preference'&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
         return (async()=>{
         set('sending',match.intent,reply);const started=performance.now();
         try{

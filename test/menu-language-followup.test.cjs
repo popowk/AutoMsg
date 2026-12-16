@@ -134,3 +134,82 @@ test('the first consecutive plain-text burst gets one reply even if neither mess
   await settle();assert.equal(count(phone),2);assert.equal(calls.at(-1).text,'Support reply.');
  }finally{s.close();}
 });
+
+const bilingual=validateRules([
+ {id:'purchase',intent:'Purchase',priority:20,mode:'contains',keywords:['quotation','devis','cotización'],reply:'Sales in English.',locales:{bn:{label:'পণ্য ক্রয়',reply:'বাংলায় বিক্রয় উত্তর।'},fr:{label:'Achat',reply:'Réponse commerciale.'},es:{label:'Compra',reply:'Respuesta comercial.'}}},
+ {id:'support',intent:'Support',priority:10,mode:'contains',keywords:['broken','মেরামত'],reply:'English support.',locales:{bn:{label:'প্রযুক্তিগত সহায়তা',reply:'বাংলায় প্রযুক্তিগত সহায়তা।'},ar:{label:'دعم فني',reply:'دعم فني بالعربية.'}}}
+]);
+
+test('explicit Bangla after English translates the same menu once and persists for numeric and short follow-ups',async()=>{
+ const calls=[],phone='8801700000001';
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(_,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>bilingual});
+ const put=async(id,text)=>{
+  s.enqueue([{id,from:phone,name:'Synthetic',text,timestamp:clock}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setTimeout(r,3));
+  assert.equal(s.idle(),true);
+ };
+ try{
+  await put('one','Hello');
+  await put('two','ভাই বাংলাতে বলেন');
+  await put('three','Can you speak Bangla?');
+  await put('four','OK');
+  await put('five','Hello');
+  assert.equal(calls.length,2);
+  assert.match(calls[0],/1\. Purchase/);
+  assert.match(calls[1],/1\. পণ্য ক্রয়\n2\. প্রযুক্তিগত সহায়তা/);
+  await put('six','২');
+  assert.equal(calls[2],'বাংলায় প্রযুক্তিগত সহায়তা।');
+ }finally{s.close();}
+});
+
+test('a later French or Spanish request routes business directly, and a plain language change keeps the selected numbering',()=>{
+ const m=compileRules(bilingual),opts={account,clock};
+ const state=routeIntent(m,'Hello',{...opts,first:true}).plan.state;
+ for(const [input,lang,reply] of [['Bonjour, je voudrais un devis','fr','Réponse commerciale.'],['Necesito una cotización','es','Respuesta comercial.']]){
+  const result=routeIntent(m,input,{...opts,state});assert.equal(result.plan.reply,reply);
+  assert.equal(require('../src/intent-menu.cjs').language(input),lang);
+ }
+ assert.equal(routeIntent(m,'প্রযুক্তিগত সহায়তা',{...opts,state}).plan.reply,'বাংলায় প্রযুক্তিগত সহায়তা।');
+ const changed=routeIntent(m,'Por favor, responde en español',{...opts,state});
+ assert.equal(changed.plan.state.lang,'es');
+ assert.deepEqual(changed.plan.state.menu.map(x=>x.id),state.menu.map(x=>x.id));
+ assert.equal(routeIntent(m,'1',{...opts,state:changed.plan.state}).plan.reply,'Respuesta comercial.');
+ assert.equal(routeIntent(m,'ممكن إصلاح الكاميرا؟',{...opts,state}).plan.reply,'دعم فني بالعربية.');
+});
+
+test('opening greeting plus requested Bangla merges to one Bangla menu; latest non-greeting language survives neutral selection',async()=>{
+ const calls=[],first='8801700000002',second='8801700000003';
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:50,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>bilingual});
+ const put=(id,from,text)=>s.enqueue([{id,from,name:'Synthetic',text,timestamp:clock}]);
+ const wait=async()=>{for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setTimeout(r,6));assert.equal(s.idle(),true);};
+ try{
+  put('b1',first,'Hello');put('b2',first,'ভাই বাংলাতে বলেন');
+  await new Promise(r=>setTimeout(r,85));await wait();
+  assert.equal(calls.length,1);assert.match(calls[0].text,/পণ্য ক্রয়/);
+  put('p1',second,'Hello');await new Promise(r=>setTimeout(r,85));await wait();
+  put('p2',second,'আমি পরে বিস্তারিত জানাব');await wait();
+  assert.equal(calls.length,2);
+  put('p3',second,'2');await wait();
+  assert.equal(calls.at(-1).text,'বাংলায় প্রযুক্তিগত সহায়তা।');
+ }finally{s.close();}
+});
+
+test('a localization request during data collection does not consume the requested product field',()=>{
+ const m=compileRules(validateRules([{id:'buy',intent:'Purchase',priority:10,mode:'contains',keywords:['quotation'],reply:'Sales',steps:[{field:'Product',type:'text',question:'Which product?'},{field:'Quantity',type:'number',question:'How many?'}],locales:{bn:{steps:[{field:'Product',question:'কোন পণ্য?'},{field:'Quantity',question:'কতটি?'}]}}}]));
+ const opts={account,clock};
+ const start=routeIntent(m,'quotation',{...opts,first:true}).plan.state;
+ const switched=routeIntent(m,'ভাই বাংলাতে বলেন',{...opts,state:start}).plan;
+ assert.equal(switched.reply,'কোন পণ্য?');assert.equal(switched.state.lang,'bn');
+ assert.equal(switched.state.index,start.index);assert.deepEqual(switched.state.fields,[]);
+ const next=routeIntent(m,'CCTV camera',{...opts,state:switched.state}).plan;
+ assert.equal(next.reply,'কতটি?');
+});
+
+test('language switch requests cover all supported reply locales without swallowing mixed business text',()=>{
+ const {requestedLanguage}=require('../src/intent-menu.cjs');
+ for(const [input,lang] of [['English please','en'],['请用中文回复','zh'],['Tolong balas dalam Bahasa Melayu','ms'],['tolong jawab dalam bahasa indonesia','id'],['Vui lòng trả lời bằng tiếng Việt','vi'],['Responda en español','es'],['Répondez en français','fr'],['Fale em português','pt'],['رد بالعربية','ar'],['ভাই বাংলাতে বলেন','bn'],['कृपया नेपालीमा जवाफ दिनुहोस्','ne']])
+  assert.equal(requestedLanguage(input),lang,input);
+ assert.equal(requestedLanguage('Could you reply in English about my broken camera?'),'');
+ assert.equal(requestedLanguage('Hello\nPlease reply in Bangla'),'bn');
+ assert.equal(requestedLanguage('Reply in Bangla\nPlease send a quote'),'');
+});

@@ -22,11 +22,42 @@ const copy={
  pt:['Olá! Como podemos ajudar?','Escolha uma opção disponível.','Qual destas opções descreve melhor o que você precisa?','Responda com um número ou diga o que precisa.','Obrigado pela imagem. Como podemos ajudar?','Obrigado pela imagem do produto. Deseja uma cotação ou informações sobre o produto?','Obrigado pela imagem. Precisa de suporte técnico ou informações sobre o produto?','Diga-nos o que precisa.'],
  ar:['مرحبًا! كيف يمكننا مساعدتك؟','يرجى اختيار خيار متاح.','أي من هذه الخيارات يصف احتياجك بشكل أفضل؟','يرجى الرد برقم أو توضيح ما تحتاجه.','شكرًا لإرسال الصورة. كيف يمكننا مساعدتك؟','شكرًا لصورة المنتج. هل تريد عرض سعر أم معلومات عن المنتج؟','شكرًا للصورة. هل تحتاج إلى دعم فني أم معلومات عن المنتج؟','يرجى توضيح ما تحتاجه.']
 };
-// Anchor the whole message so a language preference cannot hide a business request.
-const englishOnly=input=>/^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:in )?|use )english(?: please)?|(?:in )?english(?: please)?)[.!?。！\s]*$/u.test(input);
+// Recognize standalone language requests without swallowing business details.
+const languageNames={
+ en:'english|英语|英文|ইংরেজি|الإنجليزية|inglés|anglais|inglês',bn:'bengali|bangla|বাংলা(?:য়|য়|তে)?|孟加拉语',ne:'nepali|नेपाली(?:मा)?|尼泊尔语',
+ ar:'arabic|العربية|عربي|阿拉伯语',zh:'chinese|mandarin|中文|普通话',es:'spanish|español|西班牙语',fr:'french|français|法语',pt:'portuguese|português|葡萄牙语',ms:'malay|bahasa melayu|马来语',id:'indonesian|bahasa indonesia|印尼语',vi:'vietnamese|tiếng việt|越南语'
+};
+function requestedLanguage(message){
+ const lines=norm(message).split(/\n+/u).map(x=>x.trim()).filter(Boolean);
+ if(!lines.length||lines.slice(0,-1).some(x=>!isGreeting(x)&&!isAcknowledgement(x)))return '';
+ const input=lines.at(-1).replace(/[.!?。！？،؟।]+$/u,'').trim();
+ if(input.length>120)return '';
+ for(const [lang,names] of Object.entries(languageNames)){
+  if(new RegExp('^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:to me )?(?:in )?|use )|in )?(?:'+names+')(?: please)?$','u').test(input))return lang;
+ }
+ if(/^(?:ভাই[,، ]+)?(?:দয়া করে |দয়া করে )?বাংলা(?:য়|য়|তে)? (?:বলুন|বলেন|বলো|লিখুন|লিখেন|কথা বলুন|উত্তর দিন|কথা বলেন)$/u.test(input))return 'bn';
+ if(/^(?:please )?(?:b(?:hai|haiya)[, ]+)?bangla(?: te| e)? (?:bolen|bolun|bolo)$/u.test(input))return 'bn';
+ if(/^(?:कृपया )?नेपालीमा (?:बोल्नुहोस्|भन्नुहोस्|लेख्नुहोस्|जवाफ दिनुहोस्)$/u.test(input))return 'ne';
+ if(/^(?:من فضلك )?(?:(?:تحدث|تكلم|رد|أجب|اكتب) )?بالعربية(?: من فضلك)?$/u.test(input))return 'ar';
+ if(/^(?:麻烦|请)?(?:用|说|讲)(中文|普通话|英文|英语|孟加拉语|尼泊尔语|阿拉伯语|西班牙语|法语|葡萄牙语|越南语|马来语|印尼语)(?:回复|沟通|说|讲|回答)?(?:吧|可以吗|好吗)?$/u.test(input)){
+  const name=input.match(/中文|普通话|英文|英语|孟加拉语|尼泊尔语|阿拉伯语|西班牙语|法语|葡萄牙语|越南语|马来语|印尼语/u)[0];return requestedLanguage(name);
+ }
+ for(const [lang,re] of Object.entries({
+  es:/^(?:por favor[, ]+)?(?:habla|hable|escribe|escriba|responde|responda|puedes hablar|puede hablar) en español(?:[, ]+por favor)?$/u,
+  fr:/^(?:parlez|parle|répondez|réponds|écrivez|écris) en français(?:[, ]+s'il vous plaît)?$/u,
+  pt:/^(?:por favor[, ]+)?(?:fale|fala|responda|escreva|pode falar) em português(?:[, ]+por favor)?$/u,
+  ms:/^(?:sila |tolong )?(?:balas|jawab|cakap|tulis) (?:dalam )?bahasa melayu$/u,
+  id:/^(?:tolong )?(?:balas|jawab|bicara|tulis) (?:dalam )?bahasa indonesia$/u,
+  vi:/^(?:vui lòng |xin )?(?:nói|trả lời|viết) (?:bằng )?tiếng việt$/u
+ }))if(re.test(input))return lang;
+ return '';
+}
 function language(message,previous){
- const input=norm(message);
- if(englishOnly(input))return 'en';
+ const input=norm(message),requested=requestedLanguage(input);
+ if(requested)return requested;
+ // A short English greeting or acknowledgement does not reset a switched
+ // conversation; an actual English request (or explicit language choice) can.
+ if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||/^(?:hi|hello|hey)[.!?\s]*$/u.test(input)))return previous;
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  if(/\p{Script=Bengali}/u.test(input))return 'bn';
@@ -113,7 +144,25 @@ function postAttachmentRoute(message,state,clock,lang,phoneCountry='',phoneCount
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- const lang=language(message,valid?state.lang||previousLanguage:previousLanguage),change=valid?switchRequest(message):null;
+ const lang=language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null,requested=requestedLanguage(message);
+ if(requested&&valid){
+  const rule=current||{intent:state.intent||'业务目录'},reason={kind:'language_preference'};
+  const result=(reply,next=state)=>({rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId:'',state:next,fields:state.fields||[],done:false,handoff:false,menu:true},reason});
+  if(requested===state.lang||state.postAttachment)return result('');
+  if(Array.isArray(state.menu)){
+   const menu=state.menu.map((item,i)=>{
+    const entry=matcher.find(item.id);
+    return {...item,label:state.adChoice?(adCopy[lang]||adCopy.en)[i+1]||item.label:entry?label(entry,lang):item.label};
+   });
+   const words=copy[lang]||copy.en;
+   return result([state.adChoice?(adCopy[lang]||adCopy.en)[0]:words[0],menu.map((x,i)=>(i+1)+'. '+x.label).join('\n'),words[3]].join('\n\n'),{...state,lang,menu});
+  }
+  if(current&&current.receptionMode!=='quick'){
+   const prompt=advance(current,{...state,lang},'',clock);
+   if(prompt?.invalid)return result(prompt.reply.split('\n').slice(1).join('\n'),{...state,lang});
+  }
+  return result('',{...state,lang});
+ }
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(message,state,clock,lang,phoneCountry,phoneCountryCode);
  const adContext=advertisement||!!(valid&&state.adChoice);
  const choose=(rule,reason,prefill='')=>{
@@ -161,7 +210,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // handled below; ambiguous answers go to a person without guessing a city.
   if(!matcher.decide(message,clock).match&&!change)return dealerPlan(dealerReply(state.lang||lang,2),null,[],true);
  }
- const menuFollowup=valid&&Array.isArray(state.menu)&&state.lang===lang&&(isGreeting(message)||englishOnly(norm(message)));
+ const menuFollowup=valid&&Array.isArray(state.menu)&&isGreeting(message);
  if(valid&&(isAcknowledgement(message)||menuFollowup)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:menuFollowup?'menu_followup':'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
@@ -224,7 +273,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(waiting){
   const n=/^\d{1,2}$/.test(input)?Number(input):null;
-  const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input);
+  const localizedEntries=n===null&&lang!==state.lang?state.menu.filter(x=>{const r=matcher.find(x.id);return eligible(r,clock)&&norm(label(r,lang))===input;}):[];
+  const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input)||(localizedEntries.length===1?localizedEntries[0]:null);
   if(entry){
    const rule=matcher.find(entry.id);
    if(eligible(rule,clock)&&label(rule,state.lang)===entry.label)return choose(rule,{kind:'selection'},state.purchaseDraft||'');
@@ -287,7 +337,7 @@ function imageTextRoute(matcher,message,options){
 function routeImage(matcher,message,options,category='unknown'){
  if(options.advertisement||options.state?.adChoice)return routeIntent(matcher,message,options);
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
- const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?state.lang||previousLanguage:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
+ const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?previousLanguage||state.lang:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];
  const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};
@@ -308,7 +358,7 @@ const mediaCopy={
 const apologies={"en":["Sorry, we cannot listen to voice messages right now. Please tell us what you need in text.","Sorry, we cannot take voice or video calls right now. Please send us a message."],"zh":["抱歉，目前无法收听语音留言，请用文字告诉我们您的需求。","抱歉，暂时无法接听语音或视频来电，请发送文字消息。"],"ms":["Maaf, kami tidak dapat mendengar mesej suara buat masa ini. Sila nyatakan keperluan anda secara bertulis.","Maaf, kami tidak dapat menerima panggilan suara atau video buat masa ini. Sila hantar mesej."],"id":["Maaf, saat ini kami tidak dapat mendengarkan pesan suara. Silakan jelaskan kebutuhan Anda melalui teks.","Maaf, saat ini kami tidak dapat menerima panggilan suara atau video. Silakan kirim pesan."],"vi":["Xin lỗi, hiện tại chúng tôi chưa thể nghe tin nhắn thoại. Vui lòng nhắn tin về nhu cầu của bạn.","Xin lỗi, hiện tại chúng tôi không thể nghe cuộc gọi thoại hoặc video. Vui lòng gửi tin nhắn."],"es":["Lo sentimos, ahora no podemos escuchar mensajes de voz. Indíquenos por escrito qué necesita.","Lo sentimos, ahora no podemos atender llamadas de voz o vídeo. Envíenos un mensaje."],"fr":["Désolés, nous ne pouvons pas écouter les messages vocaux pour le moment. Décrivez votre demande par écrit.","Désolés, nous ne pouvons pas répondre aux appels audio ou vidéo pour le moment. Envoyez-nous un message."],"pt":["Desculpe, não podemos ouvir mensagens de voz no momento. Informe sua necessidade por escrito.","Desculpe, não podemos atender chamadas de voz ou vídeo no momento. Envie uma mensagem."],"ar":["نعتذر، لا يمكننا الاستماع إلى الرسائل الصوتية حاليًا. يرجى كتابة طلبك.","نعتذر، لا يمكننا الرد على المكالمات الصوتية أو المرئية حاليًا. يرجى إرسال رسالة."],"bn":["দুঃখিত, এখন আমরা ভয়েস মেসেজ শুনতে পারছি না। অনুগ্রহ করে লিখে আপনার প্রয়োজন জানান।","দুঃখিত, এখন আমরা ভয়েস বা ভিডিও কল ধরতে পারছি না। অনুগ্রহ করে মেসেজ পাঠান।"],"ne":["माफ गर्नुहोस्, अहिले हामी भ्वाइस सन्देश सुन्न सक्दैनौँ। कृपया आफ्नो आवश्यकता लेखेर पठाउनुहोस्।","माफ गर्नुहोस्, अहिले हामी भ्वाइस वा भिडियो कल उठाउन सक्दैनौँ। कृपया सन्देश पठाउनुहोस्।"]};
 function callReply(lang){return (apologies[lang]||apologies.en)[1];}
 function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguage,advertisement=false},kind){
- const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?state.lang||previousLanguage:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':kind==='call'?'来电引导':'视频引导';
+ const valid=state&&state.account===account&&clock<state.expires,lang=language('',valid?previousLanguage||state.lang:previousLanguage),words=mediaCopy[lang],intent=kind==='audio'?'语音引导':kind==='call'?'来电引导':'视频引导';
  const apology=kind==='call'?callReply(lang):kind==='audio'?apologies[lang][0]:words[1];
  if((advertisement||valid&&state.adChoice)&&!(valid&&!state.menu)){const route=routeIntent(matcher,'',{state,clock,account,previousLanguage,advertisement});if(route){const reply=apology+'\n\n'+route.plan.reply;return route.plan.menu?{...route,rule:{intent},match:{intent,reply},plan:{...route.plan,reply}}:{...route,plan:{...route.plan,reply}};}}
  if(!valid&&(kind==='call'||kind==='audio')){const route=guide(matcher,clock,account,false,null,lang);if(route)return {...route,rule:{intent},match:{intent,reply:apology+'\n\n'+route.plan.reply},plan:{...route.plan,reply:apology+'\n\n'+route.plan.reply}};}
@@ -316,4 +366,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,isGreeting,isAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={language,requestedLanguage,isGreeting,isAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
