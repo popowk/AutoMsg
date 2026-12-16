@@ -8,7 +8,7 @@ const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=
 const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
-const {sendNotification}=require('./notifications.cjs');
+const {sendNotification,linkMinutes}=require('./notifications.cjs');
 const {translate}=require('./translation.cjs');
 const {createCloudGuard}=require('./cloud-guard.cjs');
 const {createWorkbench}=require('./workbench.cjs');
@@ -305,7 +305,7 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now();
-        try{await sendNotification(settings,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),chatUrl:settings.loginLink?issueNotificationLink(m.phone):''},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
+        try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),dispatchAt:now(),chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent');}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.

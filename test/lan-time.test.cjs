@@ -46,3 +46,13 @@ test('Beijing clock and period boundaries are independent of OS timezone',()=>{
  assert.equal(payload(m,'json').received_at,'2026-12-11T16:15:27.555+08:00');
  assert.match(payload(m,'dingtalk').text.content,/时间：2026-12-11 16:15:27（北京时间）/);
 });
+
+test('adapter enumeration failure retains local access and drops LAN authorization until recovery',()=>{
+ const {addresses}=require('../src/server.cjs');
+ const config={enabled:true,name:'wifi',address:'192.168.1.17'};
+ let offline=true;
+ const source=()=>{if(offline)throw Error('interface enumeration unavailable');return {wifi:[{family:'IPv4',address:config.address,internal:false}]};};
+ assert.deepEqual(addresses(source),['127.0.0.1']);assert.deepEqual(interfaces(source),[]);assert.equal(resolve(config,source),null);
+ offline=false;
+ assert.deepEqual(addresses(source),['127.0.0.1',config.address]);assert.equal(resolve(config,source).address,config.address);
+});

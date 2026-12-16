@@ -12,11 +12,12 @@ const {MAX}=require('./media.cjs');
 const {simulate,previewIntent,auditRules}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
-const {createLan,interfaces}=require('./lan.cjs');
+const {createLan,interfaces,readInterfaces}=require('./lan.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
+const {createNotificationLinks}=require('./notification-links.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {migrateSalesConfig}=require('./sales-templates.js');
@@ -32,8 +33,8 @@ const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const SESSION_MS = 24 * 60 * 60 * 1000;
-function addresses() {
-  return ['127.0.0.1', ...Object.values(os.networkInterfaces()).flat().filter(x => x && x.family === 'IPv4' && !x.internal).map(x => x.address)];
+function addresses(source=os.networkInterfaces) {
+  return ['127.0.0.1', ...Object.values(readInterfaces(source)).flat().filter(x => x && x.family === 'IPv4' && !x.internal).map(x => x.address)];
 }
 async function hashPassword(password,salt) { return (await scrypt(password,salt,64)).toString('hex'); }
 function writeAtomic(file,obj) {
@@ -73,7 +74,7 @@ function createRequestTracker(now=Date.now){
 }
 function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='lite',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
-  const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses();
+  const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses(networkInterfaces);
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const cloudGuard=createCloudGuard({ledger:createCloudUsage(path.join(dataDir,'cloud-usage.json'))});
   const file = path.join(dataDir,'settings.json');
@@ -83,7 +84,6 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(config.intentRecognition?.enabled&&!config.intentRecognition.priority)config={...config,intentRecognition:{...config.intentRecognition,priority:'ai'}};
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const sessions = new Map();const loginGuard=createLoginGuard();
-  const notificationLinks=new Map();
   const hasSession=()=>[...sessions.values()].some(expires=>expires>Date.now());
   const autoUpdate=()=>updateTarget==='lite'&&config.autoUpdate!==false;
   let settingUp = false;
@@ -99,30 +99,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
-  // Capability links are ephemeral, hashed in memory, bound to the actual local listener and one customer.
-  const linkHash=value=>crypto.createHash('sha256').update(value).digest('hex');
-  function notificationOrigin(){
-    if(!config.password||![config.notification,config.notification?.secondary].some(n=>n?.enabled&&n.loginLink))return '';
-    return lan?.status().url||(server.listening?'http://localhost:'+server.address().port:'');
-  }
-  function issueNotificationLink(account,phone){
-    const origin=notificationOrigin(),a=accounts.find(account);
-    if(!origin||!a||a.archived||typeof phone!=='string'||!phone||phone.length>256)return '';
-    const now=Date.now();
-    for(const [key,row] of notificationLinks)if(row.expires<=now)notificationLinks.delete(key);
-    while(notificationLinks.size>=512)notificationLinks.delete(notificationLinks.keys().next().value);
-    const token=crypto.randomBytes(32).toString('hex');
-    notificationLinks.set(linkHash(token),{account,phone,origin,expires:now+600000});
-    return origin+'/#chat='+token;
-  }
-  function consumeNotificationCapability(token,origin,local){
-    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return null;
-    const key=linkHash(token),row=notificationLinks.get(key);
-    if(!row||row.expires<=Date.now()||row.origin!==origin||notificationOrigin()!==origin||(origin.startsWith('http://localhost:')&&!local))return null;
-    notificationLinks.delete(key);
-    return row;
-  }
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const notificationLinks=createNotificationLinks({
+    getConfig:()=>config,
+    getOrigin:()=>lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
+    activeAccount:id=>{const a=accounts.find(id);return !!a&&!a.archived;}
+  });
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
@@ -206,7 +188,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/notification-login'){
         const {token}=await body(req);
         if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
-        const row=consumeNotificationCapability(token,'http://'+host,local);
+        const row=notificationLinks.consume(token,'http://'+host,local);
         if(!row)return json(res,401,{error:'通知链接无效或已过期'});
         const target=accounts.find(row.account);
         if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
@@ -273,7 +255,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy,automatic}=await body(req);if(automatic!==undefined&&typeof automatic!=='boolean')return json(res,400,{error:'无效自动更新设置'});if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
       if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}
-      if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.status().url?[lan.status().url]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
+      if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.url()?[lan.url()]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics'){
         const memory=process.memoryUsage(),cpu=process.cpuUsage();let freeDiskBytes=null;
         try{const stat=fs.statfsSync(dataDir);const bytes=stat.bavail*stat.bsize;if(Number.isSafeInteger(bytes)&&bytes>=0)freeDiskBytes=bytes;}catch{}
@@ -539,9 +521,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   server.requestTimeout=30000;
   const cleanup=()=>{if(!draining&&requests.active()===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
-  const monitorTimer=setInterval(()=>{void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
+  const monitorTimer=setInterval(()=>{notificationLinks.sweep();void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
-  server.on('close',()=>{clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
+  server.on('close',()=>{notificationLinks.clear();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
   return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);

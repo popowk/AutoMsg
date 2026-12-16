@@ -5,8 +5,12 @@ function privateIPv4(ip){
  const [a,b]=ip.split('.').map(Number);
  return a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168);
 }
+// A failed adapter lookup must never keep a stale LAN listener authorized.
+function readInterfaces(source=os.networkInterfaces){
+ try{return source()||{};}catch{return {};}
+}
 function interfaces(source=os.networkInterfaces){
- return Object.entries(source()).flatMap(([name,rows])=>(rows||[]).filter(x=>x&&!x.internal&&(x.family==='IPv4'||x.family===4)&&privateIPv4(x.address)).map(x=>({name,address:x.address}))).sort((a,b)=>a.name.localeCompare(b.name)||a.address.localeCompare(b.address));
+ return Object.entries(readInterfaces(source)).flatMap(([name,rows])=>(rows||[]).filter(x=>x&&!x.internal&&(x.family==='IPv4'||x.family===4)&&privateIPv4(x.address)).map(x=>({name,address:x.address}))).sort((a,b)=>a.name.localeCompare(b.name)||a.address.localeCompare(b.address));
 }
 function resolve(config,source){
  if(!config?.enabled||typeof config.name!=='string')return null;
@@ -41,14 +45,15 @@ function createLan({handler,getConfig,source=os.networkInterfaces,port=8765}){
   };
   tail=tail.then(task,task);return tail;
  }
+ function url(){return active&&listener?.listening?'http://'+active.address+':'+listener.address().port:'';}
  function status(){
   const config=getConfig()||{};
-  return {enabled:config.enabled===true,name:config.name||'',address:config.address||'',interfaces:interfaces(source),state,url:active?'http://'+active.address+':'+listener.address().port:'',port};
+  return {enabled:config.enabled===true,name:config.name||'',address:config.address||'',interfaces:interfaces(source),state,url:url(),port};
  }
  function allows(req){
   const latest=resolve(getConfig(),source);
   return !!active&&latest?.name===active.name&&latest.address===active.address&&req.socket.localAddress===active.address&&privateIPv4(req.socket.remoteAddress)&&req.headers.host===active.address+':'+listener.address().port;
  }
- return {reconcile,status,allows,close(){closed=true;stop();state='disabled';}};
+ return {reconcile,status,url,allows,close(){closed=true;stop();state='disabled';}};
 }
-module.exports={privateIPv4,interfaces,resolve,createLan};
+module.exports={readInterfaces,privateIPv4,interfaces,resolve,createLan};
