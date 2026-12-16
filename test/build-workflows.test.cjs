@@ -57,3 +57,10 @@ test('CI builds and tests exactly once per native platform on Node.js 26',()=>{
  assert.ok(file('scripts/build-lite-mac.sh').includes('--node-version | grep'));assert.ok(file('scripts/build-lite-win.ps1').includes('--verify-node-major 26'));
  assert.ok(file('scripts/hot-package.cjs').includes("compatibility=['lite',26,"));
 });
+
+
+test('owner PR reconciliation retries only bounded cancelled Mac runner attempts without executing PR content',()=>{
+ const y=read('reconcile-release.yml'),pr=y.slice(y.indexOf('  retry-owner-pr:'));
+ for(const value of ['.user.login == $owner','.head.repo.full_name == $repo','.head.sha == $head','.pull_requests[0].base.sha == $base','.run_attempt == 1 or .run_attempt == 2','.name == "mac" and .conclusion == "cancelled"','.name == "windows" and .conclusion == "success"','all(.jobs[]; .conclusion != "failure")','gh run rerun "$id" --repo "$REPO"'])assert.ok(pr.includes(value),value);
+ assert.doesNotMatch(pr,/actions\/checkout|gh pr merge|--failed/);
+});

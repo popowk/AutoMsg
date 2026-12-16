@@ -92,3 +92,27 @@ test('combined recognition configuration validates atomically and never exposes 
  const cleared=await (await request('recognition')).json();assert.equal(cleared.speech.hasKey,false);assert.deepEqual(cleared.vision,saved.vision);
  assert.equal((await request('recognition',{unknown:{}})).status,400);
 });
+
+test('notification API persists separate TTLs and rejects invalid edits atomically',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-notices-'));
+ let service;
+ t.after(async()=>{if(service?.server.listening)await new Promise(resolve=>service.server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});});
+ for(const first of [true,false]){
+  service=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+  const base='http://127.0.0.1:'+await service.listen();
+  let cookie='';
+  const post=(path,value)=>fetch(base+'/api/'+path,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(value)});
+  const get=()=>fetch(base+'/api/notification',{headers:{Cookie:cookie}}).then(r=>r.json());
+  if(first)assert.equal((await post('setup',{password:'test'})).status,200);
+  cookie=(await post('login',{password:'test'})).headers.get('set-cookie').split(';')[0];
+  if(first){
+   assert.equal((await get()).loginLinkMinutes,10);
+   const settings={enabled:true,loginLink:true,format:'json',url:'https://example.test/a',loginLinkMinutes:5,secondary:{enabled:true,loginLink:true,format:'json',url:'https://example.test/b',loginLinkMinutes:120}};
+   assert.equal((await post('notification',settings)).status,200);
+   assert.equal((await post('notification',{...settings,loginLinkMinutes:60,secondary:{...settings.secondary,loginLinkMinutes:-1}})).status,400);
+  }
+  const saved=await get();assert.equal(saved.loginLinkMinutes,5);assert.equal(saved.secondary.loginLinkMinutes,120);
+  assert.equal(saved.url,undefined);assert.equal(saved.secondary.url,undefined);
+  await new Promise(resolve=>service.server.close(resolve));
+ }
+});

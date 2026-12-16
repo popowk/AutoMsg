@@ -7,6 +7,10 @@ function dingURL(value){
  if(u.protocol!=='https:'||u.hostname!=='oapi.dingtalk.com'||u.port||u.username||u.password||u.hash||u.pathname!=='/robot/send'||!u.searchParams.get('access_token'))throw Error('请输入钉钉群机器人 Webhook 地址');
  u.searchParams.delete('timestamp');u.searchParams.delete('sign');return u;
 }
+const LINK_MINUTES=[5,10,30,60,120,360,720,1440];
+const DEFAULT_LINK_MINUTES=10;
+function linkMinutes(value){return LINK_MINUTES.includes(value)?value:DEFAULT_LINK_MINUTES;}
+function linkDurationLabel(minutes){return minutes>=60?minutes/60+' 小时':minutes+' 分钟';}
 function validateNotification(input,previous={}){
  if(!input||typeof input!=='object')throw Error('无效通知配置');
  const enabled=input.enabled===true,format=input.format;
@@ -18,10 +22,11 @@ function validateNotification(input,previous={}){
  let sameRobot=false;
  if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
  const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
+ if(input.clear!==true&&input.loginLinkMinutes!==undefined&&!LINK_MINUTES.includes(input.loginLinkMinutes))throw Error('无效免密链接有效期');
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
- return {enabled,url,format,secret,accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
+ return {enabled,url,format,secret,accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,loginLinkMinutes:input.clear===true?DEFAULT_LINK_MINUTES:linkMinutes(input.loginLinkMinutes??previous.loginLinkMinutes),desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
 }
-function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,desktop:s?.desktop===true,silent:s?.silent!==false};}
+function publicNotification(s){return {enabled:!!s?.enabled,configured:!!s?.url,format:s?.format||'dingtalk',signed:!!s?.secret&&s?.format==='dingtalk',accountHealth:s?.accountHealth!==false,loginLink:s?.loginLink===true,loginLinkMinutes:linkMinutes(s?.loginLinkMinutes),desktop:s?.desktop===true,silent:s?.silent!==false};}
 function validateNotificationSet(input,previous={}){
  const primary=validateNotification(input,previous),secondary=input.secondary===undefined?previous.secondary:validateNotification(input.secondary,previous.secondary||{});
  if(primary.url&&secondary?.url&&new URL(primary.url).href===new URL(secondary.url).href)throw Error('两个 Webhook 地址不能相同');
@@ -71,11 +76,12 @@ function payload(message,format){
  if(ingested&&dispatch&&message.dispatchAt>=message.ingested_at)data.queue_delay_ms=message.dispatchAt-message.ingested_at;
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
- if(message.chatUrl)data.chat_url=message.chatUrl;
+ if(message.chatUrl){data.chat_url=message.chatUrl;data.chat_link_valid_minutes=linkMinutes(message.chatLinkMinutes);}
+ const chatLinkText=data.chat_url?'\n打开客户聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内单次有效）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
  const text=[message.test?'AutoMsg · 通知测试':(kind==='voice_call'||kind==='video_call')?'AutoMsg · WhatsApp 来电':'AutoMsg · WhatsApp 新消息','账号：'+(data.account_name||'默认'),'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),...(data.ingested_at?['本地接收：'+data.ingested_at.slice(0,19).replace('T',' ')]:[]),...(data.dispatch_at?['开始推送：'+data.dispatch_at.slice(0,19).replace('T',' ')+(Number.isSafeInteger(data.queue_delay_ms)?' · 等待 '+(data.queue_delay_ms/1000).toFixed(1)+' 秒':'')]:[]),'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
  if(format==='dingtalk'){
-  const link=data.chat_url?'\n打开客户聊天（10 分钟内有效）：'+data.chat_url:'';
+  const link=chatLinkText;
   let content=text;
   if(Buffer.byteLength(content,'utf8')>19000-Buffer.byteLength(link,'utf8')){
    const suffix=data.translation?'\n中文译文：'+data.translation:'';
@@ -87,7 +93,7 @@ function payload(message,format){
   }
   return {msgtype:'text',text:{content:content+link},at:{isAtAll:false}};
  }
- return format==='feishu'?{msg_type:'text',content:{text:text+(data.chat_url?'\n打开客户聊天（10 分钟内有效）：'+data.chat_url:'')}}:data;
+ return format==='feishu'?{msg_type:'text',content:{text:text+chatLinkText}}:data;
 }
 function signedURL(settings,now=Date.now()){
  if(settings.format!=='dingtalk')return settings.url;
@@ -110,4 +116,4 @@ async function sendNotification(settings,message,fetchImpl=globalThis.fetch){
  else if(settings.format==='dingtalk'){const value=await response.json();if(value?.errcode!==0&&value?.errcode!=='0'){const e=Error('钉钉返回错误');e.rejected=/^-?\d+$/.test(String(value?.errcode??''));throw e;}}
  else try{await response.body?.cancel?.();}catch{}
 }
-module.exports={validateNotification,publicNotification,validateNotificationSet,publicNotificationSet,payload,sendNotification,signedURL};
+module.exports={validateNotification,publicNotification,validateNotificationSet,publicNotificationSet,payload,sendNotification,signedURL,linkMinutes};

@@ -233,19 +233,14 @@ test('notification login link is opt-in and appended without exposing password',
 });
 
 test('notification capabilities are local, account-specific, one-use and expire',()=>{
- const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
- const src=fs.readFileSync(path.join(__dirname,'../src/server.cjs'),'utf8');
- const a=src.indexOf('  const linkHash='),b=src.indexOf('  const accounts=createAccounts',a);
- assert.ok(a>=0&&b>a);
  let clock=1000000;
- const config={password:'hash',notification:{enabled:true,loginLink:true}},notificationLinks=new Map();
- const accounts={find:id=>id==='active'?{archived:false}:id==='archived'?{archived:true}:null};
- const server={listening:true,address:()=>({port:8765})};
- const funcs=new Function('config','notificationLinks','accounts','server','lan','crypto','Date',src.slice(a,b)+';return {issueNotificationLink,consumeNotificationCapability};')(config,notificationLinks,accounts,server,null,crypto,{now:()=>clock});
- const {issueNotificationLink:issue,consumeNotificationCapability:consume}=funcs;
+ const config={password:'hash',notification:{enabled:true,loginLink:true}};
+ const {issue,consume}=require('../src/notification-links.cjs').createNotificationLinks({
+   getConfig:()=>config,getOrigin:()=>'http://localhost:8765',activeAccount:id=>id==='active',now:()=>clock
+ });
  assert.equal(issue('archived','123456789'),'');assert.equal(issue('unknown','123456789'),'');
  const link=issue('active','123456789'),token=link.split('#chat=')[1],origin='http://localhost:8765';
- assert.equal(token.length,64);assert.equal(notificationLinks.has(token),false);
+ assert.equal(token.length,64);assert.match(token,/^[a-f0-9]{64}$/);
  assert.equal(consume(token,'http://localhost:9876',true),null);assert.equal(consume(token,origin,false),null);
  const row=consume(token,origin,true);assert.equal(row.account,'active');assert.equal(row.phone,'123456789');assert.equal(consume(token,origin,true),null);
  const expired=issue('active','123456789').split('#chat=')[1];clock+=600000;assert.equal(consume(expired,origin,true),null);
@@ -295,4 +290,79 @@ test('secondary notification is independently enabled and settings conceal both 
  const pub=publicNotificationSet(s);assert.equal(pub.enabled,false);assert.equal(pub.secondary.enabled,true);assert.equal(pub.secondary.url,undefined);
  assert.equal(validateNotificationSet({enabled:false,format:'json'},s).secondary.url,s.secondary.url);
  assert.throws(()=>validateNotificationSet({enabled:true,format:'json',url:s.secondary.url},s),/不能相同/);
+});
+
+test('link settings round-trip independently and invalid durations cannot extend access',()=>{
+ const {validateNotificationSet,publicNotificationSet}=require('../src/notifications.cjs');
+ const base={enabled:true,format:'json',url:'https://example.test/a',loginLink:true};
+ const saved=validateNotificationSet({...base,loginLinkMinutes:30,secondary:{...base,url:'https://example.test/b',loginLinkMinutes:720}});
+ const pub=publicNotificationSet(validateNotificationSet(base,saved));
+ assert.equal(pub.loginLinkMinutes,30);assert.equal(pub.secondary.loginLinkMinutes,720);
+ assert.equal(publicNotificationSet().loginLinkMinutes,10);
+ assert.equal(publicNotificationSet({loginLinkMinutes:99999}).loginLinkMinutes,10);
+ assert.equal(validateNotification({clear:true,format:'json'},saved).loginLinkMinutes,10);
+ for(const value of [null,'10',true,{},[],0,-1,3.5,1441,Infinity,NaN])assert.throws(()=>validateNotification({...base,loginLinkMinutes:value}),/有效期/);
+ const html=require('node:fs').readFileSync(require.resolve('../src/index.html'),'utf8');
+ for(const id of ['notify-login-link-minutes','notify-secondary-link-minutes']){
+  const select=html.split('id="'+id+'"')[1].split('</select>')[0];
+  assert.match(select,/value="10" selected/);
+  const values=[...select.matchAll(/option value="(\d+)"/g)].map(m=>Number(m[1]));
+  assert.deepEqual(values,[5,10,30,60,120,360,720,1440]);
+  for(const value of values)assert.equal(validateNotification({...base,loginLinkMinutes:value}).loginLinkMinutes,value);
+ }
+});
+
+test('primary and secondary links expire independently at the exact millisecond and revoke separately',()=>{
+ let time=0;
+ const settings={enabled:true,loginLink:true,loginLinkMinutes:1440,secondary:{enabled:true,loginLink:true,loginLinkMinutes:5}};
+ const origin='http://localhost:8765',links=require('../src/notification-links.cjs').createNotificationLinks({
+  getConfig:()=>({password:{},notification:settings}),getOrigin:()=>origin,activeAccount:()=>true,now:()=>time
+ });
+ const issue=slot=>links.issue('A','123',slot).split('#chat=')[1],consume=t=>links.consume(t,origin,true);
+ const long=issue('primary'),short=issue('secondary'),early=issue('secondary'),late=issue('primary');
+ assert.equal(issue('unknown'),undefined);
+ time=300000-1;assert.ok(consume(early));assert.equal(consume(early),null);
+ time++;links.sweep();assert.equal(links.size(),2);assert.equal(consume(short),null);
+ settings.secondary.loginLink=false;assert.equal(issue('secondary'),undefined);
+ time=86400000-1;assert.ok(consume(long));time++;assert.equal(consume(late),null);
+ settings.secondary.loginLink=true;const revoked=issue('secondary');settings.secondary.loginLink=false;
+ assert.equal(consume(revoked),null);assert.equal(links.size(),0);
+ const old=issue('primary');links.clear();assert.equal(consume(old),null);
+});
+
+test('72 simulated hours of mixed TTL traffic stay bounded and idle sweep frees unused tokens',()=>{
+ let time=0;
+ const origin='http://localhost:8765',notification={enabled:true,loginLink:true,loginLinkMinutes:1440,secondary:{enabled:true,loginLink:true,loginLinkMinutes:5}};
+ const links=require('../src/notification-links.cjs').createNotificationLinks({getConfig:()=>({password:{},notification}),getOrigin:()=>origin,activeAccount:()=>true,now:()=>time});
+ const oldest=links.issue('A','123').split('#chat=')[1];
+ for(let h=0;h<72;h++){
+  time=h*3600000;
+  for(let i=0;i<256;i++){links.issue('A','123');links.issue('B','456','secondary');}
+  assert.ok(links.size()<=4096);
+  if(h===18)assert.equal(links.consume(oldest,origin,true),null);
+ }
+ time+=86400000;links.sweep();assert.equal(links.size(),0);
+});
+
+test('both queued destinations receive their own login link, duration and provider label',async()=>{
+ const clock=1800000000000,requests=new Map(),links=[];
+ const cfg={enabled:true,url:'https://example.test/main',format:'json',loginLink:true,loginLinkMinutes:30,
+  secondary:{enabled:true,url:'https://example.test/second',format:'json',loginLink:true,loginLinkMinutes:360}};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,
+  issueNotificationLink:(phone,slot)=>{links.push([phone,slot]);return 'http://localhost:8765/#chat='+slot;},
+  fetchImpl:async(url,opt)=>{requests.set(url,JSON.parse(opt.body));return {ok:true};}});
+ try{
+  s.enqueue([{id:'linked',from:'123456789',name:'Customer',text:'Hello',timestamp:clock}]);
+  for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.deepEqual(links.sort(),[['123456789','primary'],['123456789','secondary']]);
+  for(const [target,slot] of [[cfg,'primary'],[cfg.secondary,'secondary']]){
+   const data=requests.get(target.url);
+   assert.equal(data.chat_link_valid_minutes,target.loginLinkMinutes);assert.ok(data.chat_url.endsWith('#chat='+slot));
+   const msg={phone:'123456789',body:'Hello',received:clock,chatUrl:data.chat_url,chatLinkMinutes:target.loginLinkMinutes};
+   for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
+    assert.ok(text.includes(slot==='primary'?'30 分钟内单次有效':'6 小时内单次有效'));assert.ok(text.endsWith(data.chat_url));
+   }
+   assert.equal(payload({...msg,chatUrl:''},'json').chat_link_valid_minutes,undefined);
+  }
+ }finally{s.close();}
 });

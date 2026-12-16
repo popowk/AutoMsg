@@ -349,3 +349,23 @@ test('localized quick suggestions use configured text, respect advertising, and 
  assert.equal(suggest(rules,{intent:'Purchase',language:'en',opted_out:1}).length,0);
  assert.equal(suggest([...rules,...rules],{intent:'Purchase',language:'en'}).length,0);
 });
+
+
+test('background conversation refresh coalesces while a user read is pending and never schedules stale customer work',async()=>{
+ const requests=[],code=extract('function conversationDecision(raw){','let searchTimer;');
+ const setup=new Function('requests','deferred',`
+  let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,scheduled=0;
+  const manualPendingIds=new Set(),scheduleRefresh=()=>scheduled++;
+  const api=(name,data,query,scope)=>{const d=deferred();requests.push({...d,query,scope});return d.promise;};
+  const $=()=>{throw Error('unexpected render');};
+  ${code}
+  return {loadConversation,invalidate:()=>conversationRequest++,switchCustomer:()=>{selectedCustomer='67890';conversationRequest++;},scheduled:()=>scheduled};
+ `);
+ const h=setup(requests,deferred);
+ const a=h.loadConversation();await h.loadConversation('refresh');await h.loadConversation('refresh');assert.equal(requests.length,1);
+ requests[0].resolve({});await assert.rejects(a,/unexpected render/);assert.equal(h.scheduled(),1);
+ const b=h.loadConversation();await h.loadConversation('refresh');h.switchCustomer();
+ const c=h.loadConversation();await h.loadConversation('refresh');assert.equal(requests.length,3);
+ requests[1].resolve({});await b;assert.equal(h.scheduled(),1);
+ h.invalidate();requests[2].resolve({});await c;assert.equal(h.scheduled(),1);
+});

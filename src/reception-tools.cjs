@@ -108,7 +108,10 @@ function createUtilities(db,now=Date.now){
  function corrections(){
   const rows=statement(db,'SELECT time,predicted,corrected,source,language,score,margin FROM intent_corrections ORDER BY id DESC LIMIT 100').all();
   const totals=statement(db,'SELECT source,COUNT(*) AS count FROM intent_corrections GROUP BY source').all();
-  return {rows,totals};
+  // Repeated corrections are review signals, not training labels or accuracy
+  // estimates. Group only retained metadata, never customer text or IDs.
+  const suggestions=statement(db,"SELECT predicted,corrected,source,language,COUNT(*) AS count,MAX(time) AS lastAt FROM intent_corrections WHERE predicted<>corrected GROUP BY predicted,corrected,source,language HAVING COUNT(*)>=2 ORDER BY count DESC,lastAt DESC,predicted,corrected,source,language LIMIT 20").all();
+  return {rows,totals,suggestions};
  }
  const putTask=statement(db,'INSERT INTO task_log(event_id,stage,time,duration_ms,state,detail) VALUES(?,?,?,?,?,?)');
  let taskWrites=0;
