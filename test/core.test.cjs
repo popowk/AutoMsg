@@ -116,3 +116,44 @@ test('notification API persists separate TTLs and rejects invalid edits atomical
   await new Promise(resolve=>service.server.close(resolve));
  }
 });
+
+test('expired notification links require normal login and then resolve the exact saved conversation across restart',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-chat-link-'));
+ const {createNotificationLinks}=require('../src/notification-links.cjs'),{createReception}=require('../src/whatsapp.cjs');
+ let srv;
+ const close=async()=>{if(srv?.server.listening)await new Promise(resolve=>srv.server.close(resolve));};
+ t.after(async()=>{await close();fs.rmSync(dir,{recursive:true,force:true});});
+ const boot=async()=>{
+  srv=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+  const base='http://localhost:'+await srv.listen();
+  return (route,value,cookie='',origin=base)=>fetch(base+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie},body:JSON.stringify(value)});
+ };
+ let post=await boot();
+ await post('setup',{password:'original'});
+ let sid=(await post('login',{password:'original'})).headers.get('set-cookie').split(';')[0];
+ const account='12345',phone='123456789';
+ assert.equal((await post('whatsapp',{kind:'cloud',phone:account,version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false},sid)).status,200);
+ await close();
+ const file=path.join(dir,'settings.json'),config=JSON.parse(fs.readFileSync(file,'utf8')),key=Buffer.alloc(32,23);
+ config.notificationTargetKey=key.toString('hex');fs.writeFileSync(file,JSON.stringify(config));
+ const reception=createReception({file:path.join(dir,'messages-'+account+'.sqlite'),getSettings:()=>({enabled:false}),getRules:()=>[]});
+ reception.enqueue([{id:'fixture',from:phone,name:'Synthetic customer',text:'hello',timestamp:Date.now(),history:true}]);reception.close();
+ const origin='http://localhost:8765';
+ const fixture=createNotificationLinks({getConfig:()=>({password:{},notification:{enabled:true,loginLink:true}}),getOrigin:()=>origin,activeAccount:()=>true,getTargetKey:()=>key});
+ const params=new URLSearchParams(new URL(fixture.issue(account,phone)).hash.slice(1)),target=params.get('target');
+ const stale=()=>post('notification-login',{token:params.get('chat'),target});
+ post=await boot();
+ let response=await stale();assert.equal(response.status,401);assert.equal(response.headers.get('set-cookie'),null);
+ assert.equal((await post('notification-target',{target})).status,401);
+ assert.equal((await post('login',{password:'wrong'})).status,401);
+ sid=(await post('login',{password:'original'})).headers.get('set-cookie').split(';')[0];
+ response=await post('notification-target',{target},sid);
+ assert.equal(response.status,200);assert.equal(response.headers.get('set-cookie'),null);
+ assert.deepEqual(await response.json(),{ok:true,account,phone});
+ assert.equal((await post('notification-target',{target},sid,'http://wrong.test')).status,403);
+ assert.equal((await post('notification-target',{target:target+'x'},sid)).status,404);
+ assert.equal((await post('password',{current:'original',password:'updated'},sid)).status,200);
+ assert.equal((await post('notification-target',{target},sid)).status,401);
+ sid=(await post('login',{password:'updated'})).headers.get('set-cookie').split(';')[0];
+ assert.deepEqual(await (await post('notification-target',{target},sid)).json(),{ok:true,account,phone});
+});

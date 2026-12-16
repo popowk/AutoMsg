@@ -256,6 +256,7 @@ async function init(){
   $('auth-form').hidden=setup&&!auth.canSetup;
   $('auth-hint').textContent=setup&&!auth.canSetup?'请先在运行 AutoMsg 的电脑上设置密码。':'';
   if(!auth.authenticated&&!setup){try{if(sessionStorage.getItem('automsg.sessionExpired')==='1'){$('auth-hint').textContent='登录已过期，请重新登录。未保存的编辑未提交。';sessionStorage.removeItem('automsg.sessionExpired');}}catch{}}
+  if(!auth.authenticated&&!setup&&pendingNotificationTarget())$('auth-hint').textContent='请登录，登录后会打开对应的客户对话。';
   if(!auth.authenticated){resetPreview();closeQuick();manualRequests.clear();disconnectEvents();accountLoadFailed=false;$('account-load-error').hidden=true;for(const key of Object.keys(configStates))configSaved(key);}
   if(auth.authenticated){await loadAccounts();const status=await globalApi('status');$('status').textContent='WhatsApp '+(status.whatsapp==='configured'?'已配置':'未接入');
     for(const address of status.addresses){const p=document.createElement('p');const a=document.createElement('a');a.href=address;a.textContent=address;p.append(a);$('status').append(p);}
@@ -268,7 +269,7 @@ async function init(){
     if(failed.length)throw Error('部分设置读取失败：'+failed.join('、')+'。请重新登录后重试。');
   }
 }
-$('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(setup)await api('setup',{password});await api('login',{password});$('password').value='';await init();});
+$('auth-form').onsubmit=action(async()=>{const password=$('password').value;if(setup)await api('setup',{password});await api('login',{password});$('password').value='';await init();await openNotificationConversation();});
 $('logout').onclick=action(async()=>{if(hasUnsavedWork()&&!confirm('未保存的修改或回复草稿将丢失，继续？'))return;await globalApi('logout',{});clearManualRequests();account='';dirty=false;await init();});
 function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
 $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))renderRuleList();else render();};
@@ -1449,22 +1450,43 @@ $('migration-import').onclick=action(()=>withPortableWork(()=>importPortable(tru
 $('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
 tab('inbox');
+function pendingNotificationTarget(){
+ return /^#target=(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)?.[1]||'';
+}
 async function consumeNotificationLink(){
- const match=/^#chat=([a-f0-9]{64})$/.exec(location.hash);
+ const match=/^#chat=([a-f0-9]{64})(?:&target=(v1\.[A-Za-z0-9_-]{38,1600}))?$/.exec(location.hash);
  if(!match)return null;
- // Do not retain a bearer credential in address bar/history or send it as a query string.
- history.replaceState(null,'',location.pathname+location.search);
- try{return await globalApi('notification-login',{token:match[1]});}
- catch{return {expired:true};}
+ const [,token,target]=match;
+ // Keep only the non-login locator across password attempts and reloads.
+ history.replaceState(null,'',location.pathname+location.search+(target?'#target='+target:''));
+ try{
+  if(target&&(await globalApi('auth')).authenticated)return null;
+  return await globalApi('notification-login',target?{token,target}:{token});
+ }catch{return target?null:{expired:true};}
+}
+async function openNotificationConversation(result=null){
+ if($('dashboard').hidden)return false;
+ const locator=pendingNotificationTarget();
+ const target=locator?await globalApi('notification-target',{target:locator}):result;
+ if(!target?.ok)return false;
+ if(!accountChoices.some(a=>a.phone===target.account&&!a.archived))throw Error('客户对话或账号已不可用');
+ if(account!==target.account)await choose(target.account);
+ if(account!==target.account||accountLoadFailed)return false;
+ tab('inbox');await openConversation(target.phone);
+ if(selectedCustomer!==target.phone||$('conversation').inert)return false;
+ if(locator&&pendingNotificationTarget()===locator)history.replaceState(null,'',location.pathname+location.search);
+ return true;
 }
 action(async()=>{try{
  const target=await consumeNotificationLink();
  await init();
- if(target?.expired){$('error').textContent='通知链接已失效，请正常登录并选择客户。';}
- else if(target?.ok&&accountChoices.some(a=>a.phone===target.account&&!a.archived)){
-  if(account!==target.account)await choose(target.account);
-  if(account===target.account&&!accountLoadFailed){tab('inbox');await openConversation(target.phone);}
- }
+ if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
+ else await openNotificationConversation(target);
 }finally{startUpdateWatch();}})();
-
-
+window.addEventListener('hashchange',action(async()=>{
+ if(!location.hash.startsWith('#chat='))return;
+ const target=await consumeNotificationLink();
+ if($('dashboard').hidden)await init();
+ if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
+ else await openNotificationConversation(target);
+}));

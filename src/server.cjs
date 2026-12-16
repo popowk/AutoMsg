@@ -101,10 +101,17 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const notificationLinks=createNotificationLinks({
     getConfig:()=>config,
+    getTargetKey:create=>{
+      // Keep the encrypted conversation locator valid across restarts and
+      // password changes. This key is not a login credential.
+      if(!config.notificationTargetKey&&create)save({...config,notificationTargetKey:crypto.randomBytes(32).toString('hex')});
+      return /^[a-f0-9]{64}$/.test(config.notificationTargetKey||'')?Buffer.from(config.notificationTargetKey,'hex'):null;
+    },
     getOrigin:()=>lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
     activeAccount:id=>{const a=accounts.find(id);return !!a&&!a.archived;}
   });
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const liveNotificationTarget=row=>{const a=row&&accounts.find(row.account);return !!a&&!a.archived&&!!accounts.service(row.account).contactRow(row.phone);};
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
   let lan;
@@ -186,12 +193,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,200,{ok:true});
       }
       if(method==='POST'&&route==='/api/notification-login'){
-        const {token}=await body(req);
+        const {token,target:locator}=await body(req);
         if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,401,{error:'通知链接无效或已过期'});
-        const row=notificationLinks.consume(token,'http://'+host,local);
+        const expected=locator===undefined?undefined:notificationLinks.resolve(locator);
+        if(expected===null)return json(res,401,{error:'通知链接无效或已过期'});
+        const row=notificationLinks.consume(token,'http://'+host,local,expected);
         if(!row)return json(res,401,{error:'通知链接无效或已过期'});
-        const target=accounts.find(row.account);
-        if(!target||target.archived||!accounts.service(row.account).contactRow(row.phone))return json(res,404,{error:'客户或账号已不可用'});
+        if(!liveNotificationTarget(row))return json(res,404,{error:'客户或账号已不可用'});
         if(!authed){
           const session=crypto.randomBytes(32).toString('hex');
           while(sessions.size>=256)sessions.delete(sessions.keys().next().value);
@@ -201,6 +209,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return json(res,200,{ok:true,account:row.account,phone:row.phone});
       }
       if(!authed) return json(res,401,{error:'请先登录'});
+      if(method==='POST'&&route==='/api/notification-target'){
+        const {target}=await body(req),row=notificationLinks.resolve(target);
+        if(!liveNotificationTarget(row))return json(res,404,{error:'客户对话或账号已不可用'});
+        return json(res,200,{ok:true,account:row.account,phone:row.phone});
+      }
       if(method==='POST' && route==='/api/logout') {
         sessions.delete(sid);notificationLinks.clear();events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
