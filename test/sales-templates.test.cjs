@@ -43,7 +43,7 @@ test('quick sales handles explicit OEM, design licensing and password requests w
  ]){
   const result=routeIntent(matcher,message,opts);
   assert.equal(result.rule.intent,intent,message);
-  assert.equal(result.plan.reply,intent==='Support'?supportReplies[lang]:quickSalesReply(lang),message);
+  assert.equal(result.plan.reply,intent==='Support'?supportReplies[lang]:quickSalesReply(lang,intent==='Distributor'),message);
   assert.equal(result.plan.done,true);assert.equal(result.plan.handoff,true);assert.equal(result.plan.state,null);
   if(intent==='Support')assert.equal(result.plan.mediaId,'');
  }

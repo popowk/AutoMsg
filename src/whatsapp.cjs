@@ -671,7 +671,9 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         const lang=language(m.body,state&&state.account===s?.phone&&now()<state.expires?state.lang||c.language:c.language);
         if(m.body&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         let prefillInput;
-        if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='quick'){
+        if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='opening'){
+          m={...m,body:JSON.parse(m.purchase_group).input};
+        }else if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='quick'){
           const group=JSON.parse(m.purchase_group),rule=rules.find(group.ruleId);
           if(!s?.enabled||s.archived||c.paused||state||!rule||rule.receptionMode!=='quick'){
             set(c.paused?'paused':'failed','','','','连续接待配置已变更，请人工查看');return;
@@ -697,7 +699,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // post-attachment follow-up, or a manually paused contact.
         const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai',localDecision=rules.decide(m.body,now());
         const safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&localDecision.candidates.length&&localDecision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
-        const ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&(safeQuick||!localDecision.match&&!localDecision.candidates.length);
+        const plainMenu=!!state&&state.account===s?.phone&&now()<state.expires&&Array.isArray(state.menu)&&!state.adChoice;
+        const ambiguous=(!route||['directory','fallback','menu_wait'].includes(route.reason?.kind)||safeQuick)&&(!state||plainMenu)&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&(safeQuick||!localDecision.match&&!localDecision.candidates.length);
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
@@ -807,15 +810,20 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
     burstTimer.unref?.();
   }
   function groupPreamble(m,s){
-    if(!(burstDelayMs>0)||!s?.enabled||s.archived||!preamble(m)||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.purchase_group||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
     const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out||matcher().direct(m.body,now()))return false;
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
+    const opts={first:true,clock:now(),account:s.phone};
+    const command=text=>/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text.trim());
+    const plain=row=>!row.attachment&&!row.purchase_group&&!row.referral&&!!row.body.trim()&&!command(row.body);
+    const openingText=(row,route)=>plain(row)&&route?.reason?.kind==='directory'&&!route.plan.state?.purchaseDraft;
+    if(!preamble(m)&&!openingText(m,routeIntent(matcher(),m.body,opts)))return false;
     const prefix=[m],following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8").all(m.phone,m.received,m.received,m.seq,m.received+3000);
     for(const next of following){
       const text=next.body.trim();
-      const route=text&&!next.attachment?routeIntent(matcher(),text,{first:true,clock:now(),account:s.phone}):null;
+      const route=text&&!next.attachment?routeIntent(matcher(),text,opts):null;
       const explicit=matcher().direct(text,now())||['product','product_list','project','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
       if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&explicit){
         transaction(db,()=>{
@@ -828,10 +836,25 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         });
         burstWaits.delete(m.phone);onChange();return true;
       }
-      if(!preamble(next))break;
+      if(!preamble(next)&&!openingText(next,route))break;
       prefix.push(next);
     }
-    if(burstWaits.has(m.phone))return false;
+    if(burstWaits.has(m.phone)){
+      // Keep each inbound message, but give this short opening burst one
+      // routing decision. Store the aggregate before dispatch for restart safety.
+      if(prefix.length>1&&prefix.every(plain)){
+        const input=prefix.map(row=>row.body).join('\n');
+        if(input.length<=6000){
+          const group=JSON.stringify({kind:'opening',input});
+          transaction(db,()=>{
+            statement(db,"UPDATE messages SET purchase_group=? WHERE id=? AND state='pending'").run(group,m.id);
+            for(const row of prefix.slice(1))update.run('grouped','','','','连续来信，已合并接待',row.id);
+          });
+          m.purchase_group=group;onChange();
+        }
+      }
+      return false;
+    }
     if(burstWaits.size>=1000)return false;
     burstWaits.set(m.phone,Date.now()+Math.min(1500,burstDelayMs));return true;
   }
