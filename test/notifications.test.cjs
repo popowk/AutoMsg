@@ -360,9 +360,31 @@ test('both queued destinations receive their own login link, duration and provid
    assert.equal(data.chat_link_valid_minutes,target.loginLinkMinutes);assert.ok(data.chat_url.endsWith('#chat='+slot));
    const msg={phone:'123456789',body:'Hello',received:clock,chatUrl:data.chat_url,chatLinkMinutes:target.loginLinkMinutes};
    for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
-    assert.ok(text.includes(slot==='primary'?'30 分钟内单次有效':'6 小时内单次有效'));assert.ok(text.endsWith(data.chat_url));
+    assert.ok(text.includes(slot==='primary'?'30 分钟内可免密一次':'6 小时内可免密一次'));assert.ok(text.endsWith(data.chat_url));
    }
    assert.equal(payload({...msg,chatUrl:''},'json').chat_link_valid_minutes,undefined);
   }
  }finally{s.close();}
+});
+
+test('the opaque destination survives single-use, expiry, revocation and restart but never reauthorizes login',()=>{
+ const {createNotificationLinks}=require('../src/notification-links.cjs'),key=Buffer.alloc(32,13);
+ const config={password:{},notification:{enabled:true,loginLink:true,loginLinkMinutes:1440}};
+ const origin='http://localhost:8765';
+ let now=100000;
+ const make=()=>createNotificationLinks({getConfig:()=>config,getOrigin:()=>origin,activeAccount:()=>true,getTargetKey:()=>key,now:()=>now});
+ const parse=url=>Object.fromEntries(new URLSearchParams(new URL(url).hash.slice(1)));
+ const a=make(),one=parse(a.issue('account-1','lid:1020304')),two=parse(a.issue('account-2','12345678'));
+ assert.doesNotMatch(one.target,/account-1|1020304/);
+ const target=a.resolve(one.target);
+ assert.deepEqual(target,{account:'account-1',phone:'lid:1020304'});
+ assert.equal(a.consume(one.chat,origin,true,a.resolve(two.target)),null);
+ assert.deepEqual(a.consume(one.chat,origin,true,target),target);
+ assert.equal(a.consume(one.chat,origin,true,target),null);
+ assert.deepEqual(a.resolve(one.target),target);
+ now+=86400000;a.sweep();assert.equal(a.consume(two.chat,origin,true),null);
+ config.notification.loginLink=false;a.clear();
+ assert.deepEqual(make().resolve(two.target),{account:'account-2',phone:'12345678'});
+ assert.equal(make().consume(two.chat,origin,true),null);
+ assert.equal(a.resolve(one.target.replace(/^(v1\.)(.)/,(_,p,c)=>p+(c==='X'?'Z':'X'))),null);
 });

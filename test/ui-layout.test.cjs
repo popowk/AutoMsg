@@ -31,7 +31,7 @@ test('intent rules use selected editor and local draft simulation',()=>{
 test('all-page simplification retains reachable actions and responsive layout',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
  for(const id of ['conversation-takeover','media-search','media-count','gateway-controls','check-account','proxy-panel','backup-panel','apply-update','lan-form','rule-list','save','login'])assert.ok(html.includes('id="'+id+'"'),id);
- assert.match(js,/api\('rule-delete',\{id:r.id\}/);
+ assert.match(js,/api\('rule-delete',\{id:r.id,version:rulesVersion\}/);
  assert.match(js,/function renderMediaList\(\)/);
  assert.match(js,/takeover.onclick=action/);
  assert.match(css,/\.account-workspace\{display:grid/);
@@ -66,7 +66,7 @@ test('workflow steps can collapse and draft protection covers account changes an
  assert.match(css,/\.flow-node\[data-collapsed=true\]>:not\(\.step-heading\)\{display:none\}/);
  assert.match(js,/function hasUnsavedWork\(\)/);
  assert.match(js,/r\.state==='sent'&&\$\('manual-text'\)\.value===text&&\$\('manual-media'\)\.value===mediaId/);
- assert.match(js,/if\(ruleWritePending\)return/);
+ assert.match(js,/if\(ruleWritePending\|\|ruleConflict\)return/);
  assert.match(js,/if\(hasUnsavedWork\(\)&&!updateApplying/);
 });
 
