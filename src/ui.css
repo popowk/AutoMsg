@@ -307,3 +307,11 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .rule-copy .stack{grid-template-columns:minmax(0,1fr)}
 .rule-copy .toggle{min-height:32px}
 @media(max-width:430px){.rule-copy-toolbar label{flex-wrap:wrap}.rule-copy-toolbar label select{flex:1}}
+
+/* One series, visible values and zero-length bars for empty categories. */
+.intent-distribution{border-top:1px solid var(--border);padding-top:14px;margin-top:14px}
+.intent-chart{list-style:none;padding:0;margin:0 0 8px;display:grid;gap:8px}
+.intent-chart-row{display:grid;grid-template-columns:5.8em minmax(0,1fr) minmax(4.5em,max-content);gap:8px;align-items:center;line-height:1.4}
+.intent-chart-track{display:block;background:var(--selected);border-radius:6px;height:9px;min-width:0;overflow:hidden}
+.intent-chart-bar{display:block;background:var(--accent);height:100%;border-radius:inherit}
+.intent-chart-value{text-align:right;font-variant-numeric:tabular-nums}

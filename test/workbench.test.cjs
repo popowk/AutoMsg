@@ -393,3 +393,21 @@ test('oldest pending and lead-priority sorts distinguish live requests from hist
   assert.equal(s.contactRow('222222222').pending_since,null);assert.equal(search('waiting')[0].phone,'333333333');
  }finally{s.close();}
 });
+
+test('intent distribution counts each current contact once and refreshes after reclassification',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs');
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT,intent TEXT,updated INTEGER);CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT,received INTEGER,state TEXT);");
+  const wb=createWorkbench(db,{getSettings:()=>null,now:()=>1,media:{}});
+  assert.deepEqual(wb.intentDistribution(),{purchase:0,distributor:0,oem:0,support:0});
+  const add=db.prepare("INSERT INTO contacts(phone,name,intent,updated) VALUES(?,'Name',?,1)");
+  for(const [n,intent] of [' Purchase ','购买','Distributor','OEM/ODM','Support','技术支持','Custom Purchase','Catalog','',null].entries())add.run(String(n+1),intent);
+  db.exec("INSERT INTO messages(id,phone,received,state) VALUES('a','1',1,'sent'),('b','1',2,'sent')");
+  assert.deepEqual(wb.intentDistribution(),{purchase:2,distributor:1,oem:1,support:2});
+  const cached=wb.intentDistribution();cached.purchase=999;
+  assert.equal(wb.intentDistribution().purchase,2);
+  db.exec("UPDATE contacts SET intent='Support' WHERE phone='1'");
+  assert.deepEqual(wb.intentDistribution(),{purchase:1,distributor:1,oem:1,support:3});
+ }finally{db.close();}
+});
