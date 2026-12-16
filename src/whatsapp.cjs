@@ -826,7 +826,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     for(const next of following){
       const text=next.body.trim();
       const route=text&&!next.attachment?routeIntent(matcher(),text,opts):null;
-      const explicit=matcher().direct(text,now())||['product','product_list','project','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
+      const explicit=matcher().direct(text,now())||['product','product_list','project','catalogue_sales','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
       if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&explicit){
         transaction(db,()=>{
           let lang=statement(db,'SELECT language FROM contacts WHERE phone=?').get(m.phone)?.language||'';

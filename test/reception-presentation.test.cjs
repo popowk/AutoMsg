@@ -27,7 +27,7 @@ test('directory order changes independently of matching priority, restores built
  const translated=routeIntent(current,'ভাই বাংলাতে বলেন',{...opts,state:old.state}).plan;
  assert.deepEqual(translated.state.menu.map(x=>x.id),['buy','technical']);
  assert.match(translated.reply,/নতুন শুভেচ্ছা[\s\S]*2\. প্রযুক্তিগত সহায়তা/);
- assert.equal(routeIntent(current,'catalogue',{...opts,first:true}).rule.id,'catalog');
+ assert.equal(routeIntent(current,'catalogue',{...opts,first:true}).rule.id,'buy');
 });
 test('custom FAQ copy changes the matched reply without changing handoff or treating mixed inquiries as facts',()=>{
  const [email,shipping,technical,location]=['Email','What is the shipping cost?','What is the night vision range?','Where is your importer location In Kathmandu nepal ?'].map(message=>simulate(rules,[message],{clock,presentation:settings})[0]);
@@ -55,4 +55,45 @@ test('connected reception picks up updated settings without restarting and keeps
 test('invalid locales, duplicate ordering, unknown fields and oversize copy are rejected; deleted IDs are ignored',()=>{
  assert.deepEqual(validatePresentation({order:['deleted','buy'],locales:{en:{prompt:'   '}}},rules),{order:['buy'],locales:{}});
  for(const input of [{order:['buy','buy']},{locales:{xx:{email:'x'}}},{locales:{en:{made_up:'x'}}},{locales:{en:{prompt:'x'.repeat(1001)}}}])assert.throws(()=>validatePresentation(input,rules),/无效/);
+});
+
+test('catalog requests enter purchase, explicit partnership stays distributor, and technical documents are not purchases',()=>{
+ const {catalogueRequest}=require('../src/rules.cjs');
+ const {quickSalesReply}=require('../src/sales-templates.js');
+ const salesPdf='01234567-89ab-cdef-0123-456789abcdef',partnerPdf='01234567-89ab-cdef-0123-456789abcdee';
+ const quick=(intent,keywords,attachment)=>({id:intent,intent,priority:10,mode:'contains',receptionMode:'quick',keywords,reply:quickSalesReply('en'),completion:quickSalesReply('en',true),completionMediaId:attachment,handoff:true});
+ const m=compileRules(validateRules([
+  quick('Purchase',['quotation','buy'],salesPdf),
+  quick('Distributor',['dealer','distributor'],partnerPdf),
+  {...quick('Catalog',['catalog'],partnerPdf),priority:100,menu:false},
+  {id:'support-doc',intent:'Support',priority:50,mode:'contains',keywords:['datasheet'],reply:'Send the product model for technical documentation.'}
+ ]));
+ for(const message of ['Send me your catalog','Please share your product brochure.', 'ক্যাটালগ পাঠান','请发一下产品目录','Por favor enviar catálogo']){
+  assert.equal(catalogueRequest(message),true,message);
+  const result=routeIntent(m,message,{...opts,first:true});
+  assert.equal(result.rule.intent,'Purchase',message);
+  assert.equal(result.plan.mediaId,salesPdf,message);
+ }
+ const partner=routeIntent(m,'I want to become your distributor. Please send your catalog and price list.',{...opts,first:true});
+ assert.equal(partner.rule.intent,'Distributor');assert.equal(partner.plan.mediaId,partnerPdf);
+ const support=routeIntent(m,'Please send a datasheet and catalog for technical support.',{...opts,first:true});
+ assert.equal(support.rule.intent,'Support');assert.equal(support.plan.mediaId,'');
+ for(const message of ['Product manual','Please send the XVR datasheet','Do not send me your catalog','不要发产品目录'])
+  assert.equal(catalogueRequest(message),false,message);
+});
+
+test('catalog asked right after a greeting enters sales once and sends no initial menu',async()=>{
+ const {quickSalesReply}=require('../src/sales-templates.js');
+ const configured=validateRules([
+  {id:'purchase',intent:'Purchase',priority:20,mode:'contains',receptionMode:'quick',keywords:['buy'],reply:quickSalesReply('en'),completion:quickSalesReply('en',true),handoff:true},
+  {id:'support',intent:'Support',priority:10,mode:'contains',keywords:['broken'],reply:'Support'}
+ ]);
+ const calls=[],s=createReception({file:':memory:',getRules:()=>configured,now:()=>clock,burstDelayMs:50,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(_,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}})});
+ try{
+  for(const [i,text] of ['Hello','Send me your catalog','Send me your catalog'].entries())s.enqueue([{id:'catalog-burst'+i,from:'123456789',text,name:'Synthetic',timestamp:clock}]);
+  await new Promise(r=>setTimeout(r,80));
+  for(let i=0;i<180&&(!calls.length||!s.idle());i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(s.idle(),true);assert.deepEqual(calls,[quickSalesReply('en',true)],JSON.stringify(s.recentMessages().map(x=>[x.body,x.state,x.error])));
+  assert.equal(s.contactRow('123456789').intent,'Purchase');
+ }finally{s.close();}
 });
