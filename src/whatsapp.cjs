@@ -697,7 +697,8 @@ function createReception({file,getSettings,getRules,getNotification=()=>null,get
         // post-attachment follow-up, or a manually paused contact.
         const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai',localDecision=rules.decide(m.body,now());
         const safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&localDecision.candidates.length&&localDecision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
-        const ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)&&!state&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&(safeQuick||!localDecision.match&&!localDecision.candidates.length);
+        const plainMenu=!!state&&state.account===s?.phone&&now()<state.expires&&Array.isArray(state.menu)&&!state.adChoice;
+        const ambiguous=(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)&&(!state||plainMenu)&&!advertisement&&!image&&m.body.trim().length>=5&&!isGreeting(m.body)&&!isAcknowledgement(m.body)&&(safeQuick||!localDecision.match&&!localDecision.candidates.length);
         if(intentConfig?.enabled&&ambiguous&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);

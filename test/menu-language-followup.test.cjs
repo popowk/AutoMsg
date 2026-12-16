@@ -65,3 +65,48 @@ test('menu-only sales selections keep the PDF and use the full sales close, whil
  assert.equal(routeIntent(m,'I want to buy 100 solar cameras.',{...opts,state}).plan.reply,quickSalesReply('en'));
  assert.equal(routeIntent(m,'4',{...opts,state}).plan.reply,'Support reply.');
 });
+
+test('short quotation and conversation pleasantries differ from detailed sales and recorder support',()=>{
+ const {quickSalesReply,supportReplies}=require('../src/sales-templates.js');
+ const pdf='01234567-89ab-cdef-0123-456789abcdef';
+ const m=compileRules(validateRules([
+  {id:'buy',intent:'Purchase',priority:20,mode:'contains',receptionMode:'quick',keywords:['quotation','buy'],reply:quickSalesReply('en'),completion:quickSalesReply('en',true),completionMediaId:pdf,handoff:true},
+  {id:'help',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',keywords:['password','technical support'],reply:supportReplies.en}
+ ]));
+ const opts={clock,account};
+ const state=routeIntent(m,'Hi',{...opts,first:true}).plan.state;
+ assert.equal(routeIntent(m,'How are you doing!?',{...opts,state}).plan.reply,'');
+ const quote=routeIntent(m,'I need quotation',{...opts,state});
+ assert.equal(quote.plan.reply,quickSalesReply('en',true));assert.equal(quote.plan.mediaId,pdf);
+ const brief=['We are preparing a large-scale CCTV procurement project for several facilities and would like technical recommendations and a quotation directly from the manufacturer.','1. IP CCTV cameras: 400 units','2. Recording server','3. PoE switches'].join('\n');
+ assert.equal(routeIntent(m,brief,{...opts,state}).plan.reply,quickSalesReply('en'));
+ for(const input of ['I forgot the password for my XVR recorder. Please help me regain access.','I cannot access my NVR and would like a quotation']) {
+  const result=routeIntent(m,input,{...opts,state,semanticIntent:'purchase',preferSemantic:true});
+  assert.equal(result.rule.intent,'Support');assert.equal(result.plan.reply,supportReplies.en);assert.equal(result.plan.mediaId,'');
+ }
+ const obscure=routeIntent(m,'Les images figent dès que je quitte mon domicile.',{...opts,state,semanticIntent:'support'});
+ assert.equal(obscure.reason.kind,'cloud_intent');assert.equal(obscure.rule.intent,'Support');
+ assert.equal(routeIntent(m,'I need quotation',{...opts,state,semanticIntent:'support'}).rule.intent,'Purchase');
+});
+
+test('with semantic routing enabled, an unresolved menu follow-up can reach support without another menu',async()=>{
+ const {SAMPLES}=require('../src/cloud-intent.cjs');
+ const lookup=new Map(Object.entries(SAMPLES).flatMap(([,rows],i)=>rows.map(x=>[x,i])));
+ const supportIndex=Object.keys(SAMPLES).indexOf('support'),calls=[],inputs=[];
+ const settings={enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}};
+ const config={enabled:true,key:'mock-only'},configured=validateRules([{id:'sales',intent:'Purchase',priority:20,mode:'contains',keywords:['quote'],reply:'Sales'},{id:'help',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',keywords:['password'],reply:'Official support.'}]);
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getRules:()=>configured,getIntentRecognition:()=>config,intentFetchImpl:async(url,opts)=>{
+  const batch=JSON.parse(opts.body).input;inputs.push(...batch);
+  return Response.json({data:batch.map((x,index)=>({index,embedding:Array.from({length:1024},(_,j)=>j===(lookup.get(x)??supportIndex)?1:0)}))});
+ }});
+ try{
+  for(const [i,text] of ['Hi','How are you doing!?','Les images figent dès que je quitte mon domicile.'].entries()){
+   s.enqueue([{id:'menu'+i,from:'9779800000000',name:'Synthetic',text,timestamp:clock}]);
+   for(let k=0;k<200&&!s.idle();k++)await new Promise(r=>setTimeout(r,2));
+   assert.equal(s.idle(),true);
+   if(i===1)assert.equal(inputs.length,0);
+  }
+  assert.equal(calls.length,2);assert.match(calls[0],/Purchase/);assert.equal(calls[1],'Official support.');
+  assert.ok(inputs.includes('Les images figent dès que je quitte mon domicile.'));
+ }finally{s.close();}
+});

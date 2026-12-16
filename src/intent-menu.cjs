@@ -49,7 +49,7 @@ function language(message,previous){
  return Object.hasOwn(copy,previous)?previous:'en';
 }
 function isGreeting(message){
- return /^(?:hi|hello|hey|good morning|good afternoon|good evening|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
+ return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
  return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
@@ -119,10 +119,12 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const choose=(rule,reason,prefill='')=>{
   if(rule.receptionMode==='quick'){
    const support=rule.intent==='Support', sales=['Purchase','Distributor'].includes(rule.intent);
-   // A menu choice supplies a category, not requirements. Keep the sales PDF
-   // and use the longer closing line that invites the customer to clarify.
-   const menuWithoutDetails=sales&&reason.kind==='selection'&&!String(prefill).trim();
-   const reply=menuWithoutDetails?(localized(rule,lang,'completion')||quickSalesReply(lang,true)):localized(rule,lang,adContext&&sales?'completion':'reply');
+   // A short request for a quotation gives an intent, not requirements.
+   // Keep the short close for actual project briefs or a product with a quantity.
+   const input=String(prefill||message);
+   const listedQuantity=/\b[1-9]\d{0,5}\s+(?:(?:solar|4g|wifi|wi-fi|ip|cctv|outdoor|ptz)\s+){0,3}(?:cameras?|nvrs?|dvrs?|xvrs?|recorders?)\b/iu.test(input);
+   const hasDetails=reason.kind==='project'||reason.kind==='product_list'||Boolean(splitProductQuantity(input))||listedQuantity;
+   const reply=sales&&(adContext||!hasDetails)?(localized(rule,lang,'completion')||quickSalesReply(lang,true)):localized(rule,lang,'reply');
    const mediaId=support?'':rule.completionMediaId||rule.mediaId||'';
    const fields=support?[]:[{field:'Customer requirements',value:String(prefill||message).slice(0,2000)}];
    return {rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId,state:null,fields,done:true,handoff:!!rule.handoff},reason:{...reason,quick:true}};
@@ -244,7 +246,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:prefillInput||message);
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
- if(semanticIntent&&!valid&&!advertisement&&input){
+ if(semanticIntent&&(!valid||waiting&&!state.adChoice)&&!advertisement&&input){
   const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):matcher.semanticFor?.(semanticIntent,message,clock);
   if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
  }
