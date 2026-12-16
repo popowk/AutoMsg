@@ -950,7 +950,7 @@ function speechProvider(url,model){
 function updateSpeechProviderState(){
  const provider=speechProvider($('speech-url').value,$('speech-model').value);
  for(const name of ['cloudflare','siliconflow'])$('speech-'+name).setAttribute('aria-pressed',String(provider===name));
- $('speech-provider-note').textContent=provider==='cloudflare'?'Whisper V3 Turbo · 多语言自动识别':provider==='siliconflow'?'SenseVoiceSmall · 自动匹配模型':provider==='legacy'?'沿用已保存的识别服务；选择上方服务可切换。':'选择服务商，自动匹配模型。';
+ $('speech-provider-note').textContent=provider==='cloudflare'?'Whisper V3 Turbo · 自动识别语言':provider==='siliconflow'?'SenseVoiceSmall · 自动识别语言':provider==='legacy'?'使用已保存的服务。':'按服务商选用模型。';
 }
 function showCloudflareSpeechAccount(url,selected=false){
  const match=String(url||'').match(/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([a-f0-9]{32})\/ai\/run\/@cf\/openai\/whisper-large-v3-turbo$/i);

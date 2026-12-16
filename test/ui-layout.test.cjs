@@ -344,3 +344,12 @@ test('overview replaces reception efficiency with four labeled customer-count ba
  assert.deepEqual(labelsAndBars(render({purchase:4,distributor:2,oem:0,support:1})),[['购买','100%','4 人'],['代理','50%','2 人'],['OEM/ODM','0%','0 人'],['技术支持','25%','1 人']]);
  assert.ok(labelsAndBars(render({})).every(([,width,count])=>width==='0%'&&count==='0 人'));
 });
+
+test('compact recognition copy retains service routing, budgets and protected defaults',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ const card=html.slice(html.indexOf('data-settings-page="recognition"'),html.indexOf('data-settings-page="notify"'));
+ for(const id of ['speech-budget','vision-video','intent-recognition-budget','translation-budget','translation-region'])assert.ok(card.includes('id="'+id+'"'),id);
+ for(const phrase of ['语音发送至指定识别服务','识别失败不自动回复','文字未匹配才发送画面','5 MB','文本发送至 Azure','不参与自动回复','本地兜底','号码字段','人工接管优先'])assert.ok(card.includes(phrase),phrase);
+ assert.equal((card.match(/class="recognition-pair"/g)||[]).length,6);
+ assert.match(css,/recognition\] \.settings-actions\{grid-column:1\/-1\}/);
+});
