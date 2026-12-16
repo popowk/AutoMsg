@@ -1,0 +1,86 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createReception}=require('../src/whatsapp.cjs'),{validateNotification,publicNotification,payload}=require('../src/notifications.cjs');
+const baseline=1800000000000,phone='123456789',primary='https://fixture.test/webhook',secondary='https://fixture.test/other';
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function fixture({file=':memory:',minutes=1,alternate=false,clock=baseline,beforeReply}={}){
+ const sent=[];
+ let cfg={enabled:true,url:primary,format:'json',handoffReminder:true,handoffMinutes:minutes,...(alternate?{secondary:{enabled:true,url:secondary,format:'json'}}:{})};
+ const s=createReception({file,now:()=>clock,getSettings:()=>({kind:'native',phone:'11111',enabled:false,nativeReady:()=>true,nativeSend:async(...args)=>{if(beforeReply)await beforeReply(...args);return {ok:true,id:'fixture-confirmed-reply'};}}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async(url,opts)=>{sent.push({url,data:JSON.parse(opts.body)});return {ok:true};}});
+ const message=(id,extra={})=>({id,from:phone,name:'Customer',text:'Inbound '+id,timestamp:clock,...extra});
+ return {s,sent,message,configure:changes=>{cfg={...cfg,...changes};},async move(ms){clock=baseline+ms;s.recover();for(let i=0;i<12;i++)await tick();},async takeOver(address=phone){s.enqueue([message('first',{from:address})]);await tick();s.pause(address,true);}};
+}
+test('well-bounded waiting time defaults to 1 minute; legacy does not opt in',()=>{
+ const input={enabled:true,url:primary,format:'json'};
+ const old=validateNotification(input);
+ assert.equal(old.handoffReminder,false);assert.equal(old.handoffMinutes,1);
+ const selected=validateNotification({...input,handoffReminder:true,handoffMinutes:7});
+ assert.equal(publicNotification(selected).handoffMinutes,7);
+ assert.equal(validateNotification(input,selected).handoffReminder,true);
+ for(const value of [0,61,1.5,'5',null])assert.throws(()=>validateNotification({...input,handoffMinutes:value}));
+ const json=payload({handoffMinutes:3},'json');
+ assert.equal(json.event,'whatsapp.inbound');assert.equal(json.handoff_unanswered,true);assert.equal(json.handoff_wait_minutes,3);
+ assert.match(payload({handoffMinutes:3},'feishu').content.text,/3 分钟未回复/);
+ assert.equal(payload({},'json').handoff_unanswered,undefined);
+});
+test('wait applies only after takeover and per destination, and duplicates do not re-send',async()=>{
+ const f=fixture({minutes:2,alternate:true});
+ try{
+  await f.takeOver();assert.equal(f.sent.length,2);
+  await f.move(1000);const msg=f.message('waiting');f.s.enqueue([msg,msg]);await tick();
+  assert.deepEqual(f.sent.slice(2).map(m=>m.url),[secondary]);
+  assert.equal(f.s.summary().messages.find(m=>m.id==='waiting').notification_state,'handoff_wait');
+  await f.move(120999);assert.equal(f.sent.length,3);
+  await f.move(121000);assert.equal(f.sent.length,4);
+  assert.equal(f.sent[3].url,primary);assert.equal(f.sent[3].data.handoff_wait_minutes,2);
+  f.s.enqueue([msg]);await f.move(130000);assert.equal(f.sent.length,4);
+ }finally{f.s.close();}
+});
+test('confirmed AutoMsg reply, mapped phone reply, and resuming automation cancel waiting reminders',async()=>{
+ const f=fixture();
+ try{
+  await f.takeOver();await f.move(1000);f.s.enqueue([f.message('manual')]);
+  await f.move(2000);
+  const reply=await f.s.manualReply(phone,'Test manual','1234567890abcdef1234567890abcdef');
+  assert.equal(reply.state,'sent');
+  await f.move(61000);
+  assert.equal(f.s.summary().messages.find(m=>m.id==='manual').notification_state,'cancelled');
+  await f.move(62000);f.s.enqueue([f.message('resume')]);
+  await f.move(63000);f.s.pause(phone,false);
+  await f.move(122000);assert.equal(f.s.summary().messages.find(m=>m.id==='resume').notification_state,'cancelled');
+  const lid='lid:55555555';
+  f.s.enqueue([f.message('alias-initial',{from:lid,phoneNumber:phone})]);await f.move(123000);f.s.pause(lid,true);
+  await f.move(124000);f.s.enqueue([f.message('alias',{from:lid,phoneNumber:phone})]);
+  await f.move(125000);f.s.enqueue([{...f.message('reply-from-linked-device'),outgoing:true}]);
+  await f.move(184000);assert.equal(f.s.summary().messages.find(m=>m.id==='alias').notification_state,'cancelled');
+  assert.deepEqual(f.sent.map(m=>m.data.message_id),['first','alias-initial']);
+ }finally{f.s.close();}
+});
+test('wait survives restart; calls and historical imports do not create delayed reminders',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-handoff-')),file=path.join(root,'messages.sqlite');
+ const first=fixture({file});
+ try{
+  await first.takeOver();
+  await first.move(1000);
+  first.s.enqueue([first.message('waiting'),first.message('old',{history:true}),first.message('call',{text:'',attachment:{kind:'voice_call',name:'语音来电'}})]);await first.move(2000);
+  assert.deepEqual(first.sent.map(m=>m.data.message_id),['first','call']);
+  first.s.close();
+  const after=fixture({file,clock:baseline+3000});
+  try{
+   await after.move(60999);assert.equal(after.sent.length,0);
+   await after.move(61000);assert.deepEqual(after.sent.map(m=>m.data.message_id),['waiting']);
+   await after.move(62000);assert.equal(after.sent.length,1);
+  }finally{after.s.close();}
+ }finally{first.s.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+test('turning the option off suppresses an existing wait without affecting later normal notices',async()=>{
+ const f=fixture();
+ try{
+  await f.takeOver();await f.move(1000);f.s.enqueue([f.message('waiting')]);
+  f.configure({handoffReminder:false});
+  await f.move(61000);
+  assert.equal(f.s.summary().messages.find(m=>m.id==='waiting').notification_state,'cancelled');
+  f.s.enqueue([f.message('normal')]);await tick();
+  assert.deepEqual(f.sent.map(m=>m.data.message_id),['first','normal']);
+ }finally{f.s.close();}
+});

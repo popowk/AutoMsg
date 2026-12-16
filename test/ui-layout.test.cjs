@@ -371,3 +371,17 @@ test('speech and vision settings have no nested disclosure and keep explicit loc
  assert.doesNotMatch(view,/<details\b/);assert.match(view,/本机用量保护，不是云服务免费额度/);
  for(const id of ['speech-budget','speech-clear-key','speech-clear','vision-clear-key','vision-clear','recognition-save'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
 });
+
+test('all workspaces share one visible page heading and keep useful subsection labels',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ assert.match(html,/<h2 id="page-title"[^>]*>客户消息<\/h2>/);
+ for(const panel of ['overview','accounts','inbox','media','rules','settings']){
+  assert.ok(html.includes('data-panel="'+panel+'" aria-labelledby="page-title"'),panel);
+ }
+ for(const label of ['数据总览','客户消息','意向规则','素材库','账号管理','系统设置']){
+  assert.ok(!html.includes('<h2>'+label+'</h2>'),label);
+ }
+ for(const id of ['counts','media-count','rule-count','new-account','refresh-inbox'])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.match(css,/\.page-title\{display:block;[^}]*font-weight:750/);
+ assert.doesNotMatch(css,/\.page-title\{display:none/);
+});

@@ -479,6 +479,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }catch{return json(res,404,{error:'附件无法下载，可能已过期或超过大小限制'});}
       }
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return ok({rules:validateRules(rules)});}
+      if(method==='GET'&&route==='/api/conversation-original'){
+        const data=account?service().conversationOriginal(q('phone')||''):null;
+        if(!data)return json(res,404,{error:'客户不存在'});
+        if(data.tooLarge)return json(res,413,{error:'对话过长，超出单次复制上限（1 万条或 2 MiB），未复制部分内容。'});
+        return ok(data);
+      }
       if(method==='GET'&&route==='/api/conversation'){
         const pending=url.searchParams.get('pending')||'';
         const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
