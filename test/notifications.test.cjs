@@ -388,3 +388,36 @@ test('the opaque destination survives single-use, expiry, revocation and restart
  assert.equal(make().consume(two.chat,origin,true),null);
  assert.equal(a.resolve(one.target.replace(/^(v1\.)(.)/,(_,p,c)=>p+(c==='X'?'Z':'X'))),null);
 });
+
+test('restart quarantines in-flight webhook acknowledgments and retries only the confirmed rejection',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{DatabaseSync}=require('node:sqlite');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-webhook-restart-')),file=path.join(root,'messages.sqlite');
+ let clock=1800000000000,service;
+ const calls=[],cfg={enabled:true,format:'json',url:'https://example.test/main',secondary:{enabled:true,format:'json',url:'https://example.test/second'}};
+ const make=()=>createReception({file,now:()=>clock,getSettings:()=>({enabled:false}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async(url,opt)=>{
+  const id=JSON.parse(opt.body).message_id,slot=url===cfg.url?'primary':'secondary';calls.push([slot,id]);
+  return slot==='primary'&&id==='limited'&&calls.filter(x=>x[0]===slot&&x[1]===id).length===1?{ok:false,status:429}: {ok:true};
+ }});
+ const settle=async()=>{for(let i=0;i<100&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(service.idle(),true);};
+ try{
+  service=make();
+  const message={from:'123456789',name:'Customer',text:'Hi',timestamp:clock};
+  service.enqueue([{...message,id:'interrupted'},{...message,id:'limited'}]);await settle();
+  assert.equal(calls.length,4);
+  service.close();service=null;
+  // Recreate the durable marker left by a crash after dispatch but before ACK.
+  const db=new DatabaseSync(file);
+  try{
+   assert.equal(db.prepare("UPDATE notifications SET state='sending' WHERE message_id='interrupted' AND state='sent'").run().changes,1);
+   assert.equal(db.prepare("SELECT state FROM notifications_secondary WHERE message_id='interrupted'").get().state,'sent');
+   assert.equal(db.prepare("SELECT state FROM notifications WHERE message_id='limited'").get().state,'retry_wait');
+  }finally{db.close();}
+  clock+=4999;service=make();service.recover();await settle();
+  const interrupted=service.notificationFailures().find(x=>x.message_id==='interrupted');
+  assert.deepEqual([interrupted.destination,interrupted.state,interrupted.canRetry],['primary','interrupted',false]);
+  assert.throws(()=>service.retryNotification('interrupted'),/核对/);assert.equal(calls.length,4);
+  clock+=1;service.recover();await settle();
+  assert.deepEqual(calls.slice(4),[['primary','limited']]);
+  service.recover();await settle();assert.equal(calls.length,5);
+ }finally{service?.close();fs.rmSync(root,{recursive:true,force:true});}
+});
