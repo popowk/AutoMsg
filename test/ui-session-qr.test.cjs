@@ -82,14 +82,15 @@ test('preview reads share cancellation, timeout and unused-response cleanup',asy
  h.fail();await assert.rejects(second,/Attachment unavailable/);assert.equal(h.cancelled(),1);
  const third=h.read('/qr',controller,20000,'QR unavailable');controller.signal.aborted=true;h.late();await assert.rejects(third,/读取已取消/);
 });
-test('switching panels cancels pending attachment previews',()=>{
+test('switching panels cancels pending attachment previews and conversation copies',()=>{
  const code=extract('function tab(name){',"for(const b of document.querySelectorAll('[data-tab]'))b.onclick");
  const h=new Function(`
-  let panel='inbox',resets=0;
-  const activePanel=()=>panel,resetPreview=()=>resets++,clearQR=()=>{},armPoll=()=>{},$=()=>({hidden:true});
+  let panel='inbox',resets=0,copyResets=0;
+  const activePanel=()=>panel,resetPreview=()=>resets++,cancelConversationCopy=()=>copyResets++,clearQR=()=>{},armPoll=()=>{},$=()=>({hidden:true});
   const document={querySelectorAll:()=>[],querySelector:()=>null};
   ${code}
-  return {tab,resetCount:()=>resets};
+  return {tab,resetCount:()=>resets,copyResetCount:()=>copyResets};
  `)();
- h.tab('inbox');assert.equal(h.resetCount(),0);h.tab('overview');assert.equal(h.resetCount(),1);
+ h.tab('inbox');assert.equal(h.resetCount(),0);assert.equal(h.copyResetCount(),0);
+ h.tab('overview');assert.equal(h.resetCount(),1);assert.equal(h.copyResetCount(),1);
 });

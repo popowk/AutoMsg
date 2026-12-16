@@ -100,6 +100,34 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }
   return data;
  }
+ // One authenticated, account-local snapshot. Never export translation, raw
+ // attachment envelopes, filenames, pending replies, or unrelated contacts.
+ function conversationOriginal(phone){
+  if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))return null;
+  const meta=field=>"CASE WHEN json_valid(attachment) THEN json_extract(attachment,'$."+field+"') END";
+  const caption="CASE WHEN typeof("+meta('caption')+")='text' THEN "+meta('caption')+" ELSE '' END";
+  const audioOrTranscript="("+meta('kind')+"='audio' OR "+meta('mime')+" LIKE 'audio/%' OR "+meta('speech')+"='recognized' OR "+meta('speechRecognition')+" IS NOT NULL)";
+  const text="CASE WHEN trim("+caption+")<>'' THEN "+caption+" WHEN "+audioOrTranscript+" THEN '' ELSE body END";
+  const attachmentText=field=>"CASE WHEN substr("+field+",1,5)='[附件] ' THEN CASE WHEN instr("+field+",char(10))>0 THEN substr("+field+",instr("+field+",char(10))+1) ELSE '' END ELSE "+field+" END";
+  const outbound="CASE WHEN attachment<>'' OR media_id<>'' THEN CASE WHEN trim("+caption+")<>'' THEN "+caption+" ELSE "+attachmentText('body')+" END ELSE body END";
+  const auto="CASE WHEN reply_media_id<>'' THEN "+attachmentText('reply')+" ELSE reply END";
+  const rows=statement(db,`SELECT side,original FROM (
+   SELECT received AS clock,0 AS side,rowid AS seq,${text} AS original FROM messages WHERE phone=? AND ${notCall}
+   UNION ALL SELECT received+1,1,rowid,${auto} FROM messages WHERE phone=? AND state='sent' AND reply<>''
+   UNION ALL SELECT created,2,rowid,${outbound} FROM outgoing WHERE phone=? AND state IN ('sent','device_sent','device_history')
+  ) WHERE trim(original)<>'' ORDER BY clock,side,seq LIMIT 10001`);
+  let size=0,scanned=0;
+  const lines=[];
+  for(const {side,original} of rows.iterate(phone,phone,phone)){
+   if(++scanned>10000)return {tooLarge:true};
+   if(!original.trim())continue;
+   const line=(side===0?'客户：':'我方：')+original;
+   size+=Buffer.byteLength(line)+2;
+   if(size>2*1024*1024)return {tooLarge:true};
+   lines.push(line);
+  }
+  return {text:lines.join('\n\n'),count:lines.length};
+ }
  const stages=['new','following','won','closed'];
  function profile(phone,input){
   if(!statement(db,'SELECT 1 FROM contacts WHERE phone=?').get(phone))throw Error('客户不存在');
@@ -267,6 +295,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,conversationOriginal,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};

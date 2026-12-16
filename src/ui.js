@@ -624,9 +624,9 @@ function hasReplyDraft(){return !!($('manual-text').value.trim()||$('manual-medi
 function hasAccountUnsavedWork(){return dirty||presentationDirty()||hasReplyDraft()||logDirty||configDrafts.has('account');}
 function hasUnsavedWork(){return hasAccountUnsavedWork()||configDrafts.size>0;}
 function canLeaveConversation(){return !hasReplyDraft()||confirm('放弃未保存的回复草稿？');}
-let conversationRequest=0,inboxRecentFingerprint='';
-function resetConversation(){$('conversation').inert=false;conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';chatFingerprint='';$('chat-history').chatRows=null;$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
-async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden&&!$('conversation').inert)return;if(!canLeaveConversation())return;resetPreview();conversationRequest++;chatFingerprint='';$('manual-text').value='';$('manual-media').value='';selectedCustomer=phone;$('conversation').inert=true;const current=snapshot(),pending=loadConversation(),request=conversationRequest;try{await pending;if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){$('conversation').inert=false;inboxFingerprint='';scheduleRefresh();}}catch(err){if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();throw err;}}}
+let conversationCopyEpoch=0,conversationRequest=0,inboxRecentFingerprint='';
+function resetConversation(){cancelConversationCopy();$('conversation').inert=false;conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';chatFingerprint='';$('chat-history').chatRows=null;$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
+async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden&&!$('conversation').inert)return;if(!canLeaveConversation())return;cancelConversationCopy();resetPreview();conversationRequest++;chatFingerprint='';$('manual-text').value='';$('manual-media').value='';selectedCustomer=phone;$('conversation').inert=true;const current=snapshot(),pending=loadConversation(),request=conversationRequest;try{await pending;if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){$('conversation').inert=false;inboxFingerprint='';scheduleRefresh();}}catch(err){if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();throw err;}}}
 $('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();if($('inbox-workspace').classList.contains('show-recent'))$('show-recent').focus();else $('customer-search').focus();});
 let avatarRetryTimer=null;
 function scheduleAvatarRetry(){
@@ -1137,7 +1137,7 @@ function settingsTab(name){
 }
 for(const b of document.querySelectorAll('[data-settings-tab]'))b.onclick=()=>settingsTab(b.dataset.settingsTab);
 function tab(name){
- if(name!==activePanel())resetPreview();
+ if(name!==activePanel()){resetPreview();cancelConversationCopy();}
  if(name!=='accounts')clearQR();
  for(const p of document.querySelectorAll('[data-panel]'))p.hidden=p.dataset.panel!==name;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===name));
@@ -1625,6 +1625,42 @@ $('portable-import').onclick=action(()=>withPortableWork(()=>importPortable(fals
 $('migration-import').onclick=action(()=>withPortableWork(()=>importPortable(true)));
 $('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
+function cancelConversationCopy(){
+ conversationCopyEpoch++;
+ $('copy-conversation-text').value='';
+ if($('copy-conversation-dialog').open)$('copy-conversation-dialog').close();
+}
+async function writeConversationClipboard(text,stillCurrent){
+ try{
+  if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true;}
+ }catch{}
+ if(!stillCurrent())return false;
+ const active=document.activeElement,field=document.createElement('textarea');
+ field.readOnly=true;field.value=text;field.className='clipboard-scratch';
+ document.body.append(field);field.select();
+ try{return document.execCommand('copy');}
+ catch{return false;}
+ finally{field.remove();active?.focus({preventScroll:true});}
+}
+$('copy-conversation-dialog').onclose=()=>{$('copy-conversation-text').value='';};
+$('copy-conversation').onclick=action(async()=>{
+ const control=$('copy-conversation'),scope=snapshot(),phone=selectedCustomer,epoch=conversationCopyEpoch;
+ const stillCurrent=()=>epoch===conversationCopyEpoch&&isCurrent(scope)&&phone===selectedCustomer&&activePanel()==='inbox'&&!$('dashboard').hidden&&!$('conversation').hidden&&!$('conversation').inert;
+ if(!phone||control.disabled||!stillCurrent())return;
+ control.disabled=true;
+ try{
+  let data;
+  try{data=await api('conversation-original',undefined,{phone},scope.account);}
+  catch(err){if(stillCurrent())throw err;return;}
+  if(!stillCurrent())return;
+  if(!data.text){$('error').textContent='这段对话没有可复制的原文';return;}
+  const copied=await writeConversationClipboard(data.text,stillCurrent);
+  if(!stillCurrent())return;
+  if(copied){$('error').textContent='已复制 '+data.count+' 条对话原文';return;}
+  const field=$('copy-conversation-text');
+  field.value=data.text;$('copy-conversation-dialog').showModal();field.focus();field.select();
+ }finally{control.disabled=false;}
+});
 tab('inbox');
 function pendingNotificationTarget(){
  return /^#target=(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)?.[1]||'';
