@@ -3,10 +3,10 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {createReception}=require('../src/whatsapp.cjs'),{validateNotification,publicNotification,payload}=require('../src/notifications.cjs');
 const baseline=1800000000000,phone='123456789',primary='https://fixture.test/webhook',secondary='https://fixture.test/other';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({file=':memory:',minutes=1,alternate=false,clock=baseline,beforeReply}={}){
+function fixture({file=':memory:',minutes=1,alternate=false,clock=baseline,beforeReply,respond}={}){
  const sent=[];
  let cfg={enabled:true,url:primary,format:'json',handoffReminder:true,handoffMinutes:minutes,...(alternate?{secondary:{enabled:true,url:secondary,format:'json'}}:{})};
- const s=createReception({file,now:()=>clock,getSettings:()=>({kind:'native',phone:'11111',enabled:false,nativeReady:()=>true,nativeSend:async(...args)=>{if(beforeReply)await beforeReply(...args);return {ok:true,id:'fixture-confirmed-reply'};}}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async(url,opts)=>{sent.push({url,data:JSON.parse(opts.body)});return {ok:true};}});
+ const s=createReception({file,now:()=>clock,getSettings:()=>({kind:'native',phone:'11111',enabled:false,nativeReady:()=>true,nativeSend:async(...args)=>{if(beforeReply)await beforeReply(...args);return {ok:true,id:'fixture-confirmed-reply'};}}),getRules:()=>[],getNotification:()=>cfg,fetchImpl:async(url,opts)=>{sent.push({url,data:JSON.parse(opts.body)});return respond?.(sent.at(-1))??{ok:true};}});
  const message=(id,extra={})=>({id,from:phone,name:'Customer',text:'Inbound '+id,timestamp:clock,...extra});
  return {s,sent,message,configure:changes=>{cfg={...cfg,...changes};},async move(ms){clock=baseline+ms;s.recover();for(let i=0;i<12;i++)await tick();},async takeOver(address=phone){s.enqueue([message('first',{from:address})]);await tick();s.pause(address,true);}};
 }
@@ -83,4 +83,76 @@ test('turning the option off suppresses an existing wait without affecting later
   f.s.enqueue([f.message('normal')]);await tick();
   assert.deepEqual(f.sent.map(m=>m.data.message_id),['first','normal']);
  }finally{f.s.close();}
+});
+
+test('one fixed reminder per unanswered window; confirmed reply starts a fresh window',async()=>{
+ const f=fixture({alternate:true});
+ try{
+  await f.takeOver();
+  await f.move(1000);f.s.enqueue([f.message('answered-a')]);
+  await f.move(2000);f.s.enqueue([f.message('answered-b')]);
+  await f.move(3000);
+  assert.equal((await f.s.manualReply(phone,'Confirmed','1234567890abcdef1234567890abcdef')).state,'sent');
+  await f.move(4000);f.s.enqueue([f.message('new-a')]);
+  await f.move(5000);f.s.enqueue([f.message('new-b')]);
+  await f.move(63999);assert.deepEqual(f.sent.filter(m=>m.url===primary).map(m=>m.data.message_id),['first']);
+  await f.move(64000);
+  const sent=f.sent.filter(m=>m.url===primary);
+  assert.deepEqual(sent.map(m=>m.data.message_id),['first','new-a']);
+  const data=sent.at(-1).data;
+  assert.equal(data.message,'Inbound new-a');assert.equal(data.handoff_message_count,2);
+  assert.deepEqual(data.handoff_messages.map(x=>x.message_id),['new-a','new-b']);
+  assert.deepEqual(f.sent.filter(m=>m.url===secondary).map(m=>m.data.message_id),['first','answered-a','answered-b','new-a','new-b']);
+ }finally{f.s.close();}
+});
+test('batch survives restart, remains fixed through 429, and keeps next window separate',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-handoff-batch-')),file=path.join(root,'messages.sqlite');
+ const a=fixture({file});
+ try{
+  await a.takeOver();await a.move(1000);a.s.enqueue([a.message('batch-a')]);
+  await a.move(2000);a.s.enqueue([a.message('batch-b',{attachment:{kind:'image',raw:'DO NOT EXPOSE',provider:'native'}})]);await tick();a.s.close();
+  let rejected=false;
+  const b=fixture({file,clock:baseline+3000,respond(m){if(m.data.message_id==='batch-a'&&!rejected){rejected=true;return {ok:false,status:429};}}});
+  try{
+   await b.move(60999);assert.equal(b.sent.length,0);
+   await b.move(61000);assert.equal(b.sent.length,1);
+   b.s.enqueue([b.message('fresh')]);await b.move(65999);assert.equal(b.sent.length,1);
+   await b.move(66000);assert.equal(b.sent.length,2);
+   const [one,two]=b.sent.map(x=>x.data);
+   assert.deepEqual(one,two);
+   assert.deepEqual(two.handoff_messages.map(m=>m.message_id),['batch-a','batch-b']);
+   assert.equal(two.handoff_messages[1].message_type,'image');
+   assert.doesNotMatch(JSON.stringify(two),/DO NOT EXPOSE/);
+   await b.move(121000);assert.deepEqual(b.sent.map(x=>x.data.message_id),['batch-a','batch-a','fresh']);
+  }finally{b.s.close();}
+ }finally{a.s.close();fs.rmSync(root,{force:true,recursive:true});}
+});
+test('DingTalk and Feishu show bounded aggregate text, without dropping the existing first JSON message',()=>{
+ const source={id:'one',body:'First',handoffMinutes:1,handoffCount:15,handoffRecords:[{id:'two',body:'第二',attachment:''}]};
+ assert.equal(payload(source,'json').message,'First');assert.equal(payload(source,'json').handoff_message_count,15);
+ for(const x of [payload(source,'dingtalk').text.content,payload(source,'feishu').content.text]){
+  assert.match(x,/合并 15 条来信：\n1．First\n2．第二\n其余 13 条/);
+ }
+});
+test('same customer does not share a window between accounts, destinations, or takeover epochs',async()=>{
+ const a=fixture({alternate:true}),b=fixture();
+ try{
+  a.configure({secondary:{enabled:true,url:secondary,format:'json',handoffReminder:true,handoffMinutes:2}});
+  await Promise.all([a.takeOver(),b.takeOver()]);
+  await a.move(1000);a.s.enqueue([a.message('old-epoch')]);
+  await a.move(2000);a.s.pause(phone,false);
+  await a.move(3000);a.s.pause(phone,true);
+  await a.move(4000);a.s.enqueue([a.message('shared-a')]);
+  await a.move(5000);a.s.enqueue([a.message('shared-b')]);
+  await b.move(3000);b.s.enqueue([b.message('shared-a',{text:'Different account'}),b.message('other-account-only')]);
+  await a.move(64000);await b.move(64000);
+  assert.deepEqual(a.sent.filter(x=>x.url===primary).map(x=>x.data.message_id),['first','shared-a']);
+  assert.deepEqual(a.sent.filter(x=>x.url===secondary).map(x=>x.data.message_id),['first']);
+  assert.deepEqual(a.sent.at(-1).data.handoff_messages.map(x=>x.message_id),['shared-a','shared-b']);
+  assert.deepEqual(b.sent.at(-1).data.handoff_messages.map(x=>x.message_id),['shared-a','other-account-only']);
+  assert.equal(b.sent.at(-1).data.message,'Different account');
+  await a.move(124000);
+  assert.deepEqual(a.sent.filter(x=>x.url===secondary).map(x=>x.data.message_id),['first','shared-a']);
+  assert.equal(a.sent.at(-1).data.handoff_wait_minutes,2);
+ }finally{a.s.close();b.s.close();}
 });

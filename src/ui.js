@@ -617,7 +617,7 @@ function renderIntentDistribution(distribution){
  panel.append(chart);
  return panel;
 }
-const messageState=s=>({sent:'已发送',pending:'待处理',handoff_wait:'等待人工回复',cancelled:'已取消',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
+const messageState=s=>({sent:'已发送',pending:'待处理',handoff_wait:'等待人工回复',handoff_grouped:'已合并到提醒',cancelled:'已取消',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}
 function adLabel(c){return c.ad?[c.source==='post'?'帖子来信':'广告来信',c.ad.headline,c.ad.sourceApp,c.ad.sourceId?'ID '+c.ad.sourceId:''].filter(Boolean).join(' · '):'';}
 function hasReplyDraft(){return !!($('manual-text').value.trim()||$('manual-media').value);}
@@ -1214,7 +1214,7 @@ $('new-account').onclick=action(()=>choose(''));
 $('managed-account-search').oninput=()=>renderAccountChoices();
 function fillMedia(select,value='',pdfOnly=false){
  const items=pdfOnly?mediaItems.filter(m=>m.mime==='application/pdf'):mediaItems;
- select.replaceChildren(new Option(select.id==='manual-media'?'附件（可选）':'无附件',''));for(const m of items)select.add(new Option(m.name,m.id));
+ select.replaceChildren(new Option(select.id==='manual-media'?'附件':'无附件',''));for(const m of items)select.add(new Option(m.name,m.id));
  if(value&&!items.some(m=>m.id===value))select.add(new Option(pdfOnly?'无效 PDF，请重新选择':'素材不存在',value));
  select.value=value;
 }
@@ -1625,6 +1625,35 @@ $('portable-import').onclick=action(()=>withPortableWork(()=>importPortable(fals
 $('migration-import').onclick=action(()=>withPortableWork(()=>importPortable(true)));
 $('create-backup').onclick=action(async()=>{await mutateBackup(snapshot(),'backup',{},()=>loadBackups());});
 $('refresh-backups').onclick=action(loadBackups);
+function bindStatusToast(wrapper,status,close,{Observer=MutationObserver,setTimer=setTimeout,clearTimer=clearTimeout}={}){
+ let timer=null,revision=0,hovering=false,focused=false,returnFocus=null;
+ function refresh(restore=false){
+  if(timer!==null){clearTimer(timer);timer=null;}
+  const version=++revision,text=status.textContent;
+  if(!text.trim()){
+   if(restore&&wrapper.contains(document.activeElement)&&returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
+   close.hidden=true;hovering=false;focused=false;returnFocus=null;
+   return;
+  }
+  const first=close.hidden;
+  close.hidden=false;
+  if(first)hovering=wrapper.matches(':hover');
+  if(hovering||focused)return;
+  const success=/^已(?:发送|保存|复制|删除|上传|确认|解除)/u.test(text)&&!/失败|未确认|请核对/u.test(text);
+  timer=setTimer(()=>{
+   if(version!==revision||status.textContent!==text||hovering||focused)return;
+   timer=null;status.textContent='';refresh();
+  },success?4500:12000);
+ }
+ wrapper.addEventListener('mouseenter',()=>{hovering=true;refresh();});
+ wrapper.addEventListener('mouseleave',()=>{hovering=false;refresh();});
+ wrapper.addEventListener('focusin',e=>{if(!wrapper.contains(e.relatedTarget))returnFocus=e.relatedTarget;focused=true;refresh();});
+ wrapper.addEventListener('focusout',e=>{if(!wrapper.contains(e.relatedTarget)){focused=false;refresh();}});
+ close.addEventListener('click',()=>{status.textContent='';refresh(true);});
+ new Observer(()=>refresh()).observe(status,{childList:true,characterData:true,subtree:true});
+ refresh();
+}
+bindStatusToast($('status-toast'),$('error'),$('status-toast-close'));
 function cancelConversationCopy(){
  conversationCopyEpoch++;
  $('copy-conversation-text').value='';

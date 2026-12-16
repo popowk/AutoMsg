@@ -135,6 +135,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   for(const slot of slots){
     const table=notificationTable(slot),names=new Set(statement(db,'PRAGMA table_info('+table+')').all().map(c=>c.name));
     if(!names.has('handoff_at'))db.exec('ALTER TABLE '+table+' ADD COLUMN handoff_at INTEGER NOT NULL DEFAULT 0');
+    if(!names.has('handoff_batch'))db.exec("ALTER TABLE "+table+" ADD COLUMN handoff_batch TEXT NOT NULL DEFAULT ''");
+    db.exec("CREATE INDEX IF NOT EXISTS "+table+"_handoff_batch ON "+table+"(handoff_batch) WHERE handoff_batch<>''");
     if(!names.has('handoff_minutes'))db.exec('ALTER TABLE '+table+' ADD COLUMN handoff_minutes INTEGER NOT NULL DEFAULT 0');
     db.exec("CREATE INDEX IF NOT EXISTS "+table+"_handoff_due ON "+table+"(next_at) WHERE state='handoff_wait'");
   }
@@ -152,7 +154,12 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     const at=c?.paused&&!c.opted_out&&c.takeover_at>0&&c.takeover_at<=clock&&m.timestamp+999>=c.takeover_at?c.takeover_at:0;
     for(const [slot,settings] of slotsNow){
       const wait=at&&settings.handoffReminder===true?handoffMinutes(settings.handoffMinutes):0;
-      statement(db,"INSERT OR IGNORE INTO "+notificationTable(slot)+"(message_id,state,target,next_at,handoff_at,handoff_minutes) VALUES(?,?,?,?,?,?)").run(m.id,wait?'handoff_wait':'pending',notificationTarget(settings),wait?clock+wait*60000:0,wait?at:0,wait);
+      const table=notificationTable(slot),target=notificationTarget(settings);
+      // The first local arrival anchors the window. Once due (or answered),
+      // this reminder will never absorb later messages, including on retry.
+      const leader=wait?statement(db,"SELECT m.id,m.phone,m.received,n.handoff_at AS notification_handoff_at FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE m.phone=? AND n.state='handoff_wait' AND n.handoff_at=? AND n.target=? AND n.next_at>? ORDER BY m.ingested_at DESC,m.rowid DESC LIMIT 1").get(m.from,at,target,clock):null;
+      const group=leader&&handoffStillUnanswered(leader,settings)?leader.id:'';
+      statement(db,"INSERT OR IGNORE INTO "+table+"(message_id,state,target,next_at,handoff_at,handoff_minutes,handoff_batch) VALUES(?,?,?,?,?,?,?)").run(m.id,group?'handoff_grouped':wait?'handoff_wait':'pending',target,wait&&!group?clock+wait*60000:0,wait?at:0,wait,group);
     }
   }
   function handoffStillUnanswered(m,settings){
@@ -330,8 +337,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         if(!handoffStillUnanswered(m,latest)){mark('cancelled');continue;}
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
+        const grouped=m.notification_handoff_at?statement(db,"SELECT COUNT(*) AS count FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE n.handoff_batch<>'' AND n.handoff_batch=? AND m.phone=? AND n.handoff_at=? AND n.target=?").get(m.id,m.phone,m.notification_handoff_at,target).count:0;
+        const handoffRecords=grouped?statement(db,"SELECT m.id,substr(m.body,1,1200) AS body,m.received,CASE WHEN json_valid(m.attachment) THEN json_object('kind',json_extract(m.attachment,'$.kind'),'mime',json_extract(m.attachment,'$.mime'),'caption',substr(json_extract(m.attachment,'$.caption'),1,1200)) ELSE '' END AS attachment FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE n.handoff_batch<>'' AND n.handoff_batch=? AND m.phone=? AND n.handoff_at=? AND n.target=? ORDER BY m.ingested_at,m.rowid LIMIT 12").all(m.id,m.phone,m.notification_handoff_at,target):[];
         statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now(),timing={ingestedAt:m.ingested_at,dispatchAt:now(),slot};
-        try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),handoffMinutes:m.notification_handoff_minutes,chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent','',timing);}
+        try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),handoffMinutes:m.notification_handoff_minutes,handoffRecords,handoffCount:grouped+1,chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent','',timing);}
         catch(e){
           // Retry only an explicit HTTP 429 rejection, not a timeout or an
           // ambiguous connection failure that might already have delivered.
