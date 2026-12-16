@@ -22,8 +22,11 @@ const copy={
  pt:['Olá! Como podemos ajudar?','Escolha uma opção disponível.','Qual destas opções descreve melhor o que você precisa?','Responda com um número ou diga o que precisa.','Obrigado pela imagem. Como podemos ajudar?','Obrigado pela imagem do produto. Deseja uma cotação ou informações sobre o produto?','Obrigado pela imagem. Precisa de suporte técnico ou informações sobre o produto?','Diga-nos o que precisa.'],
  ar:['مرحبًا! كيف يمكننا مساعدتك؟','يرجى اختيار خيار متاح.','أي من هذه الخيارات يصف احتياجك بشكل أفضل؟','يرجى الرد برقم أو توضيح ما تحتاجه.','شكرًا لإرسال الصورة. كيف يمكننا مساعدتك؟','شكرًا لصورة المنتج. هل تريد عرض سعر أم معلومات عن المنتج؟','شكرًا للصورة. هل تحتاج إلى دعم فني أم معلومات عن المنتج؟','يرجى توضيح ما تحتاجه.']
 };
+// Anchor the whole message so a language preference cannot hide a business request.
+const englishOnly=input=>/^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:in )?|use )english(?: please)?|(?:in )?english(?: please)?)[.!?。！\s]*$/u.test(input);
 function language(message,previous){
  const input=norm(message);
+ if(englishOnly(input))return 'en';
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  if(/\p{Script=Bengali}/u.test(input))return 'bn';
@@ -153,7 +156,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // handled below; ambiguous answers go to a person without guessing a city.
   if(!matcher.decide(message,clock).match&&!change)return dealerPlan(dealerReply(state.lang||lang,2),null,[],true);
  }
- if(valid&&isAcknowledgement(message)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:'acknowledgement'}};}
+ const menuFollowup=valid&&Array.isArray(state.menu)&&state.lang===lang&&(isGreeting(message)||englishOnly(norm(message)));
+ if(valid&&(isAcknowledgement(message)||menuFollowup)){const rule=current||{intent:'业务目录'};return {rule,match:{id:rule.id,intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state,fields:state.fields||[],done:false,handoff:false,menu:true},reason:{kind:menuFollowup?'menu_followup':'acknowledgement'}};}
  const list=purchaseList(message);
  const listRule=list?matcher.purchaseFor?.(message,clock):null;
  if(listRule&&(!current||current.id===listRule.id&&state.index<2)){
