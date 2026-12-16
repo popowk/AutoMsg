@@ -3,7 +3,7 @@ const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitPr
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
-const {templateLocaleCopy}=require('./sales-templates.js');
+const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {explicitRequestRole}=require('./rules.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -118,8 +118,11 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const adContext=advertisement||!!(valid&&state.adChoice);
  const choose=(rule,reason,prefill='')=>{
   if(rule.receptionMode==='quick'){
-   const support=rule.intent==='Support',adSales=adContext&&['Purchase','Distributor'].includes(rule.intent);
-   const reply=localized(rule,lang,adSales?'completion':'reply');
+   const support=rule.intent==='Support', sales=['Purchase','Distributor'].includes(rule.intent);
+   // A menu choice supplies a category, not requirements. Keep the sales PDF
+   // and use the longer closing line that invites the customer to clarify.
+   const menuWithoutDetails=sales&&reason.kind==='selection'&&!String(prefill).trim();
+   const reply=menuWithoutDetails?(localized(rule,lang,'completion')||quickSalesReply(lang,true)):localized(rule,lang,adContext&&sales?'completion':'reply');
    const mediaId=support?'':rule.completionMediaId||rule.mediaId||'';
    const fields=support?[]:[{field:'Customer requirements',value:String(prefill||message).slice(0,2000)}];
    return {rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId,state:null,fields,done:true,handoff:!!rule.handoff},reason:{...reason,quick:true}};
