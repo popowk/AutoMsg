@@ -84,7 +84,18 @@ function isGreeting(message){
  return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
- return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
+ return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
+}
+// Only exact, standalone acknowledgments are quiet. Questions and substantive
+// words following an acknowledgment must still reach the normal notification path.
+function isQuietAcknowledgement(message){
+ const input=norm(message).replace(/[’]/g,"'").replace(/\s+/gu,' ');
+ if(!input||input.length>100||/[?؟]/u.test(input))return false;
+ if(/^(?:[👍👌]\uFE0F?[🏻-🏿]?[ !.。…]*)+$/u.test(input))return true;
+ const text=input.replace(/(?:\s*[👍👌]\uFE0F?[🏻-🏿]?\s*)+$/u,'').trim().replace(/[!。.…\s]+$/u,'');
+ if(/^(?:ok(?:ay)?|noted|got it) (?:thanks|thank you|thx|ty)$/u.test(text)||/^(?:好的|好|收到|明白)(?:谢谢|感谢)$/u.test(text))return true;
+ const pieces=text.split(/[,;、]+/u).map(x=>x.trim()).filter(Boolean);
+ return pieces.length>0&&pieces.length<=4&&pieces.every(isAcknowledgement);
 }
 function switchRequest(message){
  const input=norm(message).replace(/[’]/g,"'");
@@ -401,4 +412,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,requestedLanguage,menuCopy,isGreeting,isAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={language,requestedLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};

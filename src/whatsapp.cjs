@@ -5,7 +5,7 @@ const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {delayMs}=require('./reply-delay.cjs');
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
-const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,isGreeting,isAcknowledgement,isQuietAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification,linkMinutes,handoffMinutes}=require('./notifications.cjs');
@@ -370,7 +370,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     statement(db,"UPDATE "+table+" SET state='pending',error='',attempts=0,next_at=0 WHERE message_id=?").run(id);onChange();void notify().catch(()=>{});return {ok:true};
   }
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=CASE WHEN excluded.name='' OR excluded.name=excluded.phone OR excluded.name=excluded.phone_number OR excluded.name=contacts.phone_number THEN contacts.name WHEN excluded.updated>=contacts.updated OR contacts.name='' OR contacts.name=contacts.phone OR contacts.name=contacts.phone_number THEN excluded.name ELSE contacts.name END,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
-  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at,quiet_ack) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
   const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
   const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
   const enrichContent=statement(db,"UPDATE messages SET body=CASE WHEN body='' THEN ? ELSE body END,attachment=CASE WHEN attachment='' THEN ? ELSE attachment END WHERE id=? AND phone=? AND ((body='' AND ?<>'') OR (attachment='' AND ?<>''))");
@@ -445,8 +445,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
         const body=captionText(m.text,m.attachment),translationConfig=getTranslation(),translationEnabledAt=Number(translationConfig?.enabledAt),kind=m.attachment?mediaKind(m.attachment):'';
         const translationPending=!!translationConfig?.enabled&&Number.isSafeInteger(translationEnabledAt)&&translationEnabledAt>0&&now()>=translationEnabledAt&&m.timestamp>=translationEnabledAt&&(!!body.trim()||kind==='audio'||kind==='video');
-        if(insert.run(m.id,m.from,name,body,m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta,translationPending?'pending':'',now()).changes){
-          added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history){liveAdded++;queueNotification(m,body);}
+        const quiet=!m.history&&!m.attachment&&isQuietAcknowledgement(body);
+        if(insert.run(m.id,m.from,name,body,m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta,translationPending?'pending':'',now(),quiet?1:0).changes){
+          added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history&&!quiet){liveAdded++;queueNotification(m,body);}
         }else{
           // Fill only absent fields. Do not re-open processed messages,
           // change unread flags or overwrite an existing transcription.

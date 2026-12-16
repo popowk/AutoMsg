@@ -19,6 +19,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE TABLE IF NOT EXISTS profiles(phone TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'new');");
  if(!statement(db,'PRAGMA table_info(profiles)').all().some(c=>c.name==='owner'))db.exec("ALTER TABLE profiles ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='unread'))db.exec("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0");
+ if(!columns(db,'messages').some(c=>c.name==='quiet_ack'))db.exec('ALTER TABLE messages ADD COLUMN quiet_ack INTEGER NOT NULL DEFAULT 0');
  db.exec('CREATE INDEX IF NOT EXISTS messages_unread ON messages(phone,unread); CREATE INDEX IF NOT EXISTS unread_only ON messages(phone) WHERE unread=1');
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='media_id'))db.exec("ALTER TABLE outgoing ADD COLUMN media_id TEXT NOT NULL DEFAULT ''");
  if(!statement(db,'PRAGMA table_info(outgoing)').all().some(c=>c.name==='attachment'))db.exec("ALTER TABLE outgoing ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
@@ -142,7 +143,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  // Pending manual work is independent of unread messages. Only a confirmed
  // human/device reply clears the latest inbound request. Do not count calls.
- const pendingWhere="m.phone=c.phone AND m.state NOT IN ('history','opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)";
+ const pendingWhere="m.phone=c.phone AND m.quiet_ack=0 AND m.state NOT IN ('history','opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)";
  const supportsPending=contactColumns.has('paused')&&contactColumns.has('opted_out');
  const pendingSince=supportsPending?"CASE WHEN c.paused=1 AND c.opted_out=0 THEN (SELECT MIN(m.received) FROM messages m WHERE "+pendingWhere+") ELSE NULL END":"NULL";
  const pendingManual="("+pendingSince+" IS NOT NULL)";
