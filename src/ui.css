@@ -336,3 +336,8 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .overview-runtime{margin-top:12px;padding:10px 12px}
 @media(max-width:1050px){.overview-charts{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){.overview-kpi,.overview-charts>section{padding:8px}.overview-kpis{gap:6px}}
+
+/* The overview uses its single page title in the existing shell. */
+body:has([data-panel=overview]:not([hidden])) .page-title{display:block;flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:750;color:var(--text);font-size:15px}
+[data-panel=overview] .overview-kpis:first-child{margin-top:0}
+@media(max-width:760px){body:has([data-panel=overview]:not([hidden])) .page-title{padding-left:7px;font-size:13px}body:has([data-panel=overview]:not([hidden])) .top-actions select{max-width:100%}}

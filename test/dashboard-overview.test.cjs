@@ -27,7 +27,15 @@ test('dashboard presents accessible trend counts before the detail table',()=>{
  const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},attrs:{},append(...items){this.children.push(...items);},setAttribute(key,value){this.attrs[key]=value;}});
  const trend=new Function('element','document',block.slice(block.indexOf('function renderInboundTrend('))+';return renderInboundTrend;')(element,{createElementNS:(_,tag)=>element(tag)});
  const rows=trend([{date:'2026-12-16',messages:2},{date:'2026-12-17',messages:0}]).children[2].children;
- assert.equal(rows[0].attrs['aria-label'],'2026-12-16：2 条来信');
+ assert.equal(rows[0].attrs['aria-label'],'2026-12-16（北京时间）：2 条来信');
  assert.equal(rows[0].children[1].text,'2');
  assert.equal(rows[1].children[1].text,'0');
+});
+
+test('overview has a single shell title and starts with the KPI region',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8');
+ const body=html.slice(html.indexOf('<section data-panel="overview"'),html.indexOf('<section data-panel="media"'));
+ assert.match(body,/aria-labelledby="page-title"/);
+ assert.doesNotMatch(body,/<h2>|page-heading/);
+ assert.match(body,/id="stats-account-label" class="sr-only"/);
 });
