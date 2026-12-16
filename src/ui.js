@@ -509,8 +509,8 @@ function loadStats(){
 }
 async function readStats(currentAccount){
  if(!isCurrent(currentAccount))return;
- const {summary,stats:data,intentDistribution=null}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
- const fingerprint=JSON.stringify([account,summary,data,intentDistribution]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
+ const {summary,stats:data,intentDistribution=null,dashboard=null}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
+ const fingerprint=JSON.stringify([account,summary,data,intentDistribution,dashboard]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
  $('stats-account-label').textContent=accountChoices.find(a=>a.phone===account)?.label||'未选择账号';const overview=$('account-overview'),summaryKey=JSON.stringify([account,summary]);
  if(overview.renderKey!==summaryKey){overview.replaceChildren();
  const grid=element('div','','metric-grid');
@@ -525,7 +525,19 @@ async function readStats(currentAccount){
  if(!summary.accounts.length)list.append(element('p','暂无接入账号','muted'));
  for(const a of summary.accounts){const row=button('',action(async()=>{if(await choose(a.phone)){tab('inbox');}}),{cls:'account-row overview-account'});row.append(element('strong',a.label),element('span',connectionState(a.state),'muted'),element('small','未读 '+a.unread));row.setAttribute('aria-label','查看 '+a.label+' 的客户消息');list.append(row);}
  overview.append(list);overview.renderKey=summaryKey;}
- const box=$('stats'),periodKey=JSON.stringify([account,data,intentDistribution]);if(box.renderKey===periodKey)return;box.replaceChildren();
+ const box=$('stats'),periodKey=JSON.stringify([account,data,intentDistribution,dashboard]);if(box.renderKey===periodKey)return;box.replaceChildren();
+ if(dashboard){
+  const kpis=element('div','','overview-kpis');
+  for(const [label,value] of [['今日来信',data.today?.messages],['今日广告来信客户',data.today?.adCustomers],['当前未读消息',dashboard.unread]]){
+   const card=element('div','','overview-kpi');
+   card.append(element('span',label,'metric-label'),element('strong',Number(value??0).toLocaleString('zh-CN'),'metric-value'));kpis.append(card);
+  }
+  box.append(kpis);
+ }
+ const charts=element('div','','overview-charts');
+ if(dashboard)charts.append(renderInboundTrend(dashboard.trend));
+ charts.append(renderIntentDistribution(intentDistribution));box.append(charts);
+ box.append(element('h3','周期汇总','overview-period-heading'));
  const table=element('table');table.setAttribute('aria-label','周期汇总');
  const thead=element('thead'),head=element('tr');
  for(const label of ['周期','客户','广告来信客户','消息','自动回复','人工回复','异常']){const th=element('th',label);th.scope='col';head.append(th);}thead.append(head);table.append(thead);
@@ -535,7 +547,30 @@ async function readStats(currentAccount){
   for(const value of [d.customers,d.adCustomers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
   body.append(row);
  }table.append(body);box.append(table);
- box.append(renderIntentDistribution(intentDistribution));box.renderKey=periodKey;
+ box.renderKey=periodKey;
+}
+function renderInboundTrend(points){
+ const panel=element('section','','overview-trend'),title=element('h3','最近 7 天来信');
+ title.id='overview-trend-title';panel.setAttribute('aria-labelledby',title.id);panel.append(title);
+ const days=Array.isArray(points)?points.slice(0,7):[];
+ if(!days.length){panel.append(element('p','暂无趋势数据','muted'));return panel;}
+ const count=value=>Number.isSafeInteger(value)&&value>0?value:0;
+ const max=Math.max(1,...days.map(day=>count(day.messages))),bars=element('ul','','overview-trend-list');
+ bars.setAttribute('role','list');
+ const svg=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
+ const plot=svg('svg',{viewBox:'0 0 700 94',preserveAspectRatio:'none','aria-hidden':'true',class:'overview-trend-plot'});
+ const coordinates=days.map((day,i)=>[(i+.5)*700/days.length,88-78*count(day.messages)/max]),line=coordinates.map(x=>x.join(',')).join(' ');
+ plot.append(svg('line',{x1:0,y1:88,x2:700,y2:88,class:'overview-trend-baseline'}));
+ plot.append(svg('polygon',{points:coordinates[0][0]+',88 '+line+' '+coordinates.at(-1)[0]+',88',class:'overview-trend-area'}));
+ plot.append(svg('polyline',{points:line,class:'overview-trend-line'}));
+ panel.append(plot);
+ for(const day of days){
+  const n=count(day.messages),date=String(day.date),item=element('li','','overview-trend-day');
+  item.setAttribute('aria-label',date+'：'+n+' 条来信');
+  const value=element('strong',n.toLocaleString('zh-CN'));value.title=n.toLocaleString('zh-CN');
+  item.append(element('small',date.slice(5)),value);bars.append(item);
+ }
+ panel.append(bars,element('p','北京时间 · 按天统计来信条数','muted'));return panel;
 }
 function renderIntentDistribution(distribution){
  const panel=element('section','','intent-distribution');
@@ -552,7 +587,7 @@ function renderIntentDistribution(distribution){
   const bar=element('span','','intent-chart-bar');bar.style.width=(100*count/max)+'%';track.append(bar);
   item.append(element('span',label,'intent-chart-label'),track,element('strong',count.toLocaleString('zh-CN')+' 人','intent-chart-value'));chart.append(item);
  }
- panel.append(chart,element('p','仅统计当前账号的这四类客户；每位客户按当前意向计一次。','muted'));
+ panel.append(chart,element('p','不限周期 · 当前账号每位客户按当前意向计一次。','muted'));
  return panel;
 }
 const messageState=s=>({sent:'已发送',pending:'待处理',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
