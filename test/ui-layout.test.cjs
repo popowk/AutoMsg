@@ -365,3 +365,9 @@ test('compact recognition copy retains service routing, budgets and protected de
  assert.equal((card.match(/class="recognition-pair"/g)||[]).length,6);
  assert.match(css,/recognition\] \.settings-actions\{grid-column:1\/-1\}/);
 });
+
+test('speech and vision settings have no nested disclosure and keep explicit local budget',()=>{
+ const html=read('index.html');const from=html.indexOf('<section class="settings-card recognition-section"'),to=html.indexOf('<h3>意向识别</h3>',from),view=html.slice(from,to);
+ assert.doesNotMatch(view,/<details\b/);assert.match(view,/本机用量保护，不是云服务免费额度/);
+ for(const id of ['speech-budget','speech-clear-key','speech-clear','vision-clear-key','vision-clear','recognition-save'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+});

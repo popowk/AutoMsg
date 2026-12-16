@@ -280,6 +280,9 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 [data-settings-page=recognition] .recognition-toggles{gap:6px 12px}
 [data-settings-page=recognition] .settings-actions{grid-column:1/-1}
 [data-settings-page=recognition] p[role=status]:empty{display:none}
+[data-settings-page=recognition] .recognition-inline{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+[data-settings-page=recognition] .recognition-limit{display:inline-flex;flex-direction:row;align-items:center;gap:6px;white-space:nowrap}
+[data-settings-page=recognition] .recognition-limit input[type=number]{width:70px;min-width:0}
 [data-settings-page=recognition] .settings-card .stack input:not([type=checkbox]):not([type=hidden]),[data-settings-page=recognition] .settings-card .stack select{width:100%;height:34px;min-height:34px}
 [data-settings-page=recognition] .settings-card p.muted{font-size:12px;line-height:1.45;margin:0;grid-column:1/-1}
 [data-settings-page=recognition] .settings-card .settings-actions{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
