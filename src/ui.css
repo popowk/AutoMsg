@@ -253,13 +253,17 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .history-toolbar{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;padding:3px 0}.history-toolbar form{display:flex;align-items:center;gap:4px;flex:1;min-width:130px;margin:0}.history-toolbar input{width:100%;min-width:70px;height:30px}.history-toolbar button{min-height:30px;font-size:12px;white-space:nowrap;padding:3px 7px}.history-toolbar #history-position{font-size:11px;color:var(--muted);white-space:nowrap}
 
 /* Recognition cards share the same outer grid, spacing, control widths and footer rhythm. */
-[data-settings-page=recognition]{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+[data-settings-page=recognition]{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:10px}
 #recognition-form{grid-column:1/-1;display:block;min-width:0;margin:0}
-#recognition-form>.recognition-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
-[data-settings-page=recognition] .settings-card:not(.cloud-health-card){display:flex;flex-direction:column;padding:14px;gap:8px;min-width:0}
-[data-settings-page=recognition] .settings-card:not(.cloud-health-card)>.stack{flex:1;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:8px}
-[data-settings-page=recognition] .settings-heading{margin:0}
-[data-settings-page=recognition] .settings-card .stack>label:not(.toggle){grid-column:1/-1;min-width:0}
+#recognition-form>.recognition-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}
+[data-settings-page=recognition] .settings-card:not(.cloud-health-card){display:flex;flex-direction:column;padding:12px;gap:6px;min-width:0}
+[data-settings-page=recognition] .settings-card:not(.cloud-health-card)>.stack{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:6px 8px}
+[data-settings-page=recognition] .settings-heading{margin:0;padding-bottom:6px}
+[data-settings-page=recognition] .settings-card .stack>label{grid-column:1/-1;min-width:0}
+@media(min-width:940px){[data-settings-page=recognition] .settings-card .stack>label.recognition-pair{grid-column:auto}}
+[data-settings-page=recognition] .recognition-toggles{gap:6px 12px}
+[data-settings-page=recognition] .settings-actions{grid-column:1/-1}
+[data-settings-page=recognition] p[role=status]:empty{display:none}
 [data-settings-page=recognition] .settings-card .stack input:not([type=checkbox]):not([type=hidden]),[data-settings-page=recognition] .settings-card .stack select{width:100%;height:34px;min-height:34px}
 [data-settings-page=recognition] .settings-card p.muted{font-size:12px;line-height:1.45;margin:0;grid-column:1/-1}
 [data-settings-page=recognition] .settings-card .settings-actions{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
