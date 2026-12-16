@@ -319,3 +319,14 @@ test('customer filter checkboxes are grouped, follow the sort controls, and wrap
  assert.match(css,/\.customer-filter-toggles\{grid-column:1\/-1;display:grid;grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,7\.25rem\),1fr\)\)/);
  assert.match(css,/\.customer-filter-toggles>\.toggle>span\{min-width:0;overflow-wrap:anywhere\}/);
 });
+
+test('intent rule editor keeps shared matching ahead of localized reply controls',()=>{
+ const js=read('ui.js'),css=read('ui.css');
+ const view=js.slice(js.indexOf('function render(){'),js.indexOf("$('rules').addEventListener('input',renderRuleList)"));
+ const order=["field(header,'启用规则'","ruleGroup(editor,'识别客户需求')","ruleGroup(editor,'接待设置')","ruleGroup(editor,'回复话术','rule-copy')","labeled(toolbar,'话术语言',picker)",'if(localeEdit)'];
+ let prev=-1;
+ for(const key of order){const index=view.indexOf(key);assert.ok(index>prev,key);prev=index;}
+ assert.match(view,/querySelector\('\[data-rule-locale\]'\)\?\.focus/);
+ assert.equal((view.match(/ruleAdvanced\(r\)/g)||[]).length,2);
+ assert.match(css,/\.rule-copy-toolbar\{grid-column:1\/-1;display:flex/);
+});
