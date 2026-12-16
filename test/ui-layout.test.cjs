@@ -345,6 +345,18 @@ test('overview replaces reception efficiency with four labeled customer-count ba
  assert.ok(labelsAndBars(render({})).every(([,width,count])=>width==='0%'&&count==='0 人'));
 });
 
+
+test('maintenance groups update, logs and diagnostics while retaining all controls',()=>{
+ const html=read('index.html'),css=read('ui.css');
+ const view=html.slice(html.indexOf('data-settings-page="maintenance"'),html.indexOf('</section><section data-panel=',html.indexOf('data-settings-page="maintenance"')));
+ assert.equal((view.match(/<section class="settings-card/g)||[]).length,2);
+ for(const id of ['installed-version','check-update','apply-update','update-channel','update-proxy','update-automatic','save-update-channel','refresh-logs','system-diagnostics','log-days','save-log-days','clear-logs','runtime-health-refresh','runtime-health','notification-failures','intent-corrections','task-diagnostics'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.match(view,/<summary>运行健康<\/summary>/);
+ assert.match(view,/<summary>更多记录<\/summary>/);
+ assert.match(view,/不含客户原文或密钥/);
+ assert.match(css,/\[data-settings-page=maintenance\] \.maintenance-card/);
+});
+
 test('compact recognition copy retains service routing, budgets and protected defaults',()=>{
  const html=read('index.html'),css=read('ui.css');
  const card=html.slice(html.indexOf('data-settings-page="recognition"'),html.indexOf('data-settings-page="notify"'));

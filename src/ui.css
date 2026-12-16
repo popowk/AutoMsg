@@ -252,6 +252,22 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 /* One bounded history page at a time; toolbar stays usable on narrow screens. */
 .history-toolbar{display:flex;flex:none;align-items:center;gap:5px;flex-wrap:wrap;padding:3px 0}.history-toolbar form{display:flex;align-items:center;gap:4px;flex:1;min-width:130px;margin:0}.history-toolbar input{width:100%;min-width:70px;height:30px}.history-toolbar button{min-height:30px;font-size:12px;white-space:nowrap;padding:3px 7px}.history-toolbar #history-position{font-size:11px;color:var(--muted);white-space:nowrap}
 
+/* Maintenance: two task groups, secondary tools collapsed. */
+[data-settings-page=maintenance]{gap:10px}
+[data-settings-page=maintenance] .maintenance-card{padding:12px}
+[data-settings-page=maintenance] .maintenance-heading{margin:0 0 5px;padding:0 0 7px;gap:7px 12px}
+.maintenance-title,.maintenance-health{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.maintenance-title .version-label{white-space:nowrap}
+[data-settings-page=maintenance] .maintenance-heading .settings-actions{margin:0}
+.maintenance-update-status p,.maintenance-health p,.maintenance-export-note{margin:5px 0;font-size:12px}
+.maintenance-update-status p:empty,.maintenance-card #diagnostics:empty{display:none}
+.maintenance-detail{margin:4px 0 0;padding:0 8px}
+.maintenance-detail>summary,.maintenance-records summary{font-size:12px}
+.maintenance-detail[open]{padding-bottom:7px}
+.maintenance-options .toggle{align-self:end}
+.maintenance-records details{margin:4px 0}
+.maintenance-card .maintenance-export-note{margin-bottom:0}
+
 /* Recognition cards share the same outer grid, spacing, control widths and footer rhythm. */
 [data-settings-page=recognition]{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:10px}
 #recognition-form{grid-column:1/-1;display:block;min-width:0;margin:0}
