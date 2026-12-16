@@ -369,3 +369,56 @@ test('background conversation refresh coalesces while a user read is pending and
  requests[1].resolve({});await b;assert.equal(h.scheduled(),1);
  h.invalidate();requests[2].resolve({});await c;assert.equal(h.scheduled(),1);
 });
+
+test('rules synchronization preserves drafts, ignores stale account reads, and only discards after explicit confirmation',async()=>{
+ const code=extract("let rulesVersion=''", "$('rule-sync').onclick=");
+ const make=new Function('code',`
+  let account='A',revision=1,rules=[{id:'old'}],dirty=false,ruleWritePending=false,loadingAccount=false,accountLoadFailed=false,expandedStep=null,allowed=false,renders=0;
+  const qs=new Map(),reads=[];
+  const $=id=>{if(!qs.has(id))qs.set(id,{textContent:'',hidden:false,open:false,classList:{toggle(){}}});return qs.get(id);};
+  const accountChoices=[{phone:'A',label:'Alpha'},{phone:'B',label:'Beta'}],beijingTime=()=>'',render=()=>renders++;
+  const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,confirm=()=>allowed;
+  const api=(name,data,query,scope)=>new Promise(resolve=>reads.push({scope,query,resolve}));
+  return eval(code+';({refreshRules,rememberRuleVersion,reads,$,draft:r=>{dirty=true;rules=r;},setAccount:id=>{account=id;revision++;},allow:()=>{allowed=true;},get:()=>({dirty,rules,renders,ruleConflict})})');
+ `);
+ const s=make(code);s.rememberRuleVersion('v1');
+ let first=s.refreshRules();s.reads.shift().resolve({version:'v2',rules:[{id:'new'}]});await first;
+ assert.deepEqual(s.get().rules,[{id:'new'}]);assert.equal(s.$('rule-scope').textContent,'Alpha');
+ s.draft([{id:'draft'}]);let pending=s.refreshRules();s.reads.shift().resolve({version:'v3',rules:[{id:'remote'}]});await pending;
+ assert.equal(s.get().ruleConflict,true);assert.equal(s.$('save').disabled,true);assert.deepEqual(s.get().rules,[{id:'draft'}]);
+ await s.refreshRules(true);assert.equal(s.reads.length,0);
+ s.allow();pending=s.refreshRules(true);const reader=s.reads.shift();assert.equal(reader.query.version,'');
+ s.draft([{id:'later-draft'}]);reader.resolve({version:'v3',rules:[{id:'remote'}]});await assert.rejects(pending,/保留/);
+ pending=s.refreshRules(true);s.reads.shift().resolve({version:'v3',rules:[{id:'remote'}]});await pending;
+ assert.deepEqual(s.get().rules,[{id:'remote'}]);assert.equal(s.get().dirty,false);
+ pending=s.refreshRules();const late=s.reads.shift();s.setAccount('B');s.rememberRuleVersion('v4');late.resolve({version:'v3-other',rules:[{id:'wrong-account'}]});await pending;
+ assert.deepEqual(s.get().rules,[{id:'remote'}]);assert.equal(s.$('rule-scope').textContent,'Beta');
+});
+
+test('notification route stays across password login and already signed-in skips the one-time token',async()=>{
+ const code=extract('function pendingNotificationTarget(){','action(async()=>{try{');
+ const token='a'.repeat(64),target='v1.'+'b'.repeat(56);
+ const boot=new Function('code',`
+  let signedIn=false,account='wrong',selectedCustomer='',accountLoadFailed=false;
+  const accountChoices=[{phone:'target-account',archived:false}],calls=[],location={hash:'#chat='+${JSON.stringify(token)}+'&target='+${JSON.stringify(target)},pathname:'/',search:''};
+  const history={replaceState:(_,unused,path)=>{location.hash=path.includes('#')?path.slice(path.indexOf('#')):'';calls.push(['hash',location.hash]);}};
+  const $=id=>id==='dashboard'?{hidden:!signedIn}:{inert:false};
+  const globalApi=async(name,body)=>{calls.push([name,body]);if(name==='auth')return {authenticated:signedIn};if(name==='notification-login')throw Error('Expired');if(name==='notification-target')return {ok:true,account:'target-account',phone:'customer-id'};};
+  const choose=async id=>{account=id;calls.push(['choose',id]);};
+  const tab=id=>calls.push(['tab',id]);
+  const openConversation=async id=>{selectedCustomer=id;calls.push(['open',id]);};
+  return eval(code+';({consumeNotificationLink,openNotificationConversation,calls,location,signIn:()=>{signedIn=true;}})');
+ `);
+ const manual=boot(code);
+ assert.equal(await manual.consumeNotificationLink(),null);
+ assert.equal(manual.location.hash,'#target='+target);
+ assert.equal(await manual.openNotificationConversation(),false);
+ manual.signIn();
+ assert.equal(await manual.openNotificationConversation(),true);
+ assert.deepEqual(manual.calls.slice(-5),[['notification-target',{target}],['choose','target-account'],['tab','inbox'],['open','customer-id'],['hash','']]);
+ const already=boot(code);already.signIn();
+ await already.consumeNotificationLink();
+ assert.equal(await already.openNotificationConversation(),true);
+ assert.equal(already.calls.some(([name])=>name==='notification-login'),false);
+ assert.equal(already.calls.some(([name,arg])=>name==='open'&&arg==='customer-id'),true);
+});

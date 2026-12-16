@@ -8,8 +8,8 @@ const {classify}=require('./cloud-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now(),phone=''}={}){
- rules=validateRules(rules);const matcher=compileRules(rules);
+function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now(),phone='',presentation=null}={}){
+ rules=validateRules(rules);const matcher=compileRules(rules,presentation);
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
@@ -39,15 +39,15 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
  }
  return result;
 }
-async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now()}={}){
- const turns=simulate(rules,[message],{clock}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
+async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now(),presentation=null}={}){
+ const turns=simulate(rules,[message],{clock,presentation}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
  const preferSemantic=settings?.priority==='ai',safeQuick=preferSemantic&&(local.reason?.kind==='match'&&matcher.find(decision.match?.id)?.receptionMode==='quick'&&matcher.find(decision.match?.id)?.mode==='contains'||local.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
  const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind)||safeQuick)&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&(safeQuick||!decision.match&&!decision.candidates.length);
  if(!eligible)return {turn:local,semanticState:'local'};
  if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
  const semantic=await classify(settings,message,fetchImpl,{cloudGuard});
  if(!semantic)return {turn:local,semanticState:'unresolved'};
- const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock});
+ const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock,presentation});
  return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
 }
 // A bounded static audit reports possible conflicts, not a guarantee that

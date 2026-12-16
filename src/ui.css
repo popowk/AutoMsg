@@ -276,3 +276,23 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .runtime-health-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.runtime-health-metric,.runtime-health-account{display:grid;gap:4px;border:1px solid var(--border);border-radius:8px;padding:10px;min-width:0;overflow-wrap:anywhere}.runtime-health-accounts{display:grid;gap:8px;margin:10px 0}.runtime-health-metric strong{font-size:16px}.runtime-health-account span{font-size:12px}
 
 .followup-overdue{font-weight:600;color:#b45309}.correction-suggestions{border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0}.correction-suggestions p{margin:6px 0;overflow-wrap:anywhere}
+
+/* Keep account scope and sync state visible without crowding the editor. */
+.rules-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
+#rule-scope{overflow-wrap:anywhere}#rule-count{white-space:nowrap}
+.rules-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;margin-bottom:8px}
+.rules-filters input,.rules-filters select{min-width:0;margin:0}
+#rule-save-state{min-width:0;overflow-wrap:anywhere}
+@media(max-width:550px){.rules-heading h2{flex-basis:100%}.rules-actions{width:100%}#rule-save-state{flex-basis:100%}.rules-filters{grid-template-columns:minmax(0,1fr) auto}}
+.reception-dialog{width:min(94vw,790px);max-height:88vh}
+.reception-dialog h2,.reception-dialog h3{margin:0}
+.reception-tabs{display:flex;gap:8px;margin:10px 0}
+.reception-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#reception-edit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:16px;margin:10px 0}
+#reception-edit .stack{min-width:0}#reception-edit textarea{width:100%;resize:vertical}
+.reception-order{display:grid;gap:6px;min-width:0}
+.reception-order-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--border)}
+.reception-order-row span,.reception-preview{overflow-wrap:anywhere}
+.reception-preview{padding:10px;border:1px solid var(--border);white-space:pre-wrap;font:inherit;margin:0}
+.reception-footer{margin-top:10px;justify-content:flex-end}
+@media(max-width:650px){#reception-edit{grid-template-columns:minmax(0,1fr)}}
