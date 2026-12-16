@@ -110,3 +110,27 @@ test('with semantic routing enabled, an unresolved menu follow-up can reach supp
   assert.ok(inputs.includes('Les images figent dès que je quitte mon domicile.'));
  }finally{s.close();}
 });
+
+test('the first consecutive plain-text burst gets one reply even if neither message is a canned greeting',async()=>{
+ const calls=[],phone='9779800000000',other='9779800000001';
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:65,getSettings:()=>({enabled:true,kind:'native',phone:account,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
+ const put=(id,from,text)=>s.enqueue([{id,from,text,name:'Synthetic',timestamp:clock}]);
+ const settle=async()=>{for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setTimeout(r,5));assert.equal(s.idle(),true);};
+ try{
+  put('open-1',phone,'Is anyone around at the moment?');
+  put('open-2',phone,'Just checking whether anyone is there.');
+  put('other-1',other,'Is anyone around at the moment?');
+  put('other-2',other,'My recorder is broken.');
+  await new Promise(r=>setTimeout(r,100));await settle();
+  const count=number=>calls.filter(c=>c.to===number).length;
+  assert.equal(count(phone),1);
+  assert.equal(count(other),1);assert.equal(calls.find(c=>c.to===other).text,'Support reply.');
+  const originals=s.recentMessages().filter(m=>m.phone===phone);
+  assert.ok(originals.some(m=>m.body==='Is anyone around at the moment?'));
+  assert.ok(originals.some(m=>m.body==='Just checking whether anyone is there.'&&m.state==='grouped'));
+  put('open-3',phone,'Just letting you know I am still around.');
+  await settle();assert.equal(count(phone),1);
+  put('open-4',phone,'My recorder is broken.');
+  await settle();assert.equal(count(phone),2);assert.equal(calls.at(-1).text,'Support reply.');
+ }finally{s.close();}
+});
