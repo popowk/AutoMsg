@@ -5,7 +5,7 @@ const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {delayMs}=require('./reply-delay.cjs');
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
-const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
+const {routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification,linkMinutes,handoffMinutes}=require('./notifications.cjs');
@@ -707,7 +707,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const state=existing?JSON.parse(existing.state):null;
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
-        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
+        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const oldLang=c.language||(state&&state.account===s?.phone&&now()<state.expires?state.lang:'');
         let lang=language(m.body,oldLang);
         let prefillInput;
@@ -861,7 +861,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.purchase_group||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
     const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out||matcher().direct(m.body,now()))return false;
-    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
     const opts={first:true,clock:now(),account:s.phone};
     const command=text=>/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text.trim());
@@ -870,6 +870,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(!preamble(m)&&!openingText(m,routeIntent(matcher(),m.body,opts)))return false;
     const prefix=[m],following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8").all(m.phone,m.received,m.received,m.seq,m.received+3000);
     for(const next of following){
+      if(!next.attachment&&isPeerAwayReply(next.body))break;
       const text=next.body.trim();
       const route=text&&!next.attachment?routeIntent(matcher(),text,opts):null;
       const explicit=matcher().direct(text,now())||['product','product_list','project','catalogue_sales','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
@@ -914,7 +915,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
     const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out)return false;
-    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
     const rules=matcher(),decision=rules.decide(m.body,now()),direct=rules.find(decision.match?.id);
     const route=!direct&&!decision.candidates.length?routeIntent(rules,m.body,{first:true,clock:now(),account:s.phone,previousLanguage:customer.language}):null;
     const rule=direct||(route?.reason?.kind==='product'?route.rule:null);
@@ -923,7 +924,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     const parts=[m.body],included=[];let best=null;
     const lang=language(m.body,customer.language);
     for(const row of following){
-      if(row.attachment||!row.body.trim()||row.purchase_group||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim()))break;
+      if((!row.attachment&&isPeerAwayReply(row.body))||row.attachment||!row.body.trim()||row.purchase_group||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim()))break;
       const other=rules.decide(row.body,now());
       if(other.candidates.length||other.match&&other.match.id!==rule.id)break;
       parts.push(row.body);included.push(row);
@@ -959,7 +960,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
     const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out)return false;
-    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state<>'grouped' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
+    if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
     const rules=matcher(),opts={first:true,clock:now(),account:s.phone,previousLanguage:customer.language};
     const route=routeIntent(rules,m.body,opts);
     if(!route?.reason?.quick||route.rule.intent==='Support'||!route.plan.handoff)return false;
@@ -969,7 +970,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     const following=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 5").all(m.phone,m.received,m.received,m.seq,m.received+3000);
     const parts=[m.body],included=[];
     for(const row of following){
-      if(row.attachment||row.purchase_group||!row.body.trim()||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim())||isGreeting(row.body)||isAcknowledgement(row.body))break;
+      if((!row.attachment&&isPeerAwayReply(row.body))||row.attachment||row.purchase_group||!row.body.trim()||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(row.body.trim())||isGreeting(row.body)||isAcknowledgement(row.body))break;
       const other=routeIntent(rules,row.body,opts);
       if(other?.rule?.id&&other.rule.id!==route.rule.id||other?.plan?.sideReply||other?.reason?.kind==='conflict')break;
       const input=[...parts,row.body].join('\n');
@@ -1011,7 +1012,15 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         if(!m)break;
         let task;const started=performance.now();
         const logReception=()=>{try{if(closed)return;const state=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;if(state&&state!=='pending')utilities.task(m.id,'reception',started,state);}catch{}};
-        try{if(groupPreamble(m,s)||groupQuick(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);}
+        try{
+          if(!m.attachment&&isPeerAwayReply(m.body)){
+            burstWaits.delete(m.phone);replyWaitIds.delete(m.phone);
+            saveDecision.run(JSON.stringify({kind:'peer_away_reply'}),m.id);
+            update.run('peer_away_reply','','','','',m.id);onChange();logReception();continue;
+          }
+          if(groupPreamble(m,s)||groupQuick(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}
+          if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);
+        }
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
           if(prior==='sending'){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
