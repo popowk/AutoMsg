@@ -23,10 +23,10 @@ test('dashboard presents accessible trend counts before the detail table',()=>{
  const block=js.slice(js.indexOf('async function readStats('),js.indexOf('const messageState='));
  assert.ok(block.indexOf('box.append(charts)')<block.indexOf("table.setAttribute('aria-label','周期汇总')"));
  assert.match(block,/今日来信.*今日广告来信客户.*当前未读消息/);
- assert.match(block,/不限周期/);
- const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},attrs:{},append(...items){this.children.push(...items);},setAttribute(key,value){this.attrs[key]=value;}});
+ assert.match(block,/intentPeriod:requestedPeriod/);
+ const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},attrs:{},append(...items){this.children.push(...items);},addEventListener(){},setAttribute(key,value){this.attrs[key]=value;}});
  const trend=new Function('element','document',block.slice(block.indexOf('function renderInboundTrend('))+';return renderInboundTrend;')(element,{createElementNS:(_,tag)=>element(tag)});
- const rows=trend([{date:'2026-12-16',messages:2},{date:'2026-12-17',messages:0}]).children[2].children;
+ const rows=trend([{date:'2026-12-16',messages:2},{date:'2026-12-17',messages:0}]).children[3].children.map(row=>row.children[0]);
  assert.equal(rows[0].attrs['aria-label'],'2026-12-16（北京时间）：2 条来信');
  assert.equal(rows[0].children[1].text,'2');
  assert.equal(rows[1].children[1].text,'0');
@@ -50,4 +50,28 @@ test('overview selects actual account name and state without confusing a differe
  assert.match(selected.attrs['aria-label'],/海外销售/);
  assert.deepEqual(render([{phone:'other',state:'connected',label:'Other'}],'current','Actual label').children.map(x=>x.text),['当前账号','Actual label','状态未同步']);
  assert.match(js,/runtime\.hidden=summary\.accounts\.length<2/);
+});
+
+test('intent periods use Beijing calendar days and count each customer once by current category',()=>{
+ const {DatabaseSync}=require('node:sqlite'),{createWorkbench}=require('../src/workbench.cjs');
+ const db=new DatabaseSync(':memory:'),day=86400000;
+ let clock=Date.parse('2026-12-17T00:00:01+08:00');
+ try{
+  db.exec("CREATE TABLE contacts(phone TEXT PRIMARY KEY,name TEXT,intent TEXT,updated INTEGER);CREATE TABLE messages(id TEXT PRIMARY KEY,phone TEXT,received INTEGER,state TEXT);");
+  const wb=createWorkbench(db,{getSettings:()=>null,now:()=>clock,media:{}});
+  const contact=db.prepare("INSERT INTO contacts(phone,name,intent,updated) VALUES(?,'Fixture',?,1)");
+  const message=db.prepare("INSERT INTO messages(id,phone,received,state) VALUES(?,?,?,'sent')");
+  for(const [p,kind] of [['1','Purchase'],['2','Distributor'],['3','Support'],['4','OEM'],['5','Purchase']])contact.run(p,kind);
+  message.run('a','1',clock-1000);message.run('b','1',clock);
+  message.run('c','2',clock-6*day);message.run('d','3',clock-21*day);
+  message.run('e','4',clock-35*day);message.run('f','5',clock+1000);
+  assert.deepEqual(wb.intentDistribution('today'),{purchase:1,distributor:0,oem:0,support:0});
+  assert.deepEqual(wb.intentDistribution('7d'),{purchase:1,distributor:1,oem:0,support:0});
+  assert.deepEqual(wb.intentDistribution('30d'),{purchase:1,distributor:1,oem:0,support:1});
+  assert.deepEqual(wb.intentDistribution(),{purchase:2,distributor:1,oem:1,support:1});
+  clock+=1000;assert.equal(wb.intentDistribution('today').purchase,2);
+  db.exec("UPDATE contacts SET intent='Support' WHERE phone='1'");
+  assert.deepEqual(wb.intentDistribution('today'),{purchase:1,distributor:0,oem:0,support:1});
+  clock+=day;assert.deepEqual(wb.intentDistribution('today'),{purchase:0,distributor:0,oem:0,support:0});
+ }finally{db.close();}
 });
