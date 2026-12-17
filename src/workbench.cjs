@@ -1,4 +1,5 @@
 'use strict';
+const {supportFollowup}=require('./support-followup.cjs');
 const {statement,cachedQuery,transaction,pendingStop,columns}=require('./sql.cjs');
 const {notCall,callAsset}=require('./call-events.cjs');
 const {deliver}=require('./media.cjs');
@@ -93,7 +94,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   }else data=readConversation(phone,false,limit);
   if(!data)return null;
   data.manualWindowRequired=getSettings()?.kind!=='native';
-  const {outgoing}=data;
+  const {customer,inbound,outgoing}=data;
+  // Drafts are generated at read time: older paused messages can use the
+  // current wording without rewriting history or sending anything.
+  if(customer.paused&&!customer.opted_out&&customer.intent==='Support')for(const row of inbound){
+   if(row.state!=='paused')continue;
+   const suggestion=supportFollowup(row.body,{intent:customer.intent,paused:true,attachment:row.attachment});
+   if(suggestion)row.support_suggested_reply=suggestion.reply;
+  }
   // Recover only explicitly supplied request IDs, scoped to this customer and database.
   if(Array.isArray(pendingIds)&&pendingIds.length<=64){
    const visible=new Set(outgoing.map(row=>row.id)),ids=[...new Set(pendingIds)].filter(id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)&&!visible.has(id));

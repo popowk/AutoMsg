@@ -286,8 +286,17 @@ test('a paused support follow-up keeps handoff and records a localized draft wit
   for(const [id,lang] of [['m2','en'],['m3','bn']]){
    const row=s.conversation(phone).inbound.find(m=>m.id===id),decision=JSON.parse(row.decision_trace);
    assert.equal(row.state,'paused');assert.equal(row.reply,'');
-   assert.equal(decision.kind,'support_no_reply');assert.equal(decision.language,lang);assert.ok(decision.suggestedReply);
+   assert.equal(decision.kind,'support_no_reply');assert.equal(decision.language,lang);assert.ok(row.support_suggested_reply);assert.equal(decision.suggestedReply,undefined);
   }
+  assert.equal(s.conversation(phone,true).inbound.find(m=>m.id==='m2').support_suggested_reply,
+   'Due to the time difference, he may not be able to respond to you immediately; please feel free to leave a message on his WhatsApp, and he will get back to you once he is back online.');
+  s.classifyCustomer(phone,'Purchase',true);
+  await send('m4','He is not answering me');
+  assert.equal(s.conversation(phone,true).inbound.find(m=>m.id==='m4').support_suggested_reply,undefined);
+  s.classifyCustomer(phone,'Support',true);
+  const legacy=s.conversation(phone,true).inbound.find(m=>m.id==='m4');
+  assert.match(legacy.support_suggested_reply,/Due to the time difference/);
+  assert.notEqual(JSON.parse(legacy.decision_trace).kind,'support_no_reply');
   assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.paused,1);
  }finally{s.close();}
 });
