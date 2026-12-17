@@ -80,6 +80,16 @@ function language(message,previous){
  if(/(?:^|[^\p{L}])garantie(?=$|[^\p{L}])/u.test(input))return previous&&Object.hasOwn(copy,previous)?previous:'fr';
  return Object.hasOwn(copy,previous)?previous:'en';
 }
+// An exact, generic Chinese price opener can be ad prefill. Cross-check it
+// against identifiable English ad copy; a phone prefix never proves language.
+function adPrefillReplyLanguage(message,{first,ad,previousLanguage,region}={}){
+ if(!first||ad?.type!=='ad'||previousLanguage||['CN','HK','MO','TW'].includes(region))return '';
+ const input=norm(message).replace(/[\s!?。！]+$/u,'');
+ if(!/^(?:请问[，, ]*)?(?:(?:能|可以)(?:帮我|帮忙)(?:查看|看|查)(?:一下)?(?:一件|某件)?(?:商品|产品)的价格吗|我想了解(?:一件|某件)?(?:商品|产品)的价格)$/u.test(input))return '';
+ const headline=norm(ad.headline);
+ if(!headline||!/^[-a-z0-9 .'’/,:&!()]+$/iu.test(headline)||language(headline,'')!=='en')return '';
+ return /\b(?:looking for|wanted|become (?:a|our)|buy (?:our|from)|shop (?:now|our)|request a quote|wholesale prices)\b/iu.test(headline)?'en':'';
+}
 function isGreeting(message){
  return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
@@ -171,10 +181,10 @@ function postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry='',ph
  const reply=clock>=state.expires?'':special&&['email','website','headquarters','support_contact','contact_details','special_followup','technical_parameters'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
  return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
- const lang=language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null,requested=requestedLanguage(message);
+ const requested=requestedLanguage(message),lang=requested||adPrefillLanguage||language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null;
  if(requested&&valid){
   const rule=current||{intent:state.intent||'业务目录'},reason={kind:'language_preference'};
   const result=(reply,next=state)=>({rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId:'',state:next,fields:state.fields||[],done:false,handoff:false,menu:true},reason});
@@ -427,4 +437,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,requestedLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
