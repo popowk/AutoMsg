@@ -786,7 +786,6 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=followup?{kind:'support_no_reply'}:route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
-          if(followup)trace.suggestedReply=followup.reply;
           if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
