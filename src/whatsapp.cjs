@@ -104,6 +104,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='reply_media_id'))db.exec("ALTER TABLE messages ADD COLUMN reply_media_id TEXT NOT NULL DEFAULT ''");
   const messageColumns=new Set(statement(db,'PRAGMA table_info(messages)').all().map(c=>c.name));
   for(const [column,type] of [['translation','TEXT NOT NULL DEFAULT \'\''],['translation_language','TEXT NOT NULL DEFAULT \'\''],['translation_state','TEXT NOT NULL DEFAULT \'\''],['ingested_at','INTEGER NOT NULL DEFAULT 0']])if(!messageColumns.has(column))db.exec('ALTER TABLE messages ADD COLUMN '+column+' '+type);
+  if(!messageColumns.has('auto_sent_at'))db.exec('ALTER TABLE messages ADD COLUMN auto_sent_at INTEGER NOT NULL DEFAULT 0');
   db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(ingested_at,received) WHERE translation_state='pending'");
   db.exec("UPDATE messages SET translation_state='failed' WHERE translation_state='manual_pending'");
 
@@ -371,7 +372,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   }
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=CASE WHEN excluded.name='' OR excluded.name=excluded.phone OR excluded.name=excluded.phone_number OR excluded.name=contacts.phone_number THEN contacts.name WHEN excluded.updated>=contacts.updated OR contacts.name='' OR contacts.name=contacts.phone OR contacts.name=contacts.phone_number THEN excluded.name ELSE contacts.name END,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
   const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at,quiet_ack) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
-  const update=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=? WHERE id=?");
+  const updateMessage=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=?,auto_sent_at=? WHERE id=?");
+  // Record the time the transport confirms a real automatic send. Failed,
+  // uncertain and suppressed replies must not inherit the inbound time.
+  const update={run:(state,intent,reply,remoteId,error,id)=>updateMessage.run(state,intent,reply,remoteId,error,state==='sent'&&remoteId?now():0,id)};
   const enrichMessage=statement(db,"UPDATE messages SET referral=? WHERE id=? AND phone=? AND referral=''");
   const enrichContent=statement(db,"UPDATE messages SET body=CASE WHEN body='' THEN ? ELSE body END,attachment=CASE WHEN attachment='' THEN ? ELSE attachment END WHERE id=? AND phone=? AND ((body='' AND ?<>'') OR (attachment='' AND ?<>''))");
   const enrichDevice=statement(db,"UPDATE outgoing SET attachment=? WHERE remote_id=? AND phone=? AND state IN ('device_sent','device_history') AND attachment=''");

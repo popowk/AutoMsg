@@ -20,3 +20,20 @@ test('delayed replies release worker slots and opt-out and takeover cancel queue
   assert.deepEqual(sent.sort(),['880123456783','880123456784','880123456785']);
  }finally{s.close();}
 });
+
+test('ad reception honors configured delay and records confirmation time, not inbound time',async()=>{
+ const sent=[],phone='880123456789',arrival=Date.now(),begin=performance.now();
+ const settings={kind:'native',phone:'12345',enabled:true,nativeReady:()=>true,nativeSend:async(_to,text)=>{sent.push({text,elapsed:performance.now()-begin});return {ok:true,id:'ad-menu-out'};}};
+ const rules=[{id:'p',intent:'Purchase',mode:'contains',keywords:['price'],reply:'Price?',priority:1},{id:'d',intent:'Distributor',mode:'contains',keywords:['dealer'],reply:'Dealer?',priority:1}];
+ const s=createReception({file:':memory:',getSettings:()=>settings,getReplyDelay:()=>({min:1,max:1}),getRules:()=>rules,burstDelayMs:1200});
+ try{
+  s.enqueue([{id:'ad-in',from:phone,text:'Hi',name:'Fixture',timestamp:arrival,referral:{type:'ad'}}]);
+  await new Promise(r=>setTimeout(r,60));assert.equal(sent.length,0);
+  for(let i=0;i<120&&s.conversation(phone)?.inbound[0]?.state!=='sent';i++)await new Promise(r=>setTimeout(r,25));
+  assert.equal(sent.length,1);assert.match(sent[0].text,/1\. Buy products/);
+  assert.ok(sent[0].elapsed>=990,sent[0].elapsed);
+  const row=s.conversation(phone,true,20,{cursor:''}).inbound[0];
+  assert.equal(row.state,'sent');assert.equal(row.received,arrival);
+  assert.ok(row.auto_sent_at-row.received>=990);
+ }finally{s.close();}
+});
