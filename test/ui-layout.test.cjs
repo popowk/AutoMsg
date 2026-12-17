@@ -98,7 +98,7 @@ test('conversation omits customer profile panel and explains suppressed replies 
  for(const id of ['profile-panel','profile-form','profile-note','profile-save-state','collected-fields']){assert.ok(!html.includes('id="'+id+'"'),id);assert.ok(!js.includes("'"+id+"'"),id);}
  assert.ok(!js.includes('profileDirty'));assert.ok(js.includes('hasReplyDraft()'));
  assert.ok(js.includes('conversationDecision(m.decision_trace)'));
- assert.ok(js.includes("m.state==='paused'"));assert.ok(js.includes("m.reply&&m.state!=='paused'"));
+ assert.match(js,/paused:'未发送：人工接管'/);assert.match(js,/showConfirmedAutoReply/);
  assert.match(css,/\.decision-trace\{/);
 });
 

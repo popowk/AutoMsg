@@ -105,6 +105,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   const messageColumns=new Set(statement(db,'PRAGMA table_info(messages)').all().map(c=>c.name));
   for(const [column,type] of [['translation','TEXT NOT NULL DEFAULT \'\''],['translation_language','TEXT NOT NULL DEFAULT \'\''],['translation_state','TEXT NOT NULL DEFAULT \'\''],['ingested_at','INTEGER NOT NULL DEFAULT 0']])if(!messageColumns.has(column))db.exec('ALTER TABLE messages ADD COLUMN '+column+' '+type);
   if(!messageColumns.has('auto_sent_at'))db.exec('ALTER TABLE messages ADD COLUMN auto_sent_at INTEGER NOT NULL DEFAULT 0');
+  for(const key of ['auto_delay_ms','auto_queue_ms'])if(!messageColumns.has(key))db.exec('ALTER TABLE messages ADD COLUMN '+key+' INTEGER NOT NULL DEFAULT -1');
   db.exec("CREATE INDEX IF NOT EXISTS messages_translation_pending ON messages(ingested_at,received) WHERE translation_state='pending'");
   db.exec("UPDATE messages SET translation_state='failed' WHERE translation_state='manual_pending'");
 
@@ -373,6 +374,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   const contact=statement(db,"INSERT INTO contacts(phone,name,updated,phone_number,referral) VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=CASE WHEN excluded.name='' OR excluded.name=excluded.phone OR excluded.name=excluded.phone_number OR excluded.name=contacts.phone_number THEN contacts.name WHEN excluded.updated>=contacts.updated OR contacts.name='' OR contacts.name=contacts.phone OR contacts.name=contacts.phone_number THEN excluded.name ELSE contacts.name END,updated=MAX(contacts.updated,excluded.updated),phone_number=CASE WHEN excluded.phone_number<>'' THEN excluded.phone_number ELSE contacts.phone_number END,referral=CASE WHEN contacts.referral='' THEN excluded.referral ELSE contacts.referral END");
   const insert=statement(db,"INSERT OR IGNORE INTO messages(id,phone,name,body,received,state,attachment,unread,referral,translation_state,ingested_at,quiet_ack) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
   const updateMessage=statement(db,"UPDATE messages SET state=?,intent=?,reply=?,remote_id=?,error=?,auto_sent_at=? WHERE id=?");
+  const saveAutoDelay=statement(db,"UPDATE messages SET auto_delay_ms=? WHERE id=? AND state='pending'");
+  const saveAutoQueueTime=statement(db,"UPDATE messages SET auto_queue_ms=?-ingested_at WHERE id=? AND state='pending' AND ingested_at>0 AND ingested_at<=?");
   // Record the time the transport confirms a real automatic send. Failed,
   // uncertain and suppressed replies must not inherit the inbound time.
   const update={run:(state,intent,reply,remoteId,error,id)=>updateMessage.run(state,intent,reply,remoteId,error,state==='sent'&&remoteId?now():0,id)};
@@ -997,8 +1000,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(!s?.enabled||s.archived||pendingStop(db,m.phone)||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(m.body.trim()))return false;
     const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(!c||c.paused||c.opted_out||!m.received||now()-m.received>=86400000||burstWaits.size>=1000)return false;
-    const ms=delayMs(getReplyDelay());if(!ms)return false;
-    replyWaitIds.set(m.phone,m.id);burstWaits.set(m.phone,Date.now()+ms);return true;
+    const ms=delayMs(getReplyDelay());saveAutoDelay.run(ms,m.id);if(!ms)return false;
+    replyWaitIds.set(m.phone,m.id);burstWaits.set(m.phone,Date.now()+ms);onChange();return true;
   }
   async function drain(){
     if(running||closed||isDraining())return;running=true;
@@ -1019,7 +1022,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             update.run('peer_away_reply','','','','',m.id);onChange();logReception();continue;
           }
           if(groupPreamble(m,s)||groupQuick(m,s)||groupPurchase(m,s)){replyWaitIds.delete(m.phone);continue;}
-          if(holdReply(m,s))continue;burstWaits.delete(m.phone);task=processIncoming(m,s);
+          if(holdReply(m,s))continue;burstWaits.delete(m.phone);
+          const dispatchedAt=now();saveAutoQueueTime.run(dispatchedAt,m.id,dispatchedAt);task=processIncoming(m,s);
         }
         catch{
           const prior=statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state;
