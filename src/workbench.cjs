@@ -114,7 +114,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const auto="CASE WHEN reply_media_id<>'' THEN "+attachmentText('reply')+" ELSE reply END";
   const rows=statement(db,`SELECT side,original FROM (
    SELECT received AS clock,0 AS side,rowid AS seq,${text} AS original FROM messages WHERE phone=? AND ${notCall}
-   UNION ALL SELECT CASE WHEN auto_sent_at>0 THEN auto_sent_at ELSE received+1 END,1,rowid,${auto} FROM messages WHERE phone=? AND state='sent' AND reply<>''
+   UNION ALL SELECT received+1,1,rowid,${auto} FROM messages WHERE phone=? AND state='sent' AND reply<>''
    UNION ALL SELECT created,2,rowid,${outbound} FROM outgoing WHERE phone=? AND state IN ('sent','device_sent','device_history')
   ) WHERE trim(original)<>'' ORDER BY clock,side,seq LIMIT 10001`);
   let size=0,scanned=0;
