@@ -73,3 +73,31 @@ test('one purchase alias is not counted multiple times and explicit negation is 
  assert.equal(matcher.decide('不采购整板',clock).match,null);
  assert.equal(matcher.decide('I do not purchase',clock).match,null);
 });
+
+test('ad menu is sent once; vague yes waits and For project contract enters Purchase',()=>{
+ const {updateQuickSales,quickSalesReply}=require('../src/sales-templates.js');
+ const purchase={...legacy('Purchase',[]),keywords:['buy','price']},partner=legacy('Distributor',[]);
+ const opts={clock,account,first:true,advertisement:true};
+ const m=compileRules(validateRules(updateQuickSales([purchase,partner])));
+ const initial=routeIntent(m,'Hi',opts);
+ assert.match(initial.plan.reply,/Reply with a number or tell us what you need/);
+ for(const vague of ['Yes','Sure','3','I am interested']){
+  const next=routeIntent(m,vague,{...opts,state:initial.plan.state,first:false});
+  assert.equal(next.plan.reply,'',vague);
+  assert.deepEqual(next.plan.state,initial.plan.state);
+  assert.equal(next.plan.handoff,false);
+ }
+ const state=routeIntent(m,'Yes',{...opts,state:initial.plan.state,first:false}).plan.state;
+ const project=routeIntent(m,'For project contract',{...opts,state,first:false});
+ assert.equal(project.reason.kind,'ad_project');
+ assert.equal(project.rule.intent,'Purchase');
+ assert.equal(project.plan.reply,quickSalesReply('en',true));
+ assert.equal(project.plan.mediaId,doc);
+ assert.equal(project.plan.handoff,true);
+ assert.deepEqual(project.plan.fields,[{field:'Customer requirements',value:'For project contract'}]);
+ assert.equal(routeIntent(m,'2',{...opts,state,first:false}).rule.intent,'Distributor');
+ const negative=routeIntent(m,'Not for project contract',{...opts,state,first:false});
+ assert.equal(negative.plan.reply,'');
+ const ordinary=routeIntent(m,'For project contract',{clock,account,first:true});
+ assert.equal(ordinary.reason.kind,'directory');
+});
