@@ -157,6 +157,12 @@ function validateRules(rules) {
     const rule={...validateFlow(r),schedule:validateSchedule(r.schedule),id:r.id,mediaId,intent:r.intent,keywords:r.keywords,exclusions,reply:r.reply,mode:r.mode,priority:r.priority,menu:r.menu!==false,enabled:r.enabled !== false};
     if(r.adRole!==undefined&&r.adRole!==''){if(!['none','purchase','distributor'].includes(r.adRole))throw Error('广告接待入口无效');rule.adRole=r.adRole;}
     if(r.receptionMode!==undefined){if(!['quick','flow'].includes(r.receptionMode))throw Error('无效接待模式');rule.receptionMode=r.receptionMode;}
+    if(rule.intent==='Support'){
+      if(r.supportFollowupEnabled!==undefined&&typeof r.supportFollowupEnabled!=='boolean')throw Error('售后追问开关无效');
+      if(r.supportFollowupReply!==undefined&&(typeof r.supportFollowupReply!=='string'||r.supportFollowupReply.length>2000))throw Error('售后追问话术无效或过长');
+      if(r.supportFollowupEnabled!==undefined)rule.supportFollowupEnabled=r.supportFollowupEnabled;
+      if(r.supportFollowupReply?.trim())rule.supportFollowupReply=r.supportFollowupReply.trim();
+    }
     const locales=validateLocales(r.locales,rule);if(locales)rule.locales=locales;
     for(const lang of languages){const first=start(rule,0,'validation',lang);if(first.mediaId&&first.reply.length>1024)throw Error('多语言首轮附件说明超过 1024 字符');if(rule.completionMediaId&&localized(rule,lang,'completion').length>1024)throw Error('多语言结束附件说明超过 1024 字符');for(const step of rule.steps){const s=localStep(rule,step,lang);if(s.mediaId&&s.question.length+s.choices.join('\n').length+s.choices.length*5>1024)throw Error('多语言问答附件说明超过 1024 字符');}}
     const first=start(rule,0,'validation');if(first.mediaId&&first.reply.length>1024)throw Error('首轮附件说明超过 1024 字符');if(rule.mediaId&&rule.steps[0]?.mediaId)throw Error('首轮只能选择一个附件');return rule;

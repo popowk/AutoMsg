@@ -1,5 +1,5 @@
 'use strict';
-const {supportFollowup}=require('./support-followup.cjs');
+const {supportFollowup,supportFollowupPlan}=require('./support-followup.cjs');
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
@@ -699,6 +699,11 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
       }catch{set('uncertain',text,'','请求中断，避免重复发送');}
     })();
   }
+  function supportReplyBlocked(m){
+    // Do not race a newer human reply or repeat even after an uncertain send.
+    if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND created>=? AND state IN ('pending','sending','sent','uncertain','interrupted','device_sent','device_history') LIMIT 1").get(m.phone,m.received))return true;
+    return !!statement(db,"SELECT 1 FROM messages WHERE phone=? AND id<>? AND received>=? AND state IN ('sent','sending','uncertain','interrupted') AND CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END='support_no_reply' LIMIT 1").get(m.phone,m.id,now()-86400000);
+  }
   function processMessage(m,s,cloud=null){
         const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(m.phone);
         if(!c){update.run('failed','','','','客户不存在',m.id);onChange();return;}
@@ -742,12 +747,17 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }catch{}
         const phoneInfo=country(c.phone_number||c.phone),advertisement=!!ad;
         const adPrefillLanguage=!m.attachment?adPrefillReplyLanguage(m.body,{first,ad,previousLanguage:oldLang,region:phoneInfo.region}):'';
-        const followup=supportFollowup(m.body,{intent:c.intent,paused:c.paused,attachment:m.attachment});
+        const followup=supportFollowup(m.body,{intent:c.intent,attachment:m.attachment});
+        const supportRoute=!state&&supportFollowupPlan(rules,m.body,{intent:c.intent,attachment:m.attachment,clock:now()});
         lang=followup?.language||adPrefillLanguage||language(m.body,oldLang);
         // A provisional reply language is not a stored customer preference.
         if(m.body&&!adPrefillLanguage&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
         let route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
+        if(supportRoute){
+          if(s?.enabled&&!s.archived&&supportReplyBlocked(m)){set('cooldown','Support');return;}
+          route=supportRoute;
+        }
         // Never override a matched rule, active collection, ad choice,
         // post-attachment follow-up, or a manually paused contact.
         const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai',localDecision=rules.decide(m.body,now());
@@ -783,7 +793,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
         // successful-delivery claim. Never include raw attachment locators.
-        const reason=followup?{kind:'support_no_reply'}:route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
+        const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
           if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
@@ -793,7 +803,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           const reused=plan?.reusedKnown||plan?.state?.reusedKnown;if(reused?.length)trace.reusedFields=reused.slice(0,20);
           saveDecision.run(JSON.stringify(trace),m.id);
         }
-        if(!s?.enabled||s.archived||c.paused){
+        if(!s?.enabled||s.archived||(c.paused&&!supportRoute)){
           if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',followup?'Support':plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
@@ -837,7 +847,12 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         return (async()=>{
         set('sending',match.intent,reply);const started=performance.now();
         try{
-          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();return !!customer&&!customer.paused&&!customer.opted_out&&!!settings?.enabled&&!settings.archived&&!pendingStop(db,m.phone);}});
+          const result=await deliver({settings:s,phone:m.phone,text,asset,fetchImpl,canSend:()=>{const customer=statement(db,'SELECT paused,opted_out,intent,takeover_at FROM contacts WHERE phone=?').get(m.phone),settings=getSettings();
+            if(!customer||customer.opted_out||!settings?.enabled||settings.archived||pendingStop(db,m.phone))return false;
+            if(!supportRoute)return !customer.paused;
+            const fresh=supportFollowupPlan(matcher(),m.body,{intent:customer.intent,attachment:m.attachment,clock:now()});
+            return settings.phone===s.phone&&customer.paused===c.paused&&customer.takeover_at===c.takeover_at&&fresh?.rule.id===rule.id&&fresh?.plan.reply===plan.reply&&!supportReplyBlocked(m);
+          }});
           utilities.task(m.id,'delivery',started,result.cancelled?'cancelled':result.uncertain?'uncertain':!result.ok?'failed':result.id?'sent':'uncertain',asset?'attachment':'text');
           if(result.cancelled){const latest=statement(db,'SELECT takeover_reason FROM contacts WHERE phone=?').get(m.phone);set('paused',match.intent,'','',latest?.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已取消':'自动回复已取消，未发送');return;}
           if(!result.ok){if(plan.handoff)commitPlan(false);if(asset){pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);}set(result.uncertain?'uncertain':'failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
@@ -1000,8 +1015,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   function holdReply(m,s){
     if(replyWaitIds.get(m.phone)===m.id){replyWaitIds.delete(m.phone);return false;}
     if(!s?.enabled||s.archived||pendingStop(db,m.phone)||/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(m.body.trim()))return false;
-    const c=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
-    if(!c||c.paused||c.opted_out||!m.received||now()-m.received>=86400000||burstWaits.size>=1000)return false;
+    const c=statement(db,'SELECT paused,opted_out,intent FROM contacts WHERE phone=?').get(m.phone);
+    if(!c||c.opted_out||!m.received||now()-m.received>=86400000||burstWaits.size>=1000)return false;
+    if(c.paused&&(!supportFollowupPlan(matcher(),m.body,{intent:c.intent,attachment:m.attachment,clock:now()})||supportReplyBlocked(m)))return false;
     const ms=delayMs(getReplyDelay());saveAutoDelay.run(ms,m.id);if(!ms)return false;
     replyWaitIds.set(m.phone,m.id);burstWaits.set(m.phone,Date.now()+ms);onChange();return true;
   }
