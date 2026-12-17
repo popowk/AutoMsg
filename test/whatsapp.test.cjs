@@ -273,3 +273,21 @@ test('cloud intent never overrides local purchases or manual takeover and safely
   const count=requests.length;await push('paused','254712345679','Another question please');assert.equal(requests.length,count);assert.equal(sent.length,2);
  }finally{s.close();}
 });
+
+test('a paused support follow-up keeps handoff and records a localized draft without sending',async()=>{
+ const clock=1800000000000,phone='123456789',calls=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>[{id:'support',intent:'Support',priority:1,mode:'contains',keywords:['warranty'],reply:'Please contact technical support.'}],fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ try{
+  const send=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());};
+  await send('m1','Need help with warranty');assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.intent,'Support');
+  s.pause(phone,true);
+  await send('m2','He is not answering me');
+  await send('m3','তিনি আমাকে উত্তর দিচ্ছেন না।');
+  for(const [id,lang] of [['m2','en'],['m3','bn']]){
+   const row=s.conversation(phone).inbound.find(m=>m.id===id),decision=JSON.parse(row.decision_trace);
+   assert.equal(row.state,'paused');assert.equal(row.reply,'');
+   assert.equal(decision.kind,'support_no_reply');assert.equal(decision.language,lang);assert.ok(decision.suggestedReply);
+  }
+  assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.paused,1);
+ }finally{s.close();}
+});

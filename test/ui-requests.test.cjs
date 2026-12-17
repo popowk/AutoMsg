@@ -36,7 +36,7 @@ test('empty last page automatically moves back without rendering the empty resul
  const h=setup(controls,requests,deferred),p=h.loadInbox();requests[0].resolve({contacts:[]});await p;assert.deepEqual(h.get(),{page:1,scheduled:1,refreshing:false});
 });
 test('older conversation request cannot render after a later request starts for the same customer',async()=>{
- const requests=[],code=extract('function conversationDecision(raw){','let searchTimer;');
+ const requests=[],code=extract('function conversationDecision(raw,state){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0;
   const manualPendingIds=new Set(['0123456789abcdef0123456789abcdef']);
@@ -91,11 +91,11 @@ test('pending manual IDs survive reload without storing customer addresses or me
 });
 
 test('failed read acknowledgement keeps a recovered conversation usable',async()=>{
- const code=extract('const replyLanguages=','\nconst modeNames=')+'\n'+extract('function conversationDecision(raw){','let searchTimer;');
+ const code=extract('const replyLanguages=','\nconst modeNames=')+'\n'+extract('function conversationDecision(raw,state){','let searchTimer;');
  const setup=new Function(`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,archivedAccount=false;
   const phone=selectedCustomer,row={id:'abc',unread:1},outgoing=[],pendingOutgoing=[{id:'old',state:'sent'}],customer={name:'Customer',paused:true},data={customer,inbound:[row],outgoing,pendingOutgoing};
-  let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing]);
+  let chatFingerprint=JSON.stringify([account,phone,[{id:'abc'}],outgoing,customer.paused,customer.opted_out,archivedAccount]);
   const controls=new Map(),reads=[],recovered=[];
   const $=id=>{if(!controls.has(id))controls.set(id,{hidden:true,textContent:'',querySelectorAll:()=>[],classList:{add(){}},replaceChildren(){}});return controls.get(id);};
   const refreshQuickOptions=()=>{},avatarElement=()=>({}),document={visibilityState:'visible',querySelector:()=>({hidden:false})},manualPendingIds=new Set(),originLabel=()=>'',action=fn=>fn,messageState=s=>s;
@@ -352,7 +352,7 @@ test('localized quick suggestions use configured text, respect advertising, and 
 
 
 test('background conversation refresh coalesces while a user read is pending and never schedules stale customer work',async()=>{
- const requests=[],code=extract('function conversationDecision(raw){','let searchTimer;');
+ const requests=[],code=extract('function conversationDecision(raw,state){','let searchTimer;');
  const setup=new Function('requests','deferred',`
   let account='A',accountRevision=1,selectedCustomer='12345',conversationRequest=0,scheduled=0;
   const manualPendingIds=new Set(),scheduleRefresh=()=>scheduled++;
