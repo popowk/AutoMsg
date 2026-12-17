@@ -99,7 +99,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // current wording without rewriting history or sending anything.
   if(customer.paused&&!customer.opted_out&&customer.intent==='Support')for(const row of inbound){
    if(row.state!=='paused')continue;
-   const suggestion=supportFollowup(row.body,{intent:customer.intent,paused:true,attachment:row.attachment});
+   const suggestion=supportFollowup(row.body,{intent:customer.intent,attachment:row.attachment});
    if(suggestion)row.support_suggested_reply=suggestion.reply;
   }
   // Recover only explicitly supplied request IDs, scoped to this customer and database.

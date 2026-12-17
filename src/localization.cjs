@@ -10,7 +10,7 @@ function validateLocales(input,rule){
  for(const [lang,v] of Object.entries(input)){
   if(!languages.includes(lang)||!v||typeof v!=='object'||Array.isArray(v))throw Error('多语言话术无效');
   const item={};
-  for(const [key,max] of [['label',100],['reply',2000],['completion',2000]])if(v[key]!==undefined){const value=text(v[key],max);if(value)item[key]=value;}
+  for(const [key,max] of [['label',100],['reply',2000],['completion',2000],...(rule.intent==='Support'?[['supportFollowupReply',2000]]:[])])if(v[key]!==undefined){const value=text(v[key],max);if(value)item[key]=value;}
   const steps=v.steps??[];
   if(!Array.isArray(steps)||steps.length>20)throw Error('多语言问答无效');
   const fields=new Set();

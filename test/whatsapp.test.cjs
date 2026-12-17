@@ -300,3 +300,23 @@ test('a paused support follow-up keeps handoff and records a localized draft wit
   assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.paused,1);
  }finally{s.close();}
 });
+
+test('a configured Support follow-up sends once even under manual takeover without releasing it',async()=>{
+ let clock=1800000000000;const phone='123456789',calls=[];
+ const rules=[{id:'support',intent:'Support',priority:1,mode:'contains',receptionMode:'quick',handoff:true,keywords:['warranty'],reply:'Please contact technical support.',locales:{bn:{supportFollowupReply:'বাংলা সহায়তা বার্তা'}}}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ try{
+  const send=async(id,text)=>{clock+=1000;s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<30&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());return s.conversation(phone).inbound.find(m=>m.id===id);};
+  await send('m1','Need help with warranty');
+  s.pause(phone,true);
+  assert.equal((await send('m2','তিনি আমাকে উত্তর দিচ্ছেন না।')).state,'sent');
+  assert.equal((await send('m3','He is not answering me')).state,'cooldown');
+  assert.equal((await send('m4','Can you send an admin password?')).state,'paused');
+  assert.deepEqual(calls,['Please contact technical support.','বাংলা সহায়তা বার্তা']);
+  assert.equal(s.conversation(phone).customer.paused,1);
+  clock+=86400001;
+  rules[0].supportFollowupEnabled=false;
+  assert.equal((await send('m5','He is not answering me')).state,'paused');
+  assert.equal(calls.length,2);
+ }finally{s.close();}
+});
