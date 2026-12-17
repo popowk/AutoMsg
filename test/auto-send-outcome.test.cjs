@@ -8,7 +8,7 @@ test('chat shows only confirmed automatic messages and distinguishes wait, dupli
  assert.equal(confirmed({state:'sent',reply:'Original text'}),true);
  for(const state of ['cooldown','paused','failed','uncertain','interrupted','sending','pending'])assert.equal(confirmed({state,reply:'Original text'}),false,state);
  assert.match(result({state:'cooldown',reply:'Old menu'}),/未发送.*重复/);
- assert.match(result({state:'paused'}),/未发送.*人工接管/);
+ assert.match(result({state:'paused'}),/人工接管 · 未自动回复/);
  assert.match(result({state:'peer_away_reply'}),/未发送.*离线/);
  assert.match(result({state:'uncertain'}),/结果未知/);
  assert.match(result({state:'unmatched',decision_trace:'{"kind":"ad_wait"}'}),/等待客户/);

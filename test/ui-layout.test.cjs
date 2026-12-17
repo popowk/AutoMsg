@@ -97,8 +97,8 @@ test('conversation omits customer profile panel and explains suppressed replies 
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
  for(const id of ['profile-panel','profile-form','profile-note','profile-save-state','collected-fields']){assert.ok(!html.includes('id="'+id+'"'),id);assert.ok(!js.includes("'"+id+"'"),id);}
  assert.ok(!js.includes('profileDirty'));assert.ok(js.includes('hasReplyDraft()'));
- assert.ok(js.includes('conversationDecision(m.decision_trace)'));
- assert.match(js,/paused:'未发送：人工接管'/);assert.match(js,/showConfirmedAutoReply/);
+ assert.ok(js.includes('conversationDecision(m.decision_trace,m.state)'));
+ assert.match(js,/paused:'人工接管 · 未自动回复'/);assert.match(js,/showConfirmedAutoReply/);
  assert.match(css,/\.decision-trace\{/);
 });
 
@@ -397,4 +397,19 @@ test('all workspaces share one visible page heading and keep useful subsection l
  for(const id of ['counts','media-count','rule-count','new-account','refresh-inbox'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(css,/\.page-title\{display:block;[^}]*font-weight:750/);
  assert.doesNotMatch(css,/\.page-title\{display:none/);
+});
+
+test('conversation trace deduplicates labels and suppresses direct reception during takeover',()=>{
+ const vm=require('node:vm'),js=read('ui.js');
+ const declaration=name=>js.match(new RegExp('function '+name+'\\([^\\n]*?\\)\\{[\\s\\S]*?\\n\\}'))?.[0];
+ const reason=js.split('function intentReason(')[1].split('\n')[0];
+ const context={replyLanguages:[['en','English']]};
+ vm.runInNewContext('function intentReason('+reason+'\n'+declaration('conversationDecision')+'\n'+declaration('chatInboundResult'),context);
+ const trace=JSON.stringify({kind:'explicit_request',intent:'Support',quick:true,language:'en'});
+ assert.equal(context.conversationDecision(trace,'sent'),'Support · 明确需求 · 直接接待 · English');
+ assert.equal(context.conversationDecision(trace,'paused'),'Support · 明确需求 · English');
+ assert.equal(context.conversationDecision('{"kind":"unmatched"}','paused'),'');
+ assert.equal(context.chatInboundResult({state:'paused',error:'人工接管中 · 未自动回复'}),'人工接管 · 未自动回复');
+ assert.equal(context.chatInboundResult({state:'paused',error:'其他设备已发送消息 · 自动回复已暂停'}),'其他设备接管 · 未自动回复');
+ assert.match(js,/draft.value=suggestion;draft.focus\(\)/);
 });

@@ -1,4 +1,5 @@
 'use strict';
+const {supportFollowup}=require('./support-followup.cjs');
 const crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {compileRules}=require('./rules.cjs');
@@ -741,7 +742,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }catch{}
         const phoneInfo=country(c.phone_number||c.phone),advertisement=!!ad;
         const adPrefillLanguage=!m.attachment?adPrefillReplyLanguage(m.body,{first,ad,previousLanguage:oldLang,region:phoneInfo.region}):'';
-        lang=adPrefillLanguage||language(m.body,oldLang);
+        const followup=supportFollowup(m.body,{intent:c.intent,paused:c.paused,attachment:m.attachment});
+        lang=followup?.language||adPrefillLanguage||language(m.body,oldLang);
         // A provisional reply language is not a stored customer preference.
         if(m.body&&!adPrefillLanguage&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
@@ -781,9 +783,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
         // successful-delivery claim. Never include raw attachment locators.
-        const reason=route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
+        const reason=followup?{kind:'support_no_reply'}:route?.reason||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
-          const trace={kind:reason.kind,intent:String(match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
+          const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
+          if(followup)trace.suggestedReply=followup.reply;
           if(cloud?.result&&reason.kind==='cloud_intent'){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
@@ -793,7 +796,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         if(!s?.enabled||s.archived||c.paused){
           if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(match.intent,m.phone);
-          set(c.paused?'paused':'disabled',plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
+          set(c.paused?'paused':'disabled',followup?'Support':plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
         if(!plan.menu&&!plan.sideReply&&!switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
