@@ -510,6 +510,8 @@ $('rule-audit').onclick=action(async()=>{const saved=snapshot(),control=$('rule-
 $('semantic-preview').onclick=action(async()=>{const saved=snapshot(),button=$('semantic-preview'),message=$('message').value.trim();if(!message||button.disabled)return;button.disabled=true;$('result').textContent='正在识别…';try{const result=await api('intent-preview',{rules,message});if(!isCurrent(saved))return;const r=result.turn,semantic=result.semantic,names={purchase:'采购',distributor:'代理合作',catalog:'产品目录',technical:'技术参数',support:'技术支持',human:'人工协助',oem:'OEM/ODM 定制'},states={local:'本地规则优先（未调用云端）',disabled:'智能意向识别未启用',unresolved:'语义未明确或服务不可用，使用本地规则',matched:'BGE-M3 语义匹配',no_rule:'语义已识别，但无可用规则，使用本地规则'};$('result').textContent=[states[result.semanticState],semantic?'语义：'+(names[semantic.intent]||semantic.intent)+' · 相似度 '+semantic.score.toFixed(3)+' · 分差 '+semantic.margin.toFixed(3):'',r.intent?'意向：'+r.intent:'',r.reply||'无匹配回复',r.mediaId?'将发送附件':'',r.state==='handoff'?'将转人工':''].filter(Boolean).join('\n');}finally{button.disabled=false;}});
 async function loadWA(view){const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;archivedAccount=w.archived;$('account-editor-title').textContent=account?(w.label||'账号设置'):'新增账号';$('delete-account').hidden=!account;$('archive-account').hidden=!account;$('account-lifecycle').hidden=!account;$('account-lifecycle').open=false;$('gateway-state').textContent=account?'读取中…':'';$('archive-account').textContent=w.archived?'启用账号':'停用账号';$('backup-panel').hidden=!account;$('wa-kind').querySelector('[value="native"]').disabled=!w.nativeAvailable;$('wa-kind').value=w.kind;$('network-mode').value=w.networkMode||'system';await loadProxyList(w.proxyProfile||'',view?{items:view.proxies}:undefined);if(!isCurrent(current))return;$('network-mode').disabled=!w.networkAvailable;$('network-url').value='';$('network-label').textContent=w.networkProxyLabel?'已保存：'+w.networkProxyLabel+'（留空保留）':'';$('network-result').textContent='';$('wa-kind').disabled=!!account;$('gateway-port').value=w.port;$('gateway-session').value=w.session;$('gateway-auto').checked=w.autoReconnect;for(const id of ['gateway-key','gateway-secret'])$(id).value='';showGatewayFields();$('wa-label').value=w.label||'';$('wa-phone').readOnly=!!account;$('wa-phone').value=w.phone;$('wa-version').value=w.version;$('wa-enabled').checked=w.enabled;$('reply-delay-min').value=w.replyDelay?.min??0;$('reply-delay-max').value=w.replyDelay?.max??0;$('wa-enabled').disabled=w.archived;await loadBackups(view?{items:view.backups}:undefined);if(!isCurrent(current))return;for(const id of ['wa-token','wa-secret','wa-verify'])$(id).value='';configSaved('account');}
 let statsFlight=null;
+const overviewIntentPeriods=Object.freeze({all:'全部时间',today:'今日','7d':'最近 7 天','30d':'最近 30 天'});
+let overviewIntentPeriod='all';
 function loadStats(){
  const scope=snapshot();
  if(statsFlight&&isCurrent(statsFlight.scope)){statsFlight.again=true;return statsFlight.promise;}
@@ -523,8 +525,9 @@ function loadStats(){
 }
 async function readStats(currentAccount){
  if(!isCurrent(currentAccount))return;
- const {summary,stats:data,intentDistribution=null,dashboard=null}=await api('overview-view',undefined,{},currentAccount.account);if(!isCurrent(currentAccount))return;
- const fingerprint=JSON.stringify([account,summary,data,intentDistribution,dashboard]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
+ const requestedPeriod=overviewIntentPeriod;
+ const {summary,stats:data,intentDistribution=null,dashboard=null}=await api('overview-view',undefined,{intentPeriod:requestedPeriod},currentAccount.account);if(!isCurrent(currentAccount)||requestedPeriod!==overviewIntentPeriod)return;
+ const fingerprint=JSON.stringify([account,summary,data,intentDistribution,dashboard,requestedPeriod]);if(statsFingerprint===fingerprint)return;statsFingerprint=fingerprint;
  $('stats-account-label').textContent='当前账号：'+(accountChoices.find(a=>a.phone===account)?.label||'未选择');const overview=$('account-overview'),runtime=$('overview-runtime'),summaryKey=JSON.stringify([account,summary]);
  runtime.hidden=summary.accounts.length<2;
  if(runtime.hidden)runtime.open=false;
@@ -541,7 +544,7 @@ async function readStats(currentAccount){
  if(!summary.accounts.length)list.append(element('p','暂无接入账号','muted'));
  for(const a of summary.accounts){const row=button('',action(async()=>{if(await choose(a.phone)){tab('inbox');}}),{cls:'account-row overview-account'});row.append(element('strong',a.label),element('span',connectionState(a.state),'muted'),element('small','未读 '+a.unread));row.setAttribute('aria-label','查看 '+a.label+' 的客户消息');list.append(row);}
  overview.append(list);overview.renderKey=summaryKey;}
- const box=$('stats'),periodKey=JSON.stringify([account,data,intentDistribution,dashboard,summary.accounts]);if(box.renderKey===periodKey)return;box.replaceChildren();
+ const box=$('stats'),periodKey=JSON.stringify([account,data,intentDistribution,dashboard,summary.accounts,requestedPeriod]);if(box.renderKey===periodKey)return;const restoreIntentFocus=document.activeElement?.id==='overview-intent-period';box.replaceChildren();
  if(dashboard){
   const kpis=element('div','','overview-kpis');
   for(const [label,value] of [['今日来信',data.today?.messages],['今日广告来信客户',data.today?.adCustomers],['当前未读消息',dashboard.unread]]){
@@ -553,7 +556,8 @@ async function readStats(currentAccount){
  }
  const charts=element('div','','overview-charts');
  if(dashboard)charts.append(renderInboundTrend(dashboard.trend));
- charts.append(renderIntentDistribution(intentDistribution));box.append(charts);
+ charts.append(renderIntentDistribution(intentDistribution,requestedPeriod));box.append(charts);
+ if(restoreIntentFocus)box.querySelector('#overview-intent-period')?.focus({preventScroll:true});
  box.append(element('h3','周期汇总','overview-period-heading'));
  const table=element('table');table.setAttribute('aria-label','周期汇总');
  const thead=element('thead'),head=element('tr');
@@ -578,44 +582,72 @@ function renderOverviewAccount(accounts,selected,label){
 }
 function renderInboundTrend(points){
  const panel=element('section','','overview-trend'),title=element('h3','最近 7 天来信');
- title.id='overview-trend-title';panel.setAttribute('aria-labelledby',title.id);panel.append(title);
+ title.id='overview-trend-title';panel.setAttribute('aria-labelledby',title.id);
  const days=Array.isArray(points)?points.slice(0,7):[];
- if(!days.length){panel.append(element('p','暂无趋势数据','muted'));return panel;}
+ if(!days.length){panel.append(title,element('p','暂无趋势数据','muted'));return panel;}
  const count=value=>Number.isSafeInteger(value)&&value>0?value:0;
+ const format=n=>n.toLocaleString('zh-CN'),sum=days.reduce((a,d)=>a+count(d.messages),0);
+ const heading=element('div','','overview-chart-heading'),total=element('strong',format(sum)+' 条','overview-trend-total'),detail=element('span','','overview-trend-detail');
+ detail.setAttribute('aria-live','polite');heading.append(title,detail);panel.append(heading,total);
  const max=Math.max(1,...days.map(day=>count(day.messages))),bars=element('ul','','overview-trend-list');
  bars.setAttribute('role','list');
  const svg=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
- const plot=svg('svg',{viewBox:'0 0 700 94',preserveAspectRatio:'none','aria-hidden':'true',class:'overview-trend-plot'});
- const coordinates=days.map((day,i)=>[(i+.5)*700/days.length,88-78*count(day.messages)/max]),line=coordinates.map(x=>x.join(',')).join(' ');
- plot.append(svg('line',{x1:0,y1:88,x2:700,y2:88,class:'overview-trend-baseline'}));
- plot.append(svg('polygon',{points:coordinates[0][0]+',88 '+line+' '+coordinates.at(-1)[0]+',88',class:'overview-trend-area'}));
- plot.append(svg('polyline',{points:line,class:'overview-trend-line'}));
- panel.append(plot);
- for(const day of days){
-  const n=count(day.messages),date=String(day.date),item=element('li','','overview-trend-day');
-  item.setAttribute('aria-label',date+'（北京时间）：'+n+' 条来信');
-  const value=element('strong',n.toLocaleString('zh-CN'));value.title=n.toLocaleString('zh-CN');
-  item.append(element('small',date.slice(5)),value);bars.append(item);
+ const stage=element('div','','overview-trend-stage'),targets=element('div','','overview-trend-targets');
+ targets.setAttribute('aria-hidden','true');targets.style.gridTemplateColumns='repeat('+days.length+',minmax(0,1fr))';
+ bars.style.gridTemplateColumns=targets.style.gridTemplateColumns;
+ const plot=svg('svg',{viewBox:'0 0 700 112',preserveAspectRatio:'none','aria-hidden':'true',class:'overview-trend-plot'});
+ const coordinates=days.map((day,i)=>[(i+.5)*700/days.length,104-90*count(day.messages)/max]),line=coordinates.map(x=>x.join(',')).join(' ');
+ const defs=svg('defs',{}),gradient=svg('linearGradient',{id:'overview-inbound-fill',x1:0,y1:0,x2:0,y2:1});
+ gradient.append(svg('stop',{offset:0,'stop-color':'var(--accent)','stop-opacity':'.34'}),svg('stop',{offset:1,'stop-color':'var(--accent)','stop-opacity':'.02'}));
+ defs.append(gradient);plot.append(defs);
+ for(const y of [14,44,74,104])plot.append(svg('line',{x1:0,y1:y,x2:700,y2:y,class:'overview-trend-baseline'}));
+ plot.append(svg('polygon',{points:coordinates[0][0]+',104 '+line+' '+coordinates.at(-1)[0]+',104',fill:'url(#overview-inbound-fill)'}));
+ plot.append(svg('polyline',{points:line,pathLength:1,class:'overview-trend-line'}));
+ const guide=svg('line',{x1:0,y1:12,x2:0,y2:104,class:'overview-trend-guide',visibility:'hidden'});
+ const marker=svg('circle',{cx:0,cy:0,r:4,class:'overview-trend-marker',visibility:'hidden'});
+ plot.append(guide,marker);stage.append(plot,targets);panel.append(stage);
+ let active=-1;
+ const selectDay=i=>{
+  if(active===i)return;active=i;
+  if(i<0){detail.textContent='';guide.setAttribute('visibility','hidden');marker.setAttribute('visibility','hidden');return;}
+  const day=days[i],[x,y]=coordinates[i];detail.textContent=String(day.date)+' · '+format(count(day.messages))+' 条（北京时间）';
+  for(const k of ['x1','x2'])guide.setAttribute(k,x);marker.setAttribute('cx',x);marker.setAttribute('cy',y);
+  guide.setAttribute('visibility','visible');marker.setAttribute('visibility','visible');
+ };
+ stage.addEventListener('pointerleave',()=>selectDay(-1));
+ for(const [i,day] of days.entries()){
+  const n=count(day.messages),date=String(day.date),item=element('li','','overview-trend-day'),chip=element('button','','overview-trend-chip'),target=element('span');
+  chip.type='button';chip.setAttribute('aria-label',date+'（北京时间）：'+n+' 条来信');
+  chip.append(element('small',date.slice(5)),element('strong',format(n)));
+  chip.addEventListener('pointerenter',()=>selectDay(i));chip.addEventListener('pointerleave',()=>{if(document.activeElement!==chip)selectDay(-1);});
+  chip.addEventListener('focus',()=>selectDay(i));chip.addEventListener('blur',()=>selectDay(-1));chip.addEventListener('click',()=>selectDay(i));
+  target.addEventListener('pointerenter',()=>selectDay(i));targets.append(target);item.append(chip);bars.append(item);
  }
  panel.append(bars);return panel;
 }
-function renderIntentDistribution(distribution){
- const panel=element('section','','intent-distribution');
+function renderIntentDistribution(distribution,period='all'){
+ const panel=element('section','','intent-distribution'),heading=element('div','','overview-chart-heading');
  panel.setAttribute('aria-labelledby','intent-distribution-title');
- const title=element('h3','客户意向（不限周期）');title.id='intent-distribution-title';panel.append(title);
+ const title=element('h3','客户意向');title.id='intent-distribution-title';heading.append(title);panel.append(heading);
  if(!distribution){panel.append(element('p','选择账号后查看客户意向分布。','muted'));return panel;}
+ const picker=element('select','','overview-intent-period');picker.id='overview-intent-period';
+ picker.setAttribute('aria-label','客户意向统计时间');picker.title='按北京时间筛选期间有来信的客户，按其当前意向统计';
+ for(const [key,label] of Object.entries(overviewIntentPeriods)){const option=element('option',label);option.value=key;picker.append(option);}
+ picker.value=period;picker.onchange=action(()=>{overviewIntentPeriod=picker.value;return loadStats();});heading.append(picker);
  const groups=[['purchase','购买'],['distributor','代理'],['oem','OEM/ODM'],['support','技术支持']];
- const rows=groups.map(([key,label])=>[label,Number.isSafeInteger(distribution[key])?Math.max(0,distribution[key]):0]);
- const max=Math.max(1,...rows.map(([,count])=>count));
+ const rows=groups.map(([key,label])=>[key,label,Number.isSafeInteger(distribution[key])?Math.max(0,distribution[key]):0]);
+ const total=rows.reduce((sum,[,,n])=>sum+n,0),ring=element('div','','intent-ring'),center=element('div','','intent-ring-center');
+ let position=0;
+ const wedges=rows.filter(([,,n])=>n>0).map(([key,,n])=>{const begin=position;position+=n;return 'var(--intent-'+key+') '+(100*begin/total)+'% '+(100*position/total)+'%';});
+ if(wedges.length)ring.style.background='conic-gradient('+wedges.join(',')+')';
+ ring.setAttribute('aria-hidden','true');
+ center.append(element('strong',total.toLocaleString('zh-CN')),element('small','四类合计'));ring.append(center);panel.append(ring);
  const chart=element('ul','','intent-chart');chart.setAttribute('role','list');
- for(const [label,count] of rows){
-  const item=element('li','','intent-chart-row');
-  const track=element('span','','intent-chart-track');track.setAttribute('aria-hidden','true');
-  const bar=element('span','','intent-chart-bar');bar.style.width=(100*count/max)+'%';track.append(bar);
-  item.append(element('span',label,'intent-chart-label'),track,element('strong',count.toLocaleString('zh-CN')+' 人','intent-chart-value'));chart.append(item);
+ for(const [key,label,count] of rows){
+  const item=element('li','','intent-chart-row'),dot=element('span','','intent-chart-dot intent-'+key);
+  dot.setAttribute('aria-hidden','true');item.append(dot,element('span',label,'intent-chart-label'),element('strong',count.toLocaleString('zh-CN')+' 人','intent-chart-value'));chart.append(item);
  }
- panel.append(chart);
- return panel;
+ panel.append(chart);return panel;
 }
 const messageState=s=>({sent:'已发送',pending:'待处理',handoff_wait:'等待人工回复',handoff_grouped:'已合并到提醒',cancelled:'已取消',retry_wait:'限流待重试',sending:'发送中',failed:'失败',uncertain:'结果未知',interrupted:'已中断',paused:'人工接管',disabled:'自动回复关闭',unmatched:'未匹配',peer_away_reply:'对方离线自动回复',cooldown:'重复消息',grouped:'连续来信合并',completed:'已完成',opted_out:'已退订',opted_in:'重新订阅',opted_out_hold:'已退订',expired:'超时',unsupported:'非文本消息',recognized:'已识别（未自动回复）',call_received:'来电已记录',history:'历史同步',device_sent:'其他设备发送',device_history:'其他设备历史'}[s]||s||'未知');
 function originLabel(c){return c.source==='ad'?'广告客户':c.source==='post'?'帖子来源':'来源未知';}

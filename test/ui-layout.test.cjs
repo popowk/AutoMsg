@@ -331,18 +331,31 @@ test('intent rule editor keeps shared matching ahead of localized reply controls
  assert.match(css,/\.rule-copy-toolbar\{grid-column:1\/-1;display:flex/);
 });
 
-test('overview replaces reception efficiency with four labeled customer-count bars',()=>{
+test('overview exposes intent periods, accessible counts and selectable trend days',()=>{
  const js=read('ui.js'),css=read('ui.css');
  const between=js.slice(js.indexOf('async function readStats('),js.indexOf('const messageState='));
- const code=between.slice(between.indexOf('function renderIntentDistribution('));
- const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},append(...items){this.children.push(...items);},setAttribute(){}});
- const render=new Function('element',code+';return renderIntentDistribution;')(element);
+ const code=between.slice(between.indexOf('function renderInboundTrend('));
+ const element=(tag,text='',cls='')=>({tag,text,cls,children:[],style:{},attrs:{},events:{},append(...items){this.children.push(...items);},setAttribute(k,v){this.attrs[k]=v;},addEventListener(k,fn){this.events[k]=fn;}});
+ const document={createElementNS:(_ns,tag)=>element(tag)};
+ const periods={all:'全部时间',today:'今日','7d':'最近 7 天','30d':'最近 30 天'};
+ const {render,trend}=new Function('element','action','overviewIntentPeriods','document',code+';return {render:renderIntentDistribution,trend:renderInboundTrend};')(element,fn=>fn,periods,document);
  assert.doesNotMatch(between,/接待效率|avgManualMs/);
- assert.match(css,/\.intent-chart-row\{display:grid/);
+ assert.match(css,/prefers-reduced-motion:no-preference/);
  assert.match(render(null).children[1].text,/选择账号/);
- const labelsAndBars=panel=>panel.children[1].children.map(row=>[row.children[0].text,row.children[1].children[0].style.width,row.children[2].text]);
- assert.deepEqual(labelsAndBars(render({purchase:4,distributor:2,oem:0,support:1})),[['购买','100%','4 人'],['代理','50%','2 人'],['OEM/ODM','0%','0 人'],['技术支持','25%','1 人']]);
- assert.ok(labelsAndBars(render({})).every(([,width,count])=>width==='0%'&&count==='0 人'));
+ const panel=render({purchase:4,distributor:2,oem:0,support:1},'7d'),[heading,ring,legend]=panel.children;
+ assert.equal(heading.children[1].value,'7d');
+ assert.deepEqual(heading.children[1].children.map(x=>x.value),['all','today','7d','30d']);
+ assert.match(ring.style.background,/conic-gradient/);assert.equal(ring.children[0].children[0].text,'7');
+ assert.deepEqual(legend.children.map(row=>[row.children[1].text,row.children[2].text]),[['购买','4 人'],['代理','2 人'],['OEM/ODM','0 人'],['技术支持','1 人']]);
+ assert.equal(render({}).children[1].style.background,undefined);
+ const graph=trend([{date:'2026-12-16',messages:18},{date:'2026-12-17',messages:7}]);
+ const detail=graph.children[0].children[1],hover=graph.children[2].children[1].children[0];
+ hover.events.pointerenter();
+ assert.match(detail.textContent,/2026-12-16.*18 条/);
+ const second=graph.children[3].children[1].children[0];
+ second.events.focus();
+ assert.match(detail.textContent,/2026-12-17.*7 条/);
+ second.events.blur();assert.equal(detail.textContent,'');
 });
 
 

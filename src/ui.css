@@ -336,12 +336,10 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .rule-copy .toggle{min-height:32px}
 @media(max-width:430px){.rule-copy-toolbar label{flex-wrap:wrap}.rule-copy-toolbar label select{flex:1}}
 
-/* One series, visible values and zero-length bars for empty categories. */
+/* Dashboard layout; intent values stay visible independently of the ring. */
 .intent-distribution{border-top:1px solid var(--border);padding-top:14px;margin-top:14px}
 .intent-chart{list-style:none;padding:0;margin:0 0 8px;display:grid;gap:8px}
 .intent-chart-row{display:grid;grid-template-columns:5.8em minmax(0,1fr) minmax(4.5em,max-content);gap:8px;align-items:center;line-height:1.4}
-.intent-chart-track{display:block;background:var(--selected);border-radius:6px;height:9px;min-width:0;overflow:hidden}
-.intent-chart-bar{display:block;background:var(--accent);height:100%;border-radius:inherit}
 .intent-chart-value{text-align:right;font-variant-numeric:tabular-nums}
 
 .overview-kpis,.overview-charts{display:grid;gap:10px;margin:10px 0 14px}
@@ -358,7 +356,6 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 .overview-trend-day small{font-size:10px;white-space:nowrap}
 .overview-trend-plot{display:block;width:100%;height:88px}
 .overview-trend-baseline{stroke:var(--border);stroke-width:1;vector-effect:non-scaling-stroke}
-.overview-trend-area{fill:var(--accent);fill-opacity:.12}
 .overview-trend-line{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .overview-period-heading{margin-top:16px}
 .overview-runtime{margin-top:12px;padding:10px 12px}
@@ -395,3 +392,42 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 #notification-form .settings-actions{gap:6px}
 #notification-form #notify-secondary-status{margin:0}
 @container(max-width:420px){.notify-group{padding:7px}.notify-pair.notify-endpoint,.notify-signing{grid-template-columns:minmax(0,1fr)}}
+
+/* Overview motion is deliberately short and opt-in to system motion preference. */
+.overview-charts{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}
+.overview-charts>section{padding:clamp(12px,1.4vw,20px);background:var(--surface)}
+.overview-chart-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:32px;flex-wrap:wrap}
+.overview-chart-heading h3{margin:0}
+.overview-intent-period{max-width:100%;width:auto;padding:4px 9px}
+.overview-trend-total{display:block;font-size:clamp(23px,3vw,37px);margin:4px 0 12px;font-variant-numeric:tabular-nums}
+.overview-trend-detail{font-size:12px;color:var(--text);font-variant-numeric:tabular-nums}
+.overview-trend-detail:not(:empty){padding:4px 8px;border-radius:6px;background:var(--selected)}
+.overview-trend-stage{position:relative}
+.overview-trend-plot{height:124px}
+.overview-trend-targets{position:absolute;inset:0;display:grid}
+.overview-trend-guide{stroke:var(--accent);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.overview-trend-marker{fill:var(--surface);stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.overview-trend-list{margin-top:5px}
+.overview-trend-chip{display:grid;gap:2px;min-width:0;width:100%;padding:4px 0;border:1px solid transparent;background:transparent;color:var(--text);text-align:center}
+.overview-trend-chip:is(:hover,:focus-visible){background:var(--selected);border-color:var(--border)}
+.intent-distribution{--intent-purchase:#1EA578;--intent-distributor:#428AE6;--intent-oem:#8660DE;--intent-support:#D59523}
+.intent-ring{position:relative;display:grid;place-items:center;width:min(142px,65%);aspect-ratio:1;margin:8px auto 12px;border-radius:50%;background:var(--border)}
+.intent-ring-center{position:absolute;inset:13%;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:50%;background:var(--surface);font-variant-numeric:tabular-nums}
+.intent-ring-center strong{font-size:clamp(17px,2.6vw,31px);line-height:1.1}
+.intent-ring-center small{color:var(--muted);font-size:11px}
+.intent-chart{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
+.intent-chart-row{grid-template-columns:7px minmax(0,1fr) auto;gap:5px}
+.intent-chart-label,.intent-chart-value{font-size:12px;overflow-wrap:anywhere}
+.intent-chart-dot{display:block;width:7px;height:7px;border-radius:50%}
+.intent-purchase{background:var(--intent-purchase)}.intent-distributor{background:var(--intent-distributor)}.intent-oem{background:var(--intent-oem)}.intent-support{background:var(--intent-support)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) [data-panel=overview] .overview-charts{--surface:#122026;--border:#2c3e45;--accent:#65EAC2;--selected:#1C3B35}:root:not([data-theme=light]) .intent-distribution{--intent-purchase:#63E6BB;--intent-distributor:#68A9FF;--intent-oem:#B49BFF;--intent-support:#E9BE70}}
+:root[data-theme=dark] [data-panel=overview] .overview-charts{--surface:#122026;--border:#2c3e45;--accent:#65EAC2;--selected:#1C3B35}
+:root[data-theme=dark] .intent-distribution{--intent-purchase:#63E6BB;--intent-distributor:#68A9FF;--intent-oem:#B49BFF;--intent-support:#E9BE70}
+@media(min-width:1051px) and (max-width:1280px){.intent-chart{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1050px){.overview-charts{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:no-preference){
+ .overview-trend-line{animation:overview-draw 420ms ease-out both}
+ .intent-ring{animation:overview-ring 300ms ease-out both}
+ @keyframes overview-draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+ @keyframes overview-ring{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+}
