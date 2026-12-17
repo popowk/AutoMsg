@@ -98,6 +98,10 @@ function isAcknowledgement(message){
 }
 // Only exact, standalone acknowledgments are quiet. Questions and substantive
 // words following an acknowledgment must still reach the normal notification path.
+function isPeerAwayReply(message){
+ const value=norm(message).replace(/[’]/g,"'").replace(/\s+/gu,' ').replace(/[.!。！]+$/u,'');
+ return /^thank you for your message[.!] ?(?:we're|we are) unavailable right now,? but will respond as soon as possible$/u.test(value);
+}
 function isQuietAcknowledgement(message){
  const input=norm(message).replace(/[’]/g,"'").replace(/\s+/gu,' ');
  if(!input||input.length>100||/[?؟]/u.test(input))return false;
@@ -437,4 +441,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
