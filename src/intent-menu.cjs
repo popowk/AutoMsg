@@ -139,10 +139,10 @@ function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
  const reply=[candidates?words.clarify:retry?words.invalid:words.welcome,list,words.prompt].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
-const adCopy={"en":["Are you looking to buy products or become our distributor?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
+const adCopy={"en":["Which option best describes your needs?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
 function adGuide(rules,clock,account,lang,draft){
  const words=lang==='en'&&rules.every(r=>r.receptionMode==='quick')?[adCopy.en[0],'Purchase','Become distributor/dealer']:(adCopy[lang]||adCopy.en),items=rules.map((rule,i)=>({id:rule.id,label:words[i+1]}));
- const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label)].join('\n');
+ const reply=[words[0],...items.map((item,i)=>(i+1)+'. '+item.label),(copy[lang]||copy.en)[3]].join('\n');
  return {rule:{intent:'广告销售接待'},match:{intent:'广告销售接待',reply},reason:{kind:'ad_choice'},plan:{reply,mediaId:'',state:{menu:items,adChoice:true,account,lang,expires:clock+30*60000,...(draft?{purchaseDraft:draft}:{})},fields:[],done:false,handoff:false,menu:true}};
 }
 // Explicit requests for our contact address only; never interpret a
@@ -312,10 +312,25 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(decision.match){const rule=matcher.find(decision.match.id);const draft=valid&&state.adChoice&&state.menu[0]?.id===rule.id&&sales.length===2&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input);return choose(rule,{kind:'match',evidence:decision.evidence},draft?state.purchaseDraft:prefillInput||message);}
   const entry=valid&&state.adChoice&&(/^\d{1,2}$/.test(input)?state.menu[Number(input)-1]:state.menu.find(x=>norm(x.label)===input));
   if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},state.menu[0].id===rule.id&&sales.length===2?state.purchaseDraft||'':'');}
+  // In an ad sales conversation this short answer states a use case, not a
+  // distributor application. Restrict the fallback to the configured purchase
+  // choice and honor explicit matches, conflicts and purchase exclusions.
+  const projectUse=/^(?:for (?:an? |our |the |my )?project contracts?|用于项目合同|项目合同|工程项目)[.!。！]*$/iu.test(input);
+  if(projectUse&&!decision.candidates.length&&purchaseRule&&sales[0]?.id===purchaseRule.id&&
+    (!valid||!state.adChoice||state.menu.some(item=>item.id===purchaseRule.id))){
+   return choose(purchaseRule,{kind:'ad_project'},prefillInput||message);
+  }
+  if(valid&&state.adChoice){
+   // The menu has already been delivered. A vague answer or invalid option
+   // does not choose a role and must not generate another copy of the menu.
+   const rule={intent:'广告销售接待'};
+   const next=splitProductQuantity(message)?{...state,purchaseDraft:message}:state;
+   return {rule,match:{intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state:next,fields:[],done:false,handoff:false,menu:true},reason:{kind:'ad_wait'}};
+  }
   if(!sales.length)return null;
   if(decision.candidates.length&&decision.candidates.some(rule=>!sales.some(r=>r.id===rule.id)))return null;
   if(sales.length===1)return choose(sales[0],{kind:'ad_sales'},prefillInput||message);
-  return adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:valid&&state.adChoice?state.purchaseDraft:'');
+  return adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:'');
  }
  if(waiting){
   const n=/^\d{1,2}$/.test(input)?Number(input):null;
