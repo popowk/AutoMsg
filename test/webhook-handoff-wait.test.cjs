@@ -156,3 +156,39 @@ test('same customer does not share a window between accounts, destinations, or t
   assert.equal(a.sent.at(-1).data.handoff_wait_minutes,2);
  }finally{a.s.close();b.s.close();}
 });
+
+test('combined reminder keeps each message and its own translation in all formats',async()=>{
+ let clock=baseline;
+ const notices=[],translations={'Thanks, please send the quote':'好的，请发送报价','Please connect me with sales':'请帮我联系销售','We need 2MP and 4MP cameras':'我们需要 200 万和 400 万像素的摄像机'};
+ const cfg={enabled:true,region:'eastasia',key:'fixture-key',enabledAt:baseline-1};
+ const s=createReception({file:':memory:',now:()=>clock,
+  getSettings:()=>({kind:'native',enabled:false}),getRules:()=>[],getTranslation:()=>cfg,
+  getNotification:()=>({enabled:true,url:primary,format:'json',handoffReminder:true,handoffMinutes:5}),
+  translationFetchImpl:async(_url,opts)=>Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:translations[JSON.parse(opts.body)[0].Text]}]}]),
+  fetchImpl:async(_url,opts)=>{notices.push(JSON.parse(opts.body));return {ok:true};}
+ });
+ const msg=(id,text)=>({id,from:phone,name:'Fixture',text,timestamp:clock});
+ try{
+  s.enqueue([msg('initial','Please connect me with sales')]);for(let i=0;i<12;i++)await tick();
+  s.pause(phone,true);clock+=1000;
+  s.enqueue(Object.keys(translations).map((text,i)=>msg('part-'+i,text)));
+  for(let i=0;i<12;i++)await tick();
+  assert.equal(notices.length,1);
+  clock+=300000;s.recover();
+  for(let i=0;i<50&&notices.length<2;i++)await tick();
+  assert.equal(notices.length,2);
+  const data=notices[1];
+  assert.equal(data.handoff_wait_minutes,5);
+  assert.equal(data.translation,'好的，请发送报价');
+  assert.deepEqual(data.handoff_messages.map(row=>[row.message_id,row.message,row.translation,row.translation_status]),
+   Object.entries(translations).map(([original,translation],i)=>['part-'+i,original,translation,'translated']));
+ }finally{s.close();}
+
+ const source={id:'one',body:'Okay, understood',translation:'好的，明白了',translation_state:'translated',handoffMinutes:5,handoffCount:4,
+  handoffRecords:[{id:'two',body:'Please connect me with sales',translation:'请帮我联系销售',translation_state:'translated'},
+   {id:'three',body:'Another inquiry',translation_state:'pending'},{id:'four',body:'Next inquiry',translation_state:'failed'}]};
+ for(const text of [payload(source,'dingtalk').text.content,payload(source,'feishu').content.text]){
+  assert.match(text,/1．Okay, understood\n中文译文：好的，明白了\n2．Please connect me with sales\n中文译文：请帮我联系销售\n3．Another inquiry\n中文译文：正在处理，请在客户端查看\n4．Next inquiry\n中文译文：翻译失败，请查看原文$/);
+  assert.equal((text.match(/好的，明白了/g)||[]).length,1);
+ }
+});

@@ -333,7 +333,13 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const target=notificationTarget(settings);
         if(m.notification_target&&m.notification_target!==target){mark('failed','Webhook 配置已变更，未重试');continue;}
         if(!handoffStillUnanswered(m,settings)){mark('cancelled');continue;}
-        if(getTranslation()?.enabled&&m.body){await waitForNotificationTranslation(m.id,deadline);if(closed||isDraining())break;const latest=notificationSettings(slot);if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;}
+        const readHandoffRecords=()=>m.notification_handoff_at?statement(db,"SELECT m.id,substr(m.body,1,1200) AS body,m.received,substr(m.translation,1,1200) AS translation,m.translation_language,m.translation_state,CASE WHEN json_valid(m.attachment) THEN json_object('kind',json_extract(m.attachment,'$.kind'),'mime',json_extract(m.attachment,'$.mime'),'caption',substr(json_extract(m.attachment,'$.caption'),1,1200)) ELSE '' END AS attachment FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE n.handoff_batch<>'' AND n.handoff_batch=? AND m.phone=? AND n.handoff_at=? AND n.target=? ORDER BY m.ingested_at,m.rowid LIMIT 12").all(m.id,m.phone,m.notification_handoff_at,target):[];
+        if(getTranslation()?.enabled){
+          const ids=[...(m.body?[m.id]:[]),...readHandoffRecords().filter(row=>row.body).map(row=>row.id)];
+          if(ids.length)await Promise.all(ids.map(id=>waitForNotificationTranslation(id,deadline)));
+          if(closed||isDraining())break;
+          const current=notificationSettings(slot);if(!current?.enabled||!current.url||notificationTarget(current)!==target)continue;
+        }
         if(getSettings()?.kind==='native'&&lid(m.phone)&&!digits(m.phone_number)){if(slot==='primary')await waitIdentity(m.phone,identityDeadline-performance.now());else await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.ceil(identityDeadline-performance.now()))));}
         if(closed||isDraining())break;
         const latest=notificationSettings(slot);if(!latest?.enabled||!latest.url||notificationTarget(latest)!==target)continue;
@@ -341,7 +347,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const identity=statement(db,'SELECT name,phone_number,referral AS customer_referral FROM contacts WHERE phone=?').get(m.phone)||{};
         const translated=statement(db,'SELECT translation,translation_language,translation_state FROM messages WHERE id=?').get(m.id)||{};
         const grouped=m.notification_handoff_at?statement(db,"SELECT COUNT(*) AS count FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE n.handoff_batch<>'' AND n.handoff_batch=? AND m.phone=? AND n.handoff_at=? AND n.target=?").get(m.id,m.phone,m.notification_handoff_at,target).count:0;
-        const handoffRecords=grouped?statement(db,"SELECT m.id,substr(m.body,1,1200) AS body,m.received,CASE WHEN json_valid(m.attachment) THEN json_object('kind',json_extract(m.attachment,'$.kind'),'mime',json_extract(m.attachment,'$.mime'),'caption',substr(json_extract(m.attachment,'$.caption'),1,1200)) ELSE '' END AS attachment FROM "+table+" n JOIN messages m ON m.id=n.message_id WHERE n.handoff_batch<>'' AND n.handoff_batch=? AND m.phone=? AND n.handoff_at=? AND n.target=? ORDER BY m.ingested_at,m.rowid LIMIT 12").all(m.id,m.phone,m.notification_handoff_at,target):[];
+        const handoffRecords=readHandoffRecords();
         statement(db,'UPDATE '+table+' SET target=? WHERE message_id=?').run(target,m.id);mark('sending');const started=performance.now(),timing={ingestedAt:m.ingested_at,dispatchAt:now(),slot};
         try{await sendNotification(latest,{...m,...identity,...translated,account,accountName:getAccountName(),handoffMinutes:m.notification_handoff_minutes,handoffRecords,handoffCount:grouped+1,chatUrl:latest.loginLink?issueNotificationLink(m.phone,slot):'',chatLinkMinutes:linkMinutes(latest.loginLinkMinutes)},fetchImpl);mark('sent');utilities.task(m.id,'webhook',started,'sent','',timing);}
         catch(e){

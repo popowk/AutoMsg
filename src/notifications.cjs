@@ -58,6 +58,11 @@ function beijingTimestamp(value){
  if(!Number.isSafeInteger(value)||value<=0||value>8640000000000000-8*3600000)return null;
  return new Date(value+8*3600000).toISOString().replace('Z','+08:00');
 }
+function translationLines(row){
+ return row.translation?['中文译文：'+row.translation]
+   :row.translation_status==='failed'?['中文译文：翻译失败，请查看原文']
+   :['pending','manual_pending'].includes(row.translation_status)?['中文译文：正在处理，请在客户端查看']:[];
+}
 const accountStates={LOGGED_OUT:'登录已失效',AUTH_REQUIRED:'需要重新登录',AUTH_SAVE_FAILED:'登录凭据保存失败',CONNECTION_REPLACED:'连接被其他会话替换',ACCESS_DENIED:'访问被拒绝',SCAN_QR_CODE:'等待重新扫码',FAILED:'连接失败',RECONNECTING:'持续断线 / 重连中',STARTING:'持续启动未连接',STOPPED:'账号意外停止',unavailable:'网关不可用',cloud_auth:'API 凭据或权限异常',cloud_unavailable:'API 连接异常',WORKING:'已恢复连接'};
 function accountPayload(message,format){
  const recovered=message.event==='whatsapp.account.recovered',state=accountStates[message.state]||'账号异常';
@@ -76,7 +81,9 @@ function payload(message,format){
   data.handoff_messages=[message,...message.handoffRecords].map((row,index)=>({
    message_id:row.id,message_type:index?messageType(row):kind,
    message:truncateUtf8(captionText(row.body,row.attachment),index?700:1800),
-   received_at:beijingTimestamp(row.received)
+   received_at:beijingTimestamp(row.received),
+   ...(row.translation?{translation:truncateUtf8(String(row.translation),550),translation_language:'zh-Hans',source_language:String(row.translation_language||'')}:{}),
+   ...(row.translation_state?{translation_status:row.translation_state}:{})
   }));
  }
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
@@ -87,15 +94,15 @@ function payload(message,format){
  const title=message.test?'通知测试':(kind==='voice_call'||kind==='video_call')?'WhatsApp 来电':data.handoff_unanswered?'人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'WhatsApp 新消息';
  const groupedText=data.handoff_messages&&[
   '合并 '+data.handoff_message_count+' 条来信：',
-  ...data.handoff_messages.map((row,i)=>(i+1)+'．'+(row.message_type==='text'?'':'['+typeLabel[row.message_type]+'] ')+(row.message||'非文本消息')),
+  ...data.handoff_messages.flatMap((row,i)=>[(i+1)+'．'+(row.message_type==='text'?'':'['+typeLabel[row.message_type]+'] ')+(row.message||'非文本消息'),...translationLines(row)]),
   ...(data.handoff_message_count>data.handoff_messages.length?['其余 '+(data.handoff_message_count-data.handoff_messages.length)+' 条请在会话中查看。']:[])
  ].join('\n');
- const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),groupedText||'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(data.translation?['中文译文：'+data.translation]:data.translation_status==='failed'?['中文译文：翻译失败，请查看原文']:data.translation_status==='pending'?['中文译文：正在处理，请在客户端查看']:[])].join('\n');
+ const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),groupedText||'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(!groupedText?translationLines(data):[])].join('\n');
  if(format==='dingtalk'){
   const link=chatLinkText;
   let content=text;
   if(Buffer.byteLength(content,'utf8')>19000-Buffer.byteLength(link,'utf8')){
-   const suffix=data.translation?'\n中文译文：'+data.translation:'';
+   const suffix=!groupedText&&data.translation?'\n中文译文：'+data.translation:'';
    const prefix=suffix&&content.endsWith(suffix)?content.slice(0,-suffix.length):content;
    if(suffix){
     const prefixBudget=Math.min(Buffer.byteLength(prefix,'utf8'),Math.max(4000,19000-Buffer.byteLength(link,'utf8')-Buffer.byteLength(suffix,'utf8')));
