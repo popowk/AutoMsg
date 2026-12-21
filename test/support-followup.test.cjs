@@ -24,3 +24,8 @@ test('simulation previews this one exception and leaves all other manual message
  const repeated=simulate(rules,['warranty','He is not answering me','He is not answering me']);
  assert.equal(repeated[2].state,'cooldown');assert.equal(repeated[2].reply,'');
 });
+
+test('long support reports need technician context and must not answer mixed or resolved requests',()=>{
+ for(const text of ["He didn't respond to me","The technician didn't reply to me.","I contacted your technical support.\nThey have not answered yet.","I have not received a response from your technician."])assert.equal(supportFollowup(text,paused)?.language,'en',text);
+ for(const text of ["My camera didn't respond to me.","I called my dealer but he didn't respond to me.","The technician didn't reply. I need a quote.","He didn't respond to me. I need 50 cameras.","The technician didn't respond, but he replied now.","The technician responded to me."])assert.equal(supportFollowup(text,paused),null,text);
+});

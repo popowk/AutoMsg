@@ -320,3 +320,18 @@ test('a configured Support follow-up sends once even under manual takeover witho
   assert.equal(calls.length,2);
  }finally{s.close();}
 });
+
+test('next-day password complaint sends the time-zone follow-up once without releasing handoff',async()=>{
+ let clock=1800000000000;const phone='123456789',calls=[];
+ const rules=[{id:'support',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',handoff:true,keywords:['password'],reply:'Technical support number'}];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const send=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<60&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());return s.conversation(phone).inbound.find(m=>m.id===id);};
+ try{
+  await send('first','Hello, I have forgotten my recorder password. Can you help?');
+  clock+=18*3600000;
+  const next=await send('second',"Yesterday I asked for help resetting a password on our demo recorder. You shared the technician's number, but he didn't respond to me. Could someone please help us change the password?");
+  assert.equal(next.state,'sent');assert.equal(JSON.parse(next.decision_trace).kind,'support_no_reply');
+  assert.match(calls[1],/Due to the time difference/);assert.equal(s.conversation(phone).customer.paused,1);
+  clock+=60000;assert.equal((await send('again','He is not answering me')).state,'cooldown');assert.equal(calls.length,2);
+ }finally{s.close();}
+});

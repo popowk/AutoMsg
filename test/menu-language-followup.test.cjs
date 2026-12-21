@@ -213,3 +213,17 @@ test('language switch requests cover all supported reply locales without swallow
  assert.equal(requestedLanguage('Hello\nPlease reply in Bangla'),'bn');
  assert.equal(requestedLanguage('Reply in Bangla\nPlease send a quote'),'');
 });
+
+test('ambiguous Helo opens an English ad menu and English dealer requests correct stale Malay',()=>{
+ const {language,requestedLanguage}=require('../src/intent-menu.cjs');
+ const {quickSalesReply}=require('../src/sales-templates.js');
+ const pdf='01234567-89ab-cdef-0123-456789abcdef';
+ const m=compileRules(validateRules(['Purchase','Distributor'].map((intent,i)=>({id:'sales'+i,intent,priority:20-i,mode:'contains',keywords:[i?'distributor':'buy'],receptionMode:'quick',reply:'Sales',completion:quickSalesReply('en',true),completionMediaId:pdf,locales:{ms:{completion:'Malay reply'}},handoff:true}))));
+ const start=routeIntent(m,'Helo',{first:true,advertisement:true,clock,account});
+ assert.equal(start.plan.state.lang,'en');assert.match(start.plan.reply,/distributor/i);
+ const next=routeIntent(m,'I like to be your distributor in my area',{clock,account,previousLanguage:'ms',state:{...start.plan.state,lang:'ms'}});
+ assert.equal(next.rule.intent,'Distributor');assert.equal(next.plan.reply,quickSalesReply('en',true));assert.equal(next.plan.mediaId,pdf);
+ assert.equal(language('Helo','ms'),'ms');assert.equal(language('Helo, saya mahu menjadi pengedar','en'),'ms');
+ assert.equal(requestedLanguage('Please can you use English to chatting with me please?'),'en');
+ assert.equal(language('I installed CCTV cameras for a shop','ms'),'en');
+});

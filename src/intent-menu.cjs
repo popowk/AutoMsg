@@ -33,8 +33,9 @@ function requestedLanguage(message){
  if(!lines.length||lines.slice(0,-1).some(x=>!isGreeting(x)&&!isAcknowledgement(x)))return '';
  const input=lines.at(-1).replace(/[.!?。！？،؟।]+$/u,'').trim();
  if(input.length>120)return '';
+ const chatRequest=input.replace(/^please[ ,]+(?=(?:can|could|would) (?:you|we) )/u,'').replace(/ (?:to|for) (?:chat(?:ting)?|talk(?:ing)?|speak(?:ing)?) with me(?=,? please$|$)/u,'').replace(/, please$/u,' please');
  for(const [lang,names] of Object.entries(languageNames)){
-  if(new RegExp('^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:to me )?(?:in )?|use )|in )?(?:'+names+')(?: please)?$','u').test(input))return lang;
+  if(new RegExp('^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:to me )?(?:in )?|use )|in )?(?:'+names+')(?: please)?$','u').test(chatRequest))return lang;
  }
  if(/^(?:ভাই[,، ]+)?(?:দয়া করে |দয়া করে )?বাংলা(?:য়|য়|তে)? (?:বলুন|বলেন|বলো|লিখুন|লিখেন|কথা বলুন|উত্তর দিন|কথা বলেন)$/u.test(input))return 'bn';
  if(/^(?:please )?(?:b(?:hai|haiya)[, ]+)?bangla(?: te| e)? (?:bolen|bolun|bolo)$/u.test(input))return 'bn';
@@ -58,7 +59,7 @@ function language(message,previous){
  if(requested)return requested;
  // A short English greeting or acknowledgement does not reset a switched
  // conversation; an actual English request (or explicit language choice) can.
- if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||/^(?:hi|hello|hey)[.!?\s]*$/u.test(input)))return previous;
+ if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||/^(?:hi|hello|helo|hey)[.!?\s]*$/u.test(input)))return previous;
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  if(/\p{Script=Bengali}/u.test(input))return 'bn';
@@ -67,12 +68,14 @@ function language(message,previous){
  // Malay and Indonesian share many words; prefer distinctive cues and
  // retain the prior language on ambiguous shared vocabulary.
  if(/(?:^|[^\p{L}])(?:xin chào|cảm ơn|bao nhiêu|báo giá|hỗ trợ kỹ thuật|bảo hành|không cần|không hoạt động|đặt hàng|mua hàng|danh mục(?: sản phẩm)?|đại lý|nhà phân phối|tài liệu kỹ thuật|bảng thông số|tờ rơi sản phẩm|đặt lại|mật khẩu|hủy liên kết|huỷ liên kết)(?=$|[^\p{L}])/u.test(input))return 'vi';
- if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|helo|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej|kata laluan|set semula|nyahpaut|nak beli|helaian data|spesifikasi teknikal)(?=$|[^\p{L}])/u.test(input))return 'ms';
+ if(/(?:^|[^\p{L}])(?:selamat pagi|selamat petang|sebut harga|sokongan teknikal|penghantaran|pengedar|boleh|mahu|mesej|kata laluan|set semula|nyahpaut|nak beli|helaian data|spesifikasi teknikal)(?=$|[^\p{L}])/u.test(input))return 'ms';
  if(/(?:^|[^\p{L}])(?:selamat siang|selamat sore|penawaran harga|dukungan teknis|ongkos kirim|pengiriman|garansi|silakan|butuh|mau|pesan suara|kata sandi|atur ulang|pengaturan ulang|putuskan tautan|ingin membeli|pembelian|lembar data|spesifikasi teknis|distribusi)(?=$|[^\p{L}])/u.test(input))return 'id';
  if(/(?:^|[^\p{L}])(?:harga|katalog|terima kasih|halo|beli|membeli|brosur)(?=$|[^\p{L}])/u.test(input))return ['ms','id'].includes(previous)?previous:'id';
  if(/(?:^|[^\p{L}])(?:olá|obrigad[oa]|bom dia|boa tarde|gostaria|preciso de|cotação|preço|quanto custa|não quero|suporte técnico|senha|resetar|redefinir|não funciona|garantia|catálogo de produtos|folheto|distribuição|revendedor)(?=$|[^\p{L}])/u.test(input))return 'pt';
  if(/(?:^|[^\p{L}])(?:bonjour|bonsoir|merci|je voudrais|s'il vous plaît|devis|combien ça coûte|frais de livraison|assistance technique|mot de passe|réinitialiser|reinitialiser|désassocier|desassocier|dissocier|ne fonctionne pas|achat|acheter|revendeur|distributeur|catalogue (?:de )?produits|brochure produit|fiche technique|prix)(?=$|[^\p{L}])/u.test(input))return 'fr';
  if(/(?:^|[^\p{L}])(?:hola|buenos días|buenas tardes|gracias|quisiera|necesito|cotización|precio|soporte técnico|contraseña|contrasena|restablecer|reiniciar|no funciona|garantía|precios|folleto|distribución)(?=$|[^\p{L}])/u.test(input))return 'es';
+ // Recover from a prior language guess when the customer writes a full English sentence.
+ if(/\b(?:i (?:like to|am looking for|am interested in|work (?:as|with)|installed|also repair|don['’]t understand)|i['’]d like to|(?:be|become) your (?:dealer|distributor|partner))\b/u.test(input))return 'en';
  if(/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?:[.!?\s]|$)/u.test(input)||/(?:^|[^\p{L}])(?:i (?:need|want|would like)|how much|please (?:send|quote|help|provide)|thank you|can you|could you|not working)(?=$|[^\p{L}])/u.test(input))return 'en';
  // Shared short words cannot uniquely identify the language. Keep the
  // customer's established language when compatible, otherwise use a stable fallback.
