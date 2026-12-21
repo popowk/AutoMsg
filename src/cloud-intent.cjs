@@ -12,6 +12,18 @@ const SAMPLES={
  oem:["Can you manufacture CCTV products under our own brand and packaging?","我们想定制自己的品牌标识和包装","¿Pueden fabricar cámaras con nuestra propia marca?","Pouvez-vous fabriquer des caméras sous notre propre marque ?","আমাদের নিজস্ব ব্র্যান্ডে ক্যামেরা তৈরি করা যাবে কি?","हाम्रो आफ्नै ब्रान्डमा क्यामेरा बनाउन मिल्छ?","Boleh buat kamera dengan jenama kami sendiri?","Bisakah memproduksi kamera dengan merek kami sendiri?","Có thể sản xuất camera mang thương hiệu riêng của chúng tôi không?","Podem fabricar câmeras com nossa própria marca?","هل يمكن تصنيع كاميرات بعلامتنا التجارية الخاصة؟","क्या आप हमारे ब्रांड के नाम से कैमरे बना सकते हैं?","کیا آپ ہمارے اپنے برانڈ کے نام سے کیمرے بنا سکتے ہیں؟"]
 };
 SAMPLES.support=['I forgot the administrator password for my recorder','忘记录像机密码，需要找回','Olvidé la contraseña del grabador','Mon enregistreur redémarre et ne sauvegarde plus les vidéos','আমি রেকর্ডারের পাসওয়ার্ড ভুলে গেছি','मैले रेकर्डरको पासवर्ड बिर्सें','Saya terlupa kata laluan perakam','Perekam saya terus restart dan rekaman tidak tersimpan','Tôi quên mật khẩu đầu ghi','Meu gravador reinicia e não salva as gravações','نسيت كلمة مرور جهاز التسجيل','मैं रिकॉर्डर का पासवर्ड भूल गया','میں ریکارڈر کا پاس ورڈ بھول گیا'];
+// Paired examples distinguish pre-sale requirements from faults. Keep
+// every class balanced since each class is scored by its nearest sample.
+const examples={
+ purchase:['请推荐符合项目要求的摄像机，提供报价、样品价格、交期、质保和售后服务条款。','Please quote cameras with configurable admin passwords and FTP upload. Include warranty, technical support terms and lead time.'],
+ support:['之前买的设备无法登录，忘记管理员密码了，请帮我恢复。','My installed cameras stopped working. I need technical support and a warranty repair.'],
+ technical:['摄像机是否支持网页设置密码、定时抓拍和上传图片？','Can I configure scheduled snapshots and motion detection on the camera?'],
+ distributor:['我们是当地安防经销商，想申请成为你们的代理，请提供合作政策。','I would like to distribute your products. What are your dealer requirements and pricing?'],
+ oem:['想用我们的品牌和包装批量生产摄像机，请报贴牌费用。','Please quote OEM manufacturing with our logo, branded firmware and custom packaging.'],
+ catalog:['请发一份完整的产品目录和规格书供选型。','Please send the latest product catalogue with model specifications.'],
+ human:['请帮忙联系销售人员核实订单付款和发货进度。','Please put me in touch with a person about billing and delivery of my order.']
+};
+for(const [label,samples] of Object.entries(examples))SAMPLES[label].push(...samples);
 const entries=Object.entries(SAMPLES).flatMap(([intent,samples])=>samples.map(text=>({intent,text})));
 function validateIntent(input,previous={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('意向识别配置无效');
@@ -29,6 +41,7 @@ function redact(text){
  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email]')
  .replace(/https?:\/\/[^\s]+/gi,'[url]')
  .replace(/(?:\+|00)?\d(?:[\s().-]*\d){6,}/g,'[number]')
+ .replace(/((?:管理员密码|密码|密钥|序列号|账号|\b(?:password|passcode|api key|serial number))\s*[:=]\s*)[^\s,，;；。]+/gi,'$1[redacted]')
  .replace(/(?:^|\n)(\s*(?:serial(?: number)?|cloudsee id|username|error code|password|passcode|api key)\s*[:：])\s*[^\n]+/gi,'$1 [redacted]');
  const chars=Array.from(clean);
  return chars.length<=1800?clean:chars.slice(0,1200).join('')+'\n…\n'+chars.slice(-597).join('');
@@ -68,11 +81,26 @@ async function references(key,fetchImpl,recordUsage,deadline){
  const request={fetchImpl,key,promise:null};request.promise=(async()=>{const vectors=[];for(let i=0;i<entries.length;i+=16)vectors.push(...await embed(key,entries.slice(i,i+16).map(x=>x.text),fetchImpl,recordUsage,deadline));cached={fetchImpl,vectors};return vectors;})().finally(()=>{if(loading===request)loading=null;});loading=request;return request.promise;
 }
 let active=0;
-async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard}={}){
+// A lengthy specification can drown out the request. Embed an optional
+// excerpt in the same batch, using only clauses from the redacted input.
+function reviewInputs(clean){
+ const clauses=clean.split(/[\n。！？；;!?]+|\.\s+/u).map(x=>x.trim()).filter(Boolean);
+ const requests=clauses.filter(x=>/请|希望|想要|询价|求助|能否|需要|\b(?:please|quote|rfq|need|want|could you|can you|would like|help)\b/iu.test(x));
+ if(!requests.length||requests.length===clauses.length)return [clean];
+ const excerpt=requests.join('\n');
+ return excerpt.length>=10&&excerpt.length<=600?[clean,excerpt]:[clean];
+}
+function classifyVectors(queries,reference){
+ const [full,excerpt]=queries.map(query=>rank(query,reference));
+ // A disagreement is not a reason to override the local rule.
+ if(full&&excerpt&&full.intent!==excerpt.intent)return null;
+ return full||excerpt||null;
+}
+async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard,mixed=false}={}){
  if(!settings?.enabled||!settings.key||active>=3||!allowed())return null;
  const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
  const deadline=Date.now()+12000,recordUsage=delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',settings,delta):cloudGuard?.recordUsage('intent',delta);
- const task=async()=>{const reference=await references(settings.key,fetchImpl,recordUsage,deadline);if(!allowed())return null;const [query]=await embed(settings.key,[clean],fetchImpl,recordUsage,deadline);return allowed()?rank(query,reference):null;};
+ const task=async()=>{const reference=await references(settings.key,fetchImpl,recordUsage,deadline);if(!allowed())return null;const queries=await embed(settings.key,mixed?reviewInputs(clean):[clean],fetchImpl,recordUsage,deadline);return allowed()?classifyVectors(queries,reference):null;};
  active++;try{return await (cloudGuard?cloudGuard.run('intent',settings,task):task());}catch{return null;}finally{active--;}
 }
 async function testIntent(settings,fetchImpl=globalThis.fetch,{cloudGuard}={}){

@@ -4,7 +4,7 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
-const {explicitRequestRole,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
+const {explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -188,6 +188,23 @@ function postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry='',ph
  const reply=clock>=state.expires?'':special&&['email','website','headquarters','support_contact','contact_details','special_followup','technical_parameters'].includes(special.kind)?special.reply:thanks?(templateLocaleCopy[lang]?.[5]||'Thank you. Our team will follow up.'):pendingReply(lang);
  return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true,postAttachment:true},reason:{kind:'post_attachment'}};
 }
+// The live queue and both previews must agree on which local decisions
+// are eligible for review. Callers separately enforce consent and state.
+function semanticMode(matcher,message,clock,reason,preferSemantic){
+ if(message.trim().length<5||isGreeting(message)||isAcknowledgement(message))return '';
+ if(preferSemantic&&reason?.kind==='explicit_request'&&reason.role==='support'){
+  return mixedSalesSupport(message)&&matcher.quickFor('purchase',message,clock)?'mixed':'';
+ }
+ if(reason&&!['directory','fallback','menu_wait','match','conflict'].includes(reason.kind))return '';
+ const decision=matcher.decide(message,clock);
+ if(!decision.match&&!decision.candidates.length)return !reason||['directory','fallback','menu_wait'].includes(reason.kind)?'unmatched':'';
+ if(!preferSemantic)return '';
+ const quick=rule=>rule?.receptionMode==='quick'&&rule.mode==='contains';
+ const eligible=reason?.kind==='match'&&quick(matcher.find(decision.match?.id))||
+  reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(quick);
+ if(!eligible)return '';
+ return mixedSalesSupport(message)?'mixed':'quick';
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
@@ -230,7 +247,13 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // Route explicit requests before secondary keywords such as warranty or
  // password configuration. A project quote already includes product detail.
  const role=explicitRequestRole(message),strong=role&&matcher.quickFor?.(role,message,clock);
- if(strong&&(!current||current.receptionMode==='quick'))return choose(strong,{kind:role==='purchase'?'project':'explicit_request',role},prefillInput||message);
+ if(strong&&(!current||current.receptionMode==='quick')){
+  if(preferSemantic&&role==='support'&&['purchase','support'].includes(semanticIntent)&&mixedSalesSupport(message)){
+   const reviewed=matcher.quickFor(semanticIntent,message,clock);
+   if(reviewed)return choose(reviewed,{kind:'cloud_intent',from:strong.intent},prefillInput||message);
+  }
+  return choose(strong,{kind:role==='purchase'?'project':'explicit_request',role},prefillInput||message);
+ }
  const special=specialCopy(matcher,specialRequest(message,lang),lang);
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
@@ -444,4 +467,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={semanticMode,language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
