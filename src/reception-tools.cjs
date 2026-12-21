@@ -3,7 +3,7 @@ const {statement,transaction,columns}=require('./sql.cjs');
 const {languages}=require('./localization.cjs');
 const {country}=require('./customer-attribution.cjs');
 const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
-const {routeIntent,language,isGreeting,isAcknowledgement,postAttachmentState}=require('./intent-menu.cjs');
+const {semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
 const {supportFollowupPlan}=require('./support-followup.cjs');
 const {pendingReply}=require('./special-requests.cjs');
@@ -28,14 +28,17 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
   previousLanguage=language(message,previousLanguage);
   const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
   let route=routeIntent(matcher,message,options);
-  const decision=matcher.decide(message,clock+i),safeQuick=preferSemantic&&(route?.reason?.kind==='match'&&route.rule?.receptionMode==='quick'&&route.rule?.mode==='contains'||route?.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
-  if(i===0&&semantic&&!advertisement&&(!route||['directory','fallback'].includes(route.reason?.kind)||safeQuick)){
-   if(['technical','human'].includes(semantic.intent)&&!safeQuick){
+  const mode=i===0&&semantic&&!advertisement&&semanticMode(matcher,message,clock+i,route?.reason,preferSemantic);
+  if(mode){
+   if(['technical','human'].includes(semantic.intent)&&mode==='unmatched'){
     const intent=semantic.intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(previousLanguage);
     route={rule:{intent},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
    }else{
     const candidate=routeIntent(matcher,message,{...options,semanticIntent:semantic.intent,preferSemantic});
-    if(candidate?.reason?.kind==='cloud_intent')route=candidate;
+    if(candidate?.reason?.kind==='cloud_intent'){
+     if(mode==='mixed')candidate.reason.from=route?.rule?.intent;
+     route=candidate;
+    }
    }
   }
   const {rule,plan,reason}=route||{};
@@ -48,13 +51,17 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
  return result;
 }
 async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now(),presentation=null}={}){
- const turns=simulate(rules,[message],{clock,presentation}),local=turns[0],matcher=compileRules(validateRules(rules)),decision=matcher.decide(message,clock);
- const preferSemantic=settings?.priority==='ai',safeQuick=preferSemantic&&(local.reason?.kind==='match'&&matcher.find(decision.match?.id)?.receptionMode==='quick'&&matcher.find(decision.match?.id)?.mode==='contains'||local.reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'));
- const eligible=(!local.reason||['directory','fallback'].includes(local.reason.kind)||safeQuick)&&!['opted_out','opted_in','paused'].includes(local.state)&&message.trim().length>=5&&!isGreeting(message)&&!isAcknowledgement(message)&&(safeQuick||!decision.match&&!decision.candidates.length);
- if(!eligible)return {turn:local,semanticState:'local'};
+ const [local]=simulate(rules,[message],{clock,presentation}),matcher=compileRules(validateRules(rules));
+ const preferSemantic=settings?.priority==='ai';
+ const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
+ // An explicit click on Smart recognition can compare the model with
+ // a protected project route. Production never waits on that comparison.
+ const compare=preferSemantic&&settings.enabled&&settings.key&&local.reason?.kind==='project';
+ if(!eligible&&!compare)return {turn:local,semanticState:'local'};
  if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
- const semantic=await classify(settings,message,fetchImpl,{cloudGuard});
+ const semantic=await classify(settings,message,fetchImpl,{cloudGuard,mixed:!!compare||eligible==='mixed'});
  if(!semantic)return {turn:local,semanticState:'unresolved'};
+ if(compare)return {turn:local,semantic,semanticState:semantic.intent==='purchase'?'confirmed':'protected'};
  const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock,presentation});
  return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
 }

@@ -74,7 +74,7 @@ function projectQuote(t){
 }
 // Strong request evidence is narrower than an isolated keyword: product
 // features and warranty terms do not by themselves indicate a support case.
-function explicitRequestRole(message){
+function requestSignal(message){
  const t=normalize(message),quote=projectQuote(t);
  // Remove only explicitly requested capabilities. An actual recovery
  // request in another clause must still take precedence over the RFQ.
@@ -91,8 +91,21 @@ function explicitRequestRole(message){
   if(/(?:坏了|坏掉|无法使用|无法连接|需要维修|申请保修|报修)|\b(?:broken|not working|cannot connect|warranty claim|need repairs?)\b/u.test(t))return 'support';
   return 'purchase';
  }
- if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support';
+ if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support_terms';
  return '';
+}
+function explicitRequestRole(message){
+ const signal=requestSignal(message);
+ return signal==='support_terms'?'support':signal;
+}
+// Only generic service terms can compete with a buying request. Never
+// reinterpret explicit password recovery, malfunctions or repair requests.
+function mixedSalesSupport(message){
+ const t=normalize(message);
+ if(!/(?:询价|报价|价格|单价|起订量|采购|样机|交期|\b(?:rfq|quotations?|quotes?|pricing|prices?|moq|lead time|procurement|bulk order|looking to buy)\b)/u.test(t))return false;
+ if(!/(?:售后|技术支持|密码|质保|保修|\b(?:support|passwords?|warranty|technical assistance)\b)/u.test(t))return false;
+ if(/(?:坏了|故障|无法|失效|不工作|维修|报修|求助|没回复|申请保修|\b(?:broken|repair|malfunction|offline|failed|not working|cannot|can't|warranty claim|stopped working|no response)\b)/u.test(t))return false;
+ return ['','support_terms'].includes(requestSignal(t));
 }
 function compileRules(rules=[],presentation=null){
  const menuOrder=new Map((presentation?.order||[]).map((id,i)=>[id,i]));
@@ -193,4 +206,4 @@ function validateRules(rules) {
 }
 // Static audit uses the same configured alias vocabulary as the runtime matcher.
 function keywordAliasKey(keyword){return aliasByTerm.get(normalize(keyword))?.[0]||'';}
-module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, keywordAliasKey};
+module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, mixedSalesSupport, keywordAliasKey};
