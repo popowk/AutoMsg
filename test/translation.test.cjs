@@ -237,3 +237,10 @@ test('foreign transcript echoed by Azure is a failed translation even if mislabe
  for(const language of ['hi','ne','bn','zh-Hans',''])await assert.rejects(translate(cfg,text,async()=>Response.json([{detectedLanguage:{language},translations:[{to:'zh-Hans',text}]}])),/未返回中文/);
  assert.deepEqual(await translate(cfg,text,async()=>Response.json([{detectedLanguage:{language:'zh-Hans'},translations:[{to:'zh-Hans',text:'您好'}]}])),{text:'您好',language:'zh-Hans'});
 });
+
+test('standalone Helo is a greeting without changing longer messages or using Azure quota',async()=>{
+ let calls=0;
+ const fake=async()=>{calls++;return Response.json([{detectedLanguage:{language:'en'},translations:[{to:'zh-Hans',text:'航空'}]}]);};
+ assert.equal((await translate(cfg,'Helo!',fake)).text,'你好');assert.equal(calls,0);
+ await translate(cfg,'Helo landing pad',fake);assert.equal(calls,1);
+});
