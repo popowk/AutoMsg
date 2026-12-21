@@ -61,18 +61,36 @@ function adRole(rule){
  if(['distributor','dealer','partner','代理合作','代理商','经销商'].includes(name))return 'distributor';
  return '';
 }
+// Require a buying action, a product and a count. Resolutions, time
+// intervals and installed quantities alone aren't requests for a quote.
+function projectQuote(t){
+ if(!/(?:摄像[机头]|监控设备|录像机|\b(?:cameras?|cctv|[dnx]vrs?|recorders?)\b)/u.test(t))return false;
+ if(!/(?:^|[^\d.])[1-9]\d{0,5}(?:,\d{3})?\s*(?:台|套|只|个|(?:units?|pcs|pieces|(?:(?:ip|cctv|outdoor|indoor|ptz|solar|\d+mp)\s+){0,4}cameras?|[dnx]vrs?)\b)/u.test(t))return false;
+ if(/(?:不需要|无需|不要|不想|不是|不考虑|不)\s*(?:采购|购买|询价|报价)|\b(?:no need for|not interested in|not looking for|do not|don't|not)\s+(?:(?:want|need) to )?(?:buy|purchase|order|quote|request)\b/u.test(t))return false;
+ if(/(?:维修|返修|修理|维护|更换配件)(?:费用|价格|报价|询价)|\b(?:repair|service)\s+(?:quote|quotation|cost|price)\b/u.test(t))return false;
+ const chinese=/询价|(?:计划|准备|拟|欲|要|需|正在|打算|项目)(?:采购|购买)\s*\d|(?:请|希望)(?:贵司)?(?:提供|给我|给出)?(?:报价|单价|价格|报\s*\d)|(?:采购|购买)[^。！？\n]{0,80}(?:单价|样机价格|起订量|报价)/u;
+ const english=/\b(?:rfq|request for quotation|please (?:quote|price)|(?:send|provide|request|need|like)\s+(?:us\s+)?(?:a\s+)?(?:quote|quotation|unit price)|(?:plan|want|need|looking) to (?:buy|purchase|order))\b/u;
+ return chinese.test(t)||english.test(t);
+}
 // Strong request evidence is narrower than an isolated keyword: product
 // features and warranty terms do not by themselves indicate a support case.
 function explicitRequestRole(message){
- const t=normalize(message);
- const reset=/(?:\b(?:forgot(?:ten)?|lost|reset|recover|temporary|retrieve|regain|find|generate|unlock)\b[\s\S]{0,90}\b(?:password|passcode)\b|\b(?:password|passcode)\b[\s\S]{0,55}\b(?:forgot(?:ten)?|lost|reset|recovery|not working)\b|(?:忘记|忘了|找回|重置|临时|管理员|恢复)[^。！？\n]{0,15}密码|密码[^。！？\n]{0,12}(?:忘了|忘记|找回|重置)|(?:পাসওয়ার্ড|পাসওয়ার্ড)[\s\S]{0,45}(?:বের|ভুলে|রিসেট|ফিরে)|(?:ভুলে|রিসেট)[\s\S]{0,45}পাসও[য়য়]ার্ড|(?:पासवर्ड|पासवर्डको)[\s\S]{0,40}(?:भुल|बिर्स|रिसेट|रीसेट)|(?:olvid|restablec|recuper)[\s\S]{0,35}contrase(?:ñ|n)a|(?:oubli|réinitialis|récupér)[\s\S]{0,35}mot de passe|(?:esqueci|recuperar|redefinir)[\s\S]{0,35}senha|(?:lupa|reset|atur ulang)[\s\S]{0,25}kata sandi|(?:lupa|set semula)[\s\S]{0,25}kata laluan|(?:quên|đặt lại|khôi phục)[\s\S]{0,25}mật khẩu|(?:نسيت|استعادة|إعادة تعيين)[\s\S]{0,35}كلمة المرور)/iu.test(t);
- if(reset&&!/\b(?:password protection|password policy|password feature)\b/iu.test(t))return 'support';
+ const t=normalize(message),quote=projectQuote(t);
+ // Remove only explicitly requested capabilities. An actual recovery
+ // request in another clause must still take precedence over the RFQ.
+ const credentials=quote?t.replace(/(?:需|须|应|可)?支持(?:用户|管理员)?(?:自行)?(?:重置|找回|恢复)(?:管理员)?密码|\b(?:support(?:s|ing)?\s+(?:resetting\s+(?:the\s+)?(?:admin\s+)?passwords?|(?:admin\s+)?password reset)|password reset (?:feature|function|capability))\b/gu,' '):t;
+ const reset=/(?:\b(?:forgot(?:ten)?|lost|reset|recover|temporary|retrieve|regain|find|generate|unlock)\b[\s\S]{0,90}\b(?:password|passcode)\b|\b(?:password|passcode)\b[\s\S]{0,55}\b(?:forgot(?:ten)?|lost|reset|recovery|not working)\b|(?:忘记|忘了|找回|重置|临时|恢复)[^。！？\n]{0,15}密码|密码[^。！？\n]{0,12}(?:忘了|忘记|找回|重置)|(?:পাসওয়ার্ড|পাসওয়ার্ড)[\s\S]{0,45}(?:বের|ভুলে|রিসেট|ফিরে)|(?:ভুলে|রিসেট)[\s\S]{0,45}পাসও[য়য়]ার্ড|(?:पासवर्ड|पासवर्डको)[\s\S]{0,40}(?:भुल|बिर्स|रिसेट|रीसेट)|(?:olvid|restablec|recuper)[\s\S]{0,35}contrase(?:ñ|n)a|(?:oubli|réinitialis|récupér)[\s\S]{0,35}mot de passe|(?:esqueci|recuperar|redefinir)[\s\S]{0,35}senha|(?:lupa|reset|atur ulang)[\s\S]{0,25}kata sandi|(?:lupa|set semula)[\s\S]{0,25}kata laluan|(?:quên|đặt lại|khôi phục)[\s\S]{0,25}mật khẩu|(?:نسيت|استعادة|إعادة تعيين)[\s\S]{0,35}كلمة المرور)/iu.test(credentials);
+ if(reset&&(quote||!/\b(?:password protection|password policy|password feature)\b/iu.test(t)))return 'support';
  const lockedOut=/\b(?:locked out of|(?:can(?:not|'t)|unable to) (?:log ?in to|sign in to|access))\s+(?:(?:my|our|the|a|an)\s+)?(?:jovision\s+)?(?:xvr|nvr|dvr|recorder)\b/iu.test(t);
- if(lockedOut)return 'support';
+ if(lockedOut||/(?:无法登录|登录不了|密码(?:错误|不正确|是多少)|(?:请|帮我)(?:提供|发送|查询)管理员密码)/u.test(t))return 'support';
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
  if(oem.test(t)&&!negatedOEM.test(t))return 'oem';
  if(/(?:\b(?:become|be|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t)&&!/\b(?:don't want to|do not want to|not interested in)\s+(?:become|be)\b/iu.test(t))return 'distributor';
+ if(quote){
+  if(/(?:坏了|坏掉|无法使用|无法连接|需要维修|申请保修|报修)|\b(?:broken|not working|cannot connect|warranty claim|need repairs?)\b/u.test(t))return 'support';
+  return 'purchase';
+ }
  if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support';
  return '';
 }
@@ -87,17 +105,22 @@ function compileRules(rules=[],presentation=null){
  function decide(message,clock=Date.now(),accept=()=>true){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const hits=[];
+  let role;
+  const requestRole=()=>role??=explicitRequestRole(input.raw);
   for(const {rule,terms,exclusions} of entries){
    if(!accept(rule)||!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
    if(rule.mode==='exact'){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
+   // Password configuration and warranty terms in an RFQ aren't fault
+   // reports, even when the configured sales rule is currently unavailable.
+   if(rule.mode==='contains'&&rule.intent==='Support'&&requestRole()==='purchase')continue;
    const evidenceByTerm=new Map();
    for(const spec of terms){
     if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;
-    if(spec.term==='support'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
-    if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&explicitRequestRole(input.raw)!=='support'&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
+    if(spec.term==='support'&&requestRole()!=='support'&&/\b(?:onvif|poe|wifi|wi-fi|4g|codec|rtsp|h\.?26[45]|protocol|ai|audio|video)\s+support\b/iu.test(input.raw))continue;
+    if(rule.receptionMode==='quick'&&rule.intent==='Support'&&spec.term==='warranty'&&requestRole()!=='support'&&/\b(?:warranty terms|warranty period|warranty policy|sample price|factory price)\b|质保条款|保修政策/iu.test(input.raw))continue;
     if(phrasePresent(input,spec))evidenceByTerm.set(spec.term,{keyword:spec.term,matched:spec.term,kind:'literal'});
     else if(rule.mode!=='all'){const alias=spec.aliases.find(t=>phrasePresent(input,t));if(alias&&!evidenceByTerm.has(alias.term))evidenceByTerm.set(alias.term,{keyword:spec.term,matched:alias.term,kind:'alias'});}
    }

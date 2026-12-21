@@ -227,10 +227,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
   let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};
  };
- // Explicit credential recovery and OEM/licensing briefs take precedence over
- // secondary pricing, catalog, warranty and product-feature words.
+ // Route explicit requests before secondary keywords such as warranty or
+ // password configuration. A project quote already includes product detail.
  const role=explicitRequestRole(message),strong=role&&matcher.quickFor?.(role,message,clock);
- if(strong&&(!current||current.receptionMode==='quick'))return choose(strong,{kind:'explicit_request',role},prefillInput||message);
+ if(strong&&(!current||current.receptionMode==='quick'))return choose(strong,{kind:role==='purchase'?'project':'explicit_request',role},prefillInput||message);
  const special=specialCopy(matcher,specialRequest(message,lang),lang);
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
@@ -296,7 +296,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // original brief intact and only auto-handoff standard sales flows that
  // already enable human takeover. Never invent quantities or a company name.
  const projectText=String(message||'').trim();
- const structuredProject=projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
+ const structuredProject=role==='purchase'||projectText.length>=200&&/\b(?:procurement|purchasing|purchase|quotation|request a quote)\b/i.test(projectText)&&/\b(?:project|tender|bulk order|large.scale)\b/i.test(projectText)&&/\b\d[\d,]*\s*(?:units?|pcs|pieces)\b/i.test(projectText)&&/(?:^|\n)\s*\d+[.)]\s*\S/m.test(projectText);
  const standardProject=purchaseRule?.handoff&&purchaseRule.steps?.length>=2&&/^(?:product|产品|产品型号)$/iu.test(purchaseRule.steps[0].field)&&/^(?:quantity|数量|采购数量)$/iu.test(purchaseRule.steps[1].field)&&!purchaseRule.mediaId&&!purchaseRule.steps.some(s=>s.mediaId||s.branches?.length||s.type==='choice');
  if(structuredProject&&purchaseRule?.receptionMode==='quick'&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent)))return choose(purchaseRule,{kind:'project'},prefillInput||message);
  if(structuredProject&&standardProject&&(!decision0.match||decision0.match.id===purchaseRule.id||/^catalog$/i.test(decision0.match.intent))&&decision0.candidates.every(r=>r.id===purchaseRule.id||/^catalog$/i.test(r.intent))){
@@ -365,7 +365,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
  }
  const decision=matcher.decide(message,clock);
- if(preferSemantic&&semanticIntent&&!valid&&!advertisement&&input){
+ if(role!=='purchase'&&preferSemantic&&semanticIntent&&!valid&&!advertisement&&input){
   const candidate=semanticIntent==='catalog'?(!decision.match||isCatalogueRule(decision.match)?purchaseRule:null):matcher.quickFor?.(semanticIntent,message,clock);
   if(candidate&&(!decision.match||matcher.find(decision.match.id)?.receptionMode==='quick'&&matcher.find(decision.match.id)?.mode==='contains')&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'))return choose(candidate,{kind:'cloud_intent'},prefillInput||message);
  }
@@ -374,7 +374,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:prefillInput||message);
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
- if(semanticIntent&&(!valid||waiting&&!state.adChoice)&&!advertisement&&input){
+ if(role!=='purchase'&&semanticIntent&&(!valid||waiting&&!state.adChoice)&&!advertisement&&input){
   const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):semanticIntent==='catalog'?purchaseRule:matcher.semanticFor?.(semanticIntent,message,clock);
   if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
  }
