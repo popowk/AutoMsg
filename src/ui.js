@@ -21,7 +21,9 @@ async function api(path,data,params={},scope=account){
     if(response)throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
     throw Error(write?'连接中断，操作结果未确认，请核对后再试':'连接中断，请检查服务后刷新');
   }
-  if(!response.ok){const err=Error(value?.error||(response.status===401?'登录已过期，请重新登录':'请求失败（HTTP '+response.status+'）'));err.status=response.status;if(path==='reply'&&value?.rejected===true)err.replyRejected=true;throw err;}
+  if(!response.ok){const err=Error(value?.error||(response.status===401?'登录已过期，请重新登录':'请求失败（HTTP '+response.status+'）'));err.status=response.status;
+    if(path==='notification-login'&&response.status===401&&/^s\.[a-f0-9]{64}$/.test(value?.target))err.target=value.target;
+    if(path==='reply'&&value?.rejected===true)err.replyRejected=true;throw err;}
   if(!value||typeof value!=='object')throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
   return value;
 }
@@ -1811,10 +1813,10 @@ $('copy-conversation').onclick=action(async()=>{
 });
 tab('inbox');
 function pendingNotificationTarget(){
- return /^#target=(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)?.[1]||'';
+ return /^#target=(v1\.[A-Za-z0-9_-]{38,1600}|s\.[a-f0-9]{64})$/.exec(location.hash)?.[1]||'';
 }
 async function consumeNotificationLink(){
- const match=/^#c=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])\.(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)||/^#chat=([a-f0-9]{64})(?:&target=(v1\.[A-Za-z0-9_-]{38,1600}))?$/.exec(location.hash);
+ const match=/^#([A-Za-z0-9_-]{21}[AQgw])$/.exec(location.hash)||/^#c=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])\.(v1\.[A-Za-z0-9_-]{38,1600})$/.exec(location.hash)||/^#chat=([a-f0-9]{64})(?:&target=(v1\.[A-Za-z0-9_-]{38,1600}))?$/.exec(location.hash);
  if(!match)return null;
  const [,token,target]=match;
  // Keep only the non-login locator across password attempts and reloads.
@@ -1822,7 +1824,14 @@ async function consumeNotificationLink(){
  try{
   if(target&&(await globalApi('auth')).authenticated)return null;
   return await globalApi('notification-login',target?{token,target}:{token});
- }catch{return target?null:{expired:true};}
+ }catch(error){
+  if(token.length===22){
+   if(!error.target)return {linkError:error.message||'无法打开通知链接，请重新登录。'};
+   if(!location.hash)history.replaceState(null,'',location.pathname+location.search+'#target='+error.target);
+   return null;
+  }
+  return target?null:{expired:true};
+ }
 }
 async function openNotificationConversation(result=null){
  if($('dashboard').hidden)return false;
@@ -1840,13 +1849,15 @@ async function openNotificationConversation(result=null){
 action(async()=>{try{
  const target=await consumeNotificationLink();
  await init();
- if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
+ if(target?.linkError)$('error').textContent=target.linkError;
+ else if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
  else await openNotificationConversation(target);
 }finally{startUpdateWatch();}})();
 window.addEventListener('hashchange',action(async()=>{
- if(!/^#(?:chat|c)=/.test(location.hash))return;
+ if(!/^#(?:(?:chat|c)=|[A-Za-z0-9_-]{21}[AQgw]$)/.test(location.hash))return;
  const target=await consumeNotificationLink();
  if($('dashboard').hidden)await init();
- if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
+ if(target?.linkError)$('error').textContent=target.linkError;
+ else if(target?.expired)$('error').textContent='旧版通知链接已失效，请正常登录并选择客户。';
  else await openNotificationConversation(target);
 }));
