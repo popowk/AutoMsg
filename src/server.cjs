@@ -20,7 +20,7 @@ const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
-const {createNotificationLinks,validNotificationToken}=require('./notification-links.cjs');
+const {createNotificationLinks,validNotificationToken,shortLocator}=require('./notification-links.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {migrateSalesConfig}=require('./sales-templates.js');
@@ -108,6 +108,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
   const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
   const notificationLinks=createNotificationLinks({
+    targetFile:path.join(dataDir,'notification-links.sqlite'),
     getConfig:()=>config,
     getTargetKey:create=>{
       // Keep the encrypted conversation locator valid across restarts and
@@ -203,10 +204,17 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/notification-login'){
         const {token,target:locator}=await body(req);
         if(!validNotificationToken(token))return json(res,401,{error:'通知链接无效或已过期'});
+        const short=shortLocator(token);
+        // A short link never accepts a caller-supplied destination. Only
+        // authenticated requests may look up a persistent destination.
+        if(locator!==undefined&&(short||typeof locator!=='string'||!locator.startsWith('v1.')))return json(res,401,{error:'通知链接无效或已过期'});
         const expected=locator===undefined?undefined:notificationLinks.resolve(locator);
         if(expected===null)return json(res,401,{error:'通知链接无效或已过期'});
-        const row=notificationLinks.consume(token,'http://'+host,local,expected);
-        if(!row)return json(res,401,{error:'通知链接无效或已过期'});
+        const row=short&&authed?notificationLinks.resolve(short):notificationLinks.consume(token,'http://'+host,local,expected);
+        if(short&&authed&&!row)return json(res,404,{error:'客户对话或账号已不可用'});
+        // Return the same non-login digest for every well-formed stale
+        // code, without disclosing whether it has a matching destination.
+        if(!row)return json(res,401,{error:'通知链接无效或已过期',...(short?{target:short}:{})});
         if(!liveNotificationTarget(row))return json(res,404,{error:'客户或账号已不可用'});
         if(!authed){
           const session=crypto.randomBytes(32).toString('hex');
@@ -575,7 +583,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{notificationLinks.sweep();void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
-  server.on('close',()=>{notificationLinks.clear();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
+  server.on('close',()=>{notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
   return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
