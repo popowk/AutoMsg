@@ -35,7 +35,8 @@ jobs:
           retention-days: 3
   mac:
     needs: dependencies
-    runs-on: macos-15
+    # Retry on the other standard Apple Silicon image if the first pool is unavailable.
+    runs-on: ${{ github.run_attempt != '2' && 'macos-26' || 'macos-15' }}
     outputs:
       notarized: ${{ steps.package.outputs.notarized }}
     env:
