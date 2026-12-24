@@ -110,10 +110,10 @@ test('migration refuses outstanding ingestion, changed configuration or unsafe s
 });
 
 test('paired devices are re-encrypted per installation, checked before cutover and never auto-started',async t=>{
+ let host;t.after(async()=>await host?.close());
  const {createAuthStore}=require('../src/auth-store.cjs');
  const dir=scratch(t),root=path.join(dir,'source'),dest=path.join(dir,'vps'),key=crypto.randomBytes(32);
- let host=await start({root,key,port:0});
- t.after(async()=>host.close());
+ host=await start({root,key,port:0});
  const req=api(host.url);
  await req('setup',{password:current});
  const admin=await login(req);
@@ -145,12 +145,13 @@ test('paired devices are re-encrypted per installation, checked before cutover a
  assert.equal(readConfig(JSON.parse(fs.readFileSync(path.join(data,'settings.json'))),next).accounts[0].nativeRunning,false);
 });
 test('empty VPS setup pins HTTPS origin, disables LAN and keeps browser sessions through host restarts',async t=>{
+ let host;t.after(async()=>await host?.close());
  const {init}=require('../scripts/vps-restore.cjs'),dest=path.join(scratch(t),'live');
  await assert.rejects(init(dest,'http://chat.example.test',current),/HTTPS/);
  await init(dest,'https://chat.example.test',current);
  await assert.rejects(init(dest,'https://chat.example.test',current),{code:'EEXIST'});
  const opts={root:path.join(dest,'data'),keyFile:path.join(dest,'vault.key'),vps:true,port:0};
- let host=await start(opts);t.after(async()=>host.close());
+ host=await start(opts);
  const cookie=await login(api(host.url));
  assert.equal((await api(host.url)('lan-settings',{enabled:true},cookie)).status,403);
  await host.close();host=await start(opts);
