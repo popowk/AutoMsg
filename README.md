@@ -17,6 +17,14 @@ WhatsApp 多账号自动接待与客户管理工具，支持 macOS Apple Silicon
 - 网络：HTTP/HTTPS、SOCKS5、VLESS；VLESS 核心按需下载并校验；支持局域网访问、代理和网络恢复。
 - 维护：数据统计、账号隔离、加密备份、日志清理、诊断、Mac 菜单栏、Linux 系统服务、自动主题及热更新。
 
+## Ubuntu 24.04 ARM64 一键安装
+
+在 VPS 的 root 终端执行。选 1 导入 Mac 的加密迁移包，选 2 新建空实例。再次执行可升级，包含预览版本。详见 [宝塔反代和升级说明](deploy/VPS.md)。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/popowk/AutoMsg/main/install.sh | bash
+```
+
 ## VPS 迁移
 
 在原电脑本机管理员页面打开「系统设置 → 更新维护 → 整机迁移到 VPS」。停止扫码连接并保留登录，可将内置 WhatsApp 配对、配置和聊天记录一起加密迁移。Mac 和 VPS 均固定使用 `127.0.0.1:8765`，宝塔通过 HTTPS 域名反向代理。[查看迁移、上线及回滚步骤](deploy/VPS.md)。

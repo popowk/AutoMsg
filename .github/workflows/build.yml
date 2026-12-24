@@ -117,6 +117,10 @@ jobs:
             sudo apt-get install -y --no-install-recommends nginx
           fi
           bash scripts/check-vps-proxy.sh dist-lite/*.tar.gz
+      - name: Exercise one-click setup and rollback on a clean VM
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 8
+        run: sudo --preserve-env=RUNNER_ENVIRONMENT,GITHUB_ACTIONS bash scripts/check-oneclick.sh dist-lite/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-lite-build
