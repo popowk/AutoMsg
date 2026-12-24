@@ -413,3 +413,21 @@ test('conversation trace deduplicates labels and suppresses direct reception dur
  assert.equal(context.chatInboundResult({state:'paused',error:'其他设备已发送消息 · 自动回复已暂停'}),'其他设备接管 · 未自动回复');
  assert.match(js,/draft.value=suggestion;draft.focus\(\)/);
 });
+
+test('only setup supplies admin and normal login preserves browser-filled fields',()=>{
+ const html=read('index.html'),js=read('ui.js');
+ for(const [id,hint] of [['username','username'],['password','current-password']]){
+  const input=html.match(new RegExp('<input id="'+id+'"[^>]*>'))[0];
+  assert.doesNotMatch(input,/\svalue=/);
+  assert.ok(input.includes('autocomplete="'+hint+'"'));
+ }
+ const fields={username:{value:''},password:{value:''},'signed-user':{},'auth-form':{reset(){fields.username.value=fields.password.value='';}}};
+ const ctx={document:{body:{classList:{toggle(){}}}},$:id=>fields[id],setup:false,signedUser:null};
+ const apply=require('node:vm').runInNewContext(js.slice(js.indexOf('function applyIdentity('),js.indexOf('function showUsers('))+'\napplyIdentity',ctx);
+ apply(null);assert.equal(fields.username.value,'');assert.equal(fields.username.readOnly,false);
+ fields.username.value='manager';fields.password.value='saved';
+ apply(null);assert.equal(fields.username.value,'manager');assert.equal(fields.password.value,'saved');
+ ctx.setup=true;apply(null);assert.equal(fields.username.value,'admin');assert.equal(fields.username.readOnly,true);
+ ctx.setup=false;apply({username:'manager',role:'admin'});apply(null);
+ assert.equal(fields.username.value,'');assert.equal(fields.password.value,'');assert.equal(fields.username.readOnly,false);
+});

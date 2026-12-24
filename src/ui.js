@@ -340,6 +340,7 @@ function applyIdentity(user){
  $('signed-user').title=limited?'普通用户':'管理员';
  $('username').readOnly=setup;
  if(setup)$('username').value='admin';
+ else if(user)$('auth-form').reset();
  if(limited&&!['overview','inbox','media'].includes(activePanel()))tab('inbox');
 }
 function showUsers(data,id){
