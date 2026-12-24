@@ -109,6 +109,14 @@ jobs:
         run: node scripts/xray-release.cjs
       - name: Build and verify extracted Ubuntu ARM64 archive
         run: bash scripts/build-lite-linux.sh
+      - name: Verify HTTPS proxy, fixed port and reboot recovery
+        timeout-minutes: 6
+        run: |
+          if ! command -v nginx >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get install -y --no-install-recommends nginx
+          fi
+          bash scripts/check-vps-proxy.sh dist-lite/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-lite-build
