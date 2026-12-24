@@ -44,6 +44,7 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
     const index=new DatabaseSync(targetFile);
     try{
       index.exec('CREATE TABLE IF NOT EXISTS targets(id BLOB PRIMARY KEY, destination TEXT NOT NULL) WITHOUT ROWID');
+      index.exec('CREATE TABLE IF NOT EXISTS claims(id BLOB PRIMARY KEY, issued INTEGER, expires INTEGER, slot TEXT, origin TEXT) WITHOUT ROWID');
       insert=index.prepare('INSERT INTO targets(id,destination) VALUES(?,?)');
       lookup=index.prepare('SELECT destination FROM targets WHERE id=?');
       db=index;
@@ -100,7 +101,11 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
     const time=now(),expires=time+linkMinutes(settings.loginLinkMinutes)*60000;
     sweep(time);
     if(rows.size>=MAX_LINKS)rows.delete(rows.keys().next().value);
-    rows.set(hash(token),{account,phone,origin,slot,expires});
+    if(db&&SHORT_TOKEN.test(token)){
+      db.prepare('DELETE FROM claims WHERE expires<=?').run(time);
+      db.prepare('INSERT INTO claims VALUES(?,?,?,?,?)').run(Buffer.from(hash(token),'hex'),time,expires,slot,origin);
+    }
+    rows.set(hash(token),{account,phone,origin,slot,expires,issued:time});
     nextExpiry=Math.min(nextExpiry,expires);
     return url;
   }
@@ -114,8 +119,25 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
     rows.delete(key);
     return {account:row.account,phone:row.phone};
   }
-  function clear(){rows.clear();nextExpiry=Infinity;}
-  function close(){clear();db?.close();db=insert=lookup=null;}
-  return {issue,consume,resolve,clear,close,sweep,size:()=>rows.size};
+  // A locator alone is never sufficient to claim a customer. Require the
+  // original random code, an authenticated operator and the issuing origin.
+  function issuedAt(token,origin,local,expected){
+    if(!validNotificationToken(token)||!expected)return null;
+    let row=rows.get(hash(token));
+    if(shortLocator(token)&&targetFile){
+      openIndex();
+      row=db.prepare('SELECT * FROM claims WHERE id=?').get(Buffer.from(hash(token),'hex'));
+      const target=resolve(shortLocator(token));
+      if(target?.account!==expected.account||target?.phone!==expected.phone)return null;
+    }else if(row?.account!==expected.account||row?.phone!==expected.phone)return null;
+    if(!row||row.expires<=now()||!policy(row.slot)||row.origin!==origin||getOrigin()!==origin||(origin.startsWith('http://localhost:')&&!local))return null;
+    return row.issued;
+  }
+  function clear(){
+    rows.clear();nextExpiry=Infinity;
+    if(targetFile&&(db||require('node:fs').existsSync(targetFile))){openIndex();db.exec('DELETE FROM claims');}
+  }
+  function close(){rows.clear();nextExpiry=Infinity;db?.close();db=insert=lookup=null;}
+  return {issue,consume,resolve,issuedAt,clear,close,sweep,size:()=>rows.size};
 }
 module.exports={createNotificationLinks,validNotificationToken,shortLocator};

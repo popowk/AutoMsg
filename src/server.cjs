@@ -35,7 +35,10 @@ const {validateVision,publicVision,testVision}=require('./vision.cjs');
 const {createManualRecovery}=require('./manual-recovery.cjs');
 const scrypt = promisify(crypto.scrypt);
 const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
-const SESSION_MS = 24 * 60 * 60 * 1000;
+const {createAccess,domainOrigin}=require('./user-access.cjs');
+const operatorReads=new Set(['accounts','account-view','inbox-view','overview-view','customers','unread','quick','media','media-file','events']);
+const customerReads=new Set(['avatar','conversation','conversation-original']);
+const customerWrites=new Set(['read','customer-category','profile','translation-message','translation-retry','speech-retranscribe','speech-retry','reply','pause']);
 const ruleVersions=new WeakMap();
 function ruleVersion(rules){
   if(!ruleVersions.has(rules))ruleVersions.set(rules,crypto.createHash('sha256').update(JSON.stringify(rules)).digest('hex'));
@@ -91,22 +94,23 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   let config=migrateSalesConfig(originalConfig);
   if(config.intentRecognition?.enabled&&!config.intentRecognition.priority)config={...config,intentRecognition:{...config.intentRecognition,priority:'ai'}};
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
-  const sessions = new Map();const loginGuard=createLoginGuard();
-  const hasSession=()=>[...sessions.values()].some(expires=>expires>Date.now());
+  const loginGuard=createLoginGuard();
   const autoUpdate=()=>updateTarget==='lite'&&config.autoUpdate!==false;
   let settingUp = false;
-  async function verifyPassword(req,res,password,limitedMessage){
+  async function verifyPassword(req,res,password,limitedMessage,user){
     const end=loginGuard.begin(req.socket.remoteAddress||'unknown');if(!end){res.setHeader('Retry-After','60');json(res,429,{error:limitedMessage});return false;}
-    const original=config.password;let valid=false;
-    try{const hash=await hashPassword(password,original.salt);valid=config.password===original&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
-    if(!valid)json(res,401,{error:'密码错误'});return valid;
+    const original=user?.password||config.password;let valid=false;
+    try{const hash=await hashPassword(password,original.salt);valid=!!user&&access.byId(user.id)?.password===original&&access.byId(user.id)?.username===user.username&&access.byId(user.id)?.role===user.role&&crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(original.hash,'hex'));}finally{end(valid);}
+    if(!valid)json(res,401,{error:'用户名或密码错误'});return valid;
   }
   const save = next => {writeAtomic(file,writeConfig(next,vault));config=next;};
   // Legacy enabled configs get a fresh watermark: never backfill old chats.
   const migratedTranslation=migrateTranslationConfig(config.translation);
   if(migratedTranslation!==config.translation)save({...config,translation:migratedTranslation});
   if(fs.existsSync(file)&&(config!==originalConfig||vault&&stored.format!=='automsg-os-encrypted-v1'))save(config);
-  const events=createEvents(sid=>(sessions.get(sid)||0)>Date.now());
+  const access=createAccess(path.join(dataDir,'user-access.sqlite'),()=>config,save,hashPassword);
+  const hasSession=access.active;
+  const events=createEvents(sid=>!!access.session(sid));
   const notificationLinks=createNotificationLinks({
     targetFile:path.join(dataDir,'notification-links.sqlite'),
     getConfig:()=>config,
@@ -116,7 +120,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(!config.notificationTargetKey&&create)save({...config,notificationTargetKey:crypto.randomBytes(32).toString('hex')});
       return /^[a-f0-9]{64}$/.test(config.notificationTargetKey||'')?Buffer.from(config.notificationTargetKey,'hex'):null;
     },
-    getOrigin:()=>lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
+    getOrigin:()=>config.webOrigin||lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
     activeAccount:id=>{const a=accounts.find(id);return !!a&&!a.archived;}
   });
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
@@ -136,9 +140,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
-      const local=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
+      const onHost=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
+      const local=onHost&&!['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip'].some(h=>req.headers[h]!==undefined);
       const lanRequest=bindHost==='127.0.0.1'&&!loopback(req.socket.localAddress);
-      if(lanRequest&&(!lan?.allows(req)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
+      // Use the incoming Host, never an arbitrary forwarded URL. The LAN
+      // listener still requires an enabled, current adapter and private peer.
+      const proxy=(onHost||lanRequest)&&req.headers['x-forwarded-proto']==='https'?domainOrigin(req.headers.host):'';
+      if(lanRequest&&(!lan?.allows(req,!!proxy)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
       if(req.url==='/webhook/gateway'){
         if(req.method!=='POST')return json(res,405,{error:'仅 POST'});
         const raw=await rawBody(req);
@@ -160,16 +168,17 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const actualPort = req.socket.localPort;
       const host = req.headers.host || '';
       const validHosts = (lanRequest?[req.socket.localAddress]:['localhost',...reachableAddresses()]).map(x=>x+':'+actualPort);
-      if (!validHosts.includes(host)) return json(res,403,{error:'无效访问地址'});
-      const url = new URL(req.url,'http://'+host);
-      if (url.origin !== 'http://'+host) return json(res,403,{error:'无效请求'});
-      const route=url.pathname;
-      const method=req.method;
-      if (method === 'POST' && req.headers.origin !== 'http://'+host) return json(res,403,{error:'无效请求来源'});
+      // Pin an origin after a successful administrator login, never from a GET.
+      if(proxy?config.webOrigin&&proxy!==config.webOrigin:!validHosts.includes(host))return json(res,403,{error:'无效访问地址'});
+      const origin=proxy||'http://'+host;
+      const url = new URL(req.url,origin);
+      if(url.origin!==origin)return json(res,403,{error:'无效请求'});
+      const route=url.pathname,method=req.method;
+      if(method==='POST'&&req.headers.origin!==origin)return json(res,403,{error:'无效请求来源'});
       const sid=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('automsg='))?.slice(8);
-      const now=Date.now();
-      for(const [key,expires] of sessions) if(expires<=now) sessions.delete(key);
-      const authed=Boolean(sid && sessions.has(sid));
+      const user=access.session(sid),authed=!!user,admin=user?.role==='admin';
+      const deny=()=>json(res,403,{error:'没有访问权限'});
+      const currentAdmin=()=>access.session(sid)?.role==='admin';
       if(method==='GET'&&route==='/logo.png'){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache'});return res.end(require('./brand.cjs'));}
       if(method==='GET' && ['/', '/ui.js','/ui.css','/sales-templates.js'].includes(route)) {
         const name=route==='/'?'index.html':route.slice(1);
@@ -177,9 +186,9 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
         return res.end(fs.readFileSync(path.join(__dirname,name)));
       }
-      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:loopback(req.socket.remoteAddress),version,bootId,...(authed?{update:getUpdate()}:{})});
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate()}:{})});
       if(method==='POST' && route==='/api/setup') {
-        if(config.password || settingUp || !loopback(req.socket.remoteAddress)) return json(res,403,{error:'请在本机首次设置密码'});
+        if(config.password || settingUp || !local) return json(res,403,{error:'请在本机首次设置密码'});
         settingUp=true;
         try {
           const {password}=await body(req);
@@ -192,48 +201,79 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST' && route==='/api/login') {
         if(!config.password) return json(res,403,{error:'尚未设置密码'});
-        const {password}=await body(req);
-        if(typeof password!=='string'||password.length>1024) return json(res,400,{error:'请输入密码'});
-        if(!await verifyPassword(req,res,password,'登录尝试过多，请稍后重试'))return;
-        if(sid) sessions.delete(sid);
-        const token=crypto.randomBytes(32).toString('hex');
-        while(sessions.size>=256){sessions.delete(sessions.keys().next().value);}sessions.set(token,now+SESSION_MS);
-        res.setHeader('Set-Cookie','automsg='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
+        const {username='admin',password}=await body(req);
+        if(typeof password!=='string'||password.length>1024)return json(res,400,{error:'请输入密码'});
+        const accountUser=access.byName(username);
+        if(!await verifyPassword(req,res,password,'登录尝试过多，请稍后重试',accountUser))return;
+        if(proxy&&config.webOrigin&&proxy!==config.webOrigin)return deny();
+        if(proxy&&!config.webOrigin&&accountUser.role==='admin')save({...config,webOrigin:proxy});
+        const token=access.login(accountUser,sid);
+        res.setHeader('Set-Cookie','automsg='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+access.days()*86400+(proxy?'; Secure':''));
         return json(res,200,{ok:true});
       }
-      if(method==='POST'&&route==='/api/notification-login'){
-        const {token,target:locator}=await body(req);
-        if(!validNotificationToken(token))return json(res,401,{error:'通知链接无效或已过期'});
-        const short=shortLocator(token);
-        // A short link never accepts a caller-supplied destination. Only
-        // authenticated requests may look up a persistent destination.
-        if(locator!==undefined&&(short||typeof locator!=='string'||!locator.startsWith('v1.')))return json(res,401,{error:'通知链接无效或已过期'});
-        const expected=locator===undefined?undefined:notificationLinks.resolve(locator);
-        if(expected===null)return json(res,401,{error:'通知链接无效或已过期'});
-        const row=short&&authed?notificationLinks.resolve(short):notificationLinks.consume(token,'http://'+host,local,expected);
-        if(short&&authed&&!row)return json(res,404,{error:'客户对话或账号已不可用'});
-        // Return the same non-login digest for every well-formed stale
-        // code, without disclosing whether it has a matching destination.
-        if(!row)return json(res,401,{error:'通知链接无效或已过期',...(short?{target:short}:{})});
-        if(!liveNotificationTarget(row))return json(res,404,{error:'客户或账号已不可用'});
-        if(!authed){
-          const session=crypto.randomBytes(32).toString('hex');
-          while(sessions.size>=256)sessions.delete(sessions.keys().next().value);
-          sessions.set(session,Date.now()+SESSION_MS);
-          res.setHeader('Set-Cookie','automsg='+session+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
-        }
-        return json(res,200,{ok:true,account:row.account,phone:row.phone});
-      }
-      if(!authed) return json(res,401,{error:'请先登录'});
-      if(method==='POST'&&route==='/api/notification-target'){
-        const {target}=await body(req),row=notificationLinks.resolve(target);
+      if(!authed)return json(res,401,{error:'请先登录'});
+      if(method==='POST'&&['/api/notification-login','/api/notification-target'].includes(route)){
+        const {token,target}=await body(req),link=route==='/api/notification-login';
+        if(!access.session(sid))return deny();
+        const short=link&&shortLocator(token);
+        if(link&&(!validNotificationToken(token)||short&&target!==undefined||!short&&typeof target!=='string'))return deny();
+        const row=notificationLinks.resolve(short||target);
         if(!liveNotificationTarget(row))return json(res,404,{error:'客户对话或账号已不可用'});
-        return json(res,200,{ok:true,account:row.account,phone:row.phone});
+        let assigned=false;
+        if(!admin&&!access.allowed(user.id,row.account,row.phone)){
+          const issued=link?notificationLinks.issuedAt(token,origin,local,row):null;
+          if(issued===null||!access.assign(user.id,row.account,row.phone,true,issued))return json(res,403,{error:'自动分配已过期或权限已移除，请联系管理员'});
+          assigned=true;events.permissions(user.id,sid);
+        }
+        return json(res,200,{ok:true,account:row.account,phone:row.phone,...(assigned?{assigned:true,user:access.describe(user)}:{})});
       }
-      if(method==='POST' && route==='/api/logout') {
-        sessions.delete(sid);notificationLinks.clear();events.revoke();
+      if(method==='POST'&&route==='/api/logout'){
+        access.logout(sid);events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
         return json(res,200,{ok:true});
+      }
+      const accountId=url.searchParams.get('account')||'';
+      const account=accountId?accounts.find(accountId):null;
+      const endpoint=route.startsWith('/api/')?route.slice(5):'';
+      const scopedPhones=admin?null:id=>access.phones(user.id,id);
+      const allowed=admin?null:scopedPhones(accountId);
+      const canSee=phone=>admin||access.allowed(user.id,accountId,phone);
+      let checkedInput;
+      if(!admin){
+        if(accountId&&(!account||account.archived||!allowed.length))return deny();
+        if(method==='GET'&&customerReads.has(endpoint)){
+          if(!account||!canSee(url.searchParams.get('phone')))return deny();
+        }else if(method==='GET'&&endpoint==='attachment'){
+          if(!account||!canSee(accounts.service(accountId).attachmentOwner(url.searchParams.get('id')||'')))return deny();
+        }else if(method==='POST'&&customerWrites.has(endpoint)){
+          checkedInput=await body(req);
+          if(!account||!access.session(sid)||!canSee(checkedInput?.phone))return deny();
+        }else if(method!=='GET'||!operatorReads.has(endpoint))return deny();
+      }
+      if(admin&&['/api/users','/api/assignments','/api/session-days','/api/web-origin'].includes(route)){
+        const state=()=>route==='/api/web-origin'?{origin:config.webOrigin||'',detected:proxy}:access.list();
+        if(method==='GET')return json(res,200,state());
+        if(method!=='POST')return deny();
+        const input=await body(req);
+        if(!currentAdmin())return deny();
+        try{
+          if(route==='/api/users')await access.edit(user,input,currentAdmin);
+          if(route==='/api/session-days')access.setDays(input.days);
+          if(route==='/api/assignments'){
+            if(input.enabled&&!liveNotificationTarget(input))throw Error('客户不存在或账号已停用');
+            access.assign(input.id,input.account,input.phone,input.enabled);
+            events.permissions(input.id);
+          }
+          if(route==='/api/web-origin'){
+            const value=input.origin;
+            if(typeof value!=='string')throw Error('域名无效');
+            if(value&&(!value.startsWith('https://')||domainOrigin(value.slice(8))!==value))throw Error('请输入 HTTPS 域名，可包含端口');
+            save({...config,webOrigin:value||''});
+          }
+          events.revoke();
+          if(!currentAdmin())return json(res,200,{reauth:true});
+          return json(res,200,state());
+        }catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'用户或访问设置无效'});}
       }
       if(route==='/api/lan-settings'&&bindHost==='127.0.0.1'){
         if(method==='GET'){const value=lan.status();return json(res,200,local?{...value,editable:true}:{enabled:value.enabled,state:value.state,url:value.url,port:value.port,editable:false,interfaces:[]});}
@@ -245,19 +285,18 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           await lan.reconcile();return json(res,200,{...lan.status(),editable:true});
         }
       }
-      const accountId=url.searchParams.get('account')||'';
-      const account=accountId?accounts.find(accountId):null;
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
       const currentRules=account?.rules||config.rules,presentation=accountId?account?.presentation||null:config.presentation||null;
       const service=()=>accounts.service(accountId),ok=value=>json(res,200,value),q=key=>url.searchParams.get(key);
-      const endpoint=route.slice(5),accountSettings=()=>({...publicSettings(account),replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
+      const accountSettings=()=>({...publicSettings(account),replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(route.startsWith('/api/')){
         if(method==='GET'){
-          if(endpoint==='overview-view')return ok({summary:accounts.overview(),stats:account?service().stats():{},intentDistribution:account?service().intentDistribution(q('intentPeriod')||'all'):null,dashboard:account?{trend:service().dashboardTrend(),unread:service().unreadCount().messages}:null});
+          if(endpoint==='overview-view')return ok({summary:accounts.overview(scopedPhones),stats:account?service().stats(allowed):{},intentDistribution:account?service().intentDistribution(q('intentPeriod')||'all',allowed):null,dashboard:account?{trend:service().dashboardTrend(allowed),unread:service().unreadCount(allowed).messages}:null});
+          if(!admin&&endpoint==='account-view')return ok({rules:[],media:account?service().media.list():[],quick:account?service().utilities.quick():[]});
           if(endpoint==='account-view')return ok({rules:currentRules,rulesVersion:ruleVersion(currentRules),whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
-          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'');
-          if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(),selectedContact:selected&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount()});}
-          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
+          const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'',allowed);
+          if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1,allowed);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(allowed),selectedContact:selected&&canSee(selected)&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(allowed),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount(allowed)});}
+          const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(allowed),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
         }
@@ -274,12 +313,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           };
           if(Object.hasOwn(writes,endpoint)){
             if(!account)return json(res,400,{error:['backup','backup-delete','backup-restore'].includes(endpoint)?'请选择账号':'请先选择账号'});
-            const input=['backup','log-clear'].includes(endpoint)?undefined:await body(req);
+            const input=['backup','log-clear'].includes(endpoint)?undefined:checkedInput??await body(req);
             return ok(writes[endpoint](input)??{ok:true});
           }
         }
       }
-      if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,url.searchParams.get('overview')==='1');
+      if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,admin&&url.searchParams.get('overview')==='1',user.id);
       if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||'',automatic:autoUpdate()});
       if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy,automatic}=await body(req);if(automatic!==undefined&&typeof automatic!=='boolean')return json(res,400,{error:'无效自动更新设置'});if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});}
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
@@ -292,7 +331,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
       if(method==='GET'&&route==='/api/followup-overview')return ok(accounts.followupOverview());
-      if(method==='GET'&&route==='/api/accounts')return ok({accounts:accounts.list()});
+      if(method==='GET'&&route==='/api/accounts')return ok({accounts:admin?accounts.list():accounts.list().filter(a=>!a.archived&&scopedPhones(a.phone).length).map(({phone,label,kind})=>({phone,label,kind}))});
       if(method==='GET'&&route==='/api/whatsapp')return ok(accountSettings());
       if(method==='POST'&&route==='/api/whatsapp'){
         const saved=accounts.put(await body(req),accountId);return ok({ok:true,account:saved});
@@ -301,8 +340,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account)return json(res,400,{error:'请选择要删除的账号'});
         const {password,confirmation}=await body(req);
         if(confirmation!=='DELETE'||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入密码和删除确认'});
-        if(!await verifyPassword(req,res,password,'尝试过多，请稍后重试'))return;
-        try{return ok(accounts.deleteAccount(accountId));}catch(e){return json(res,409,{error:['账号不存在或编号无效','账号正在处理消息'].includes(e.message)?e.message:'删除失败，账号数据未确认清理，请检查本地配置或文件权限'});}
+        if(!await verifyPassword(req,res,password,'尝试过多，请稍后重试',user))return;
+        try{const result=accounts.deleteAccount(accountId);access.clearAccount(accountId);notificationLinks.clear();return ok(result);}catch(e){return json(res,409,{error:['账号不存在或编号无效','账号正在处理消息'].includes(e.message)?e.message:'删除失败，账号数据未确认清理，请检查本地配置或文件权限'});}
       }
       if(method==='POST'&&route==='/api/archive'){if(!account)return json(res,400,{error:'请选择账号'});const {archived}=await body(req);accounts.archive(accountId,archived);return ok({ok:true});}
       if(method==='POST'&&route==='/api/portable-export'){
@@ -381,28 +420,28 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/translation-message'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,id}=await body(req);
+        const {phone,id}=checkedInput??await body(req);
         if(typeof phone!=='string'||!phone||phone.length>256||typeof id!=='string'||!id||id.length>256)return json(res,400,{error:'无效消息'});
         try{return ok(await service().translateMessage(phone,id));}
         catch(e){return json(res,400,{error:['服务正在关闭或更新','请先启用消息翻译','该消息没有可翻译的文字','翻译处理中，请稍后重试','该消息不能重新翻译','重新翻译失败，请检查翻译服务'].includes(e.message)?e.message:'翻译失败'});}
       }
       if(method==='POST'&&route==='/api/translation-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,id}=await body(req);
+        const {phone,id}=checkedInput??await body(req);
         if(typeof phone!=='string'||!phone||phone.length>256||typeof id!=='string'||!id||id.length>256)return json(res,400,{error:'无效消息'});
         try{return ok(await service().retryTranslation(phone,id));}
         catch(e){return json(res,400,{error:['服务正在关闭或更新','请先启用消息翻译','仅支持重新翻译启用后的新消息','翻译处理中，请稍后重试','该消息不能重新翻译','重新翻译失败，请检查翻译服务'].includes(e.message)?e.message:'重新翻译失败'});}
       }
       if(method==='POST'&&route==='/api/speech-retranscribe'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,id,language=''}=await body(req);
+        const {phone,id,language=''}=checkedInput??await body(req);
         if(typeof phone!=='string'||!phone||phone.length>256||typeof id!=='string'||!id||id.length>256||typeof language!=='string'||!/^$|^(auto|bn|ne|gu|en|hi|ur|ar|fr|es|pt)$/.test(language))return json(res,400,{error:'无效消息或语言'});
         try{return ok(await service().retranscribeVoice(phone,id,language));}
         catch(e){return json(res,400,{error:['服务正在关闭或更新','请先启用语音识别','该消息不能重新识别','消息处理中，请稍后重试','语音识别配置已变更','重新识别失败，请检查识别服务、语言设置或语音附件'].includes(e.message)?e.message:'重新识别失败'});}
       }
       if(method==='POST'&&route==='/api/speech-retry'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,id,language=''}=await body(req);if(typeof phone!=='string'||typeof id!=='string'||!id||id.length>256||typeof language!=='string'||!/^$|^(auto|bn|ne|gu|en|hi|ur|ar|fr|es|pt)$/.test(language))return json(res,400,{error:'无效消息或语言'});
+        const {phone,id,language=''}=checkedInput??await body(req);if(typeof phone!=='string'||typeof id!=='string'||!id||id.length>256||typeof language!=='string'||!/^$|^(auto|bn|ne|gu|en|hi|ur|ar|fr|es|pt)$/.test(language))return json(res,400,{error:'无效消息或语言'});
         try{return ok(await service().retryVoice(phone,id,language));}catch(e){return json(res,400,{error:['请先启用语音识别','该消息不能重新识别','消息处理中，请稍后重试','服务正在关闭或更新','重新识别失败，请检查识别服务或语音附件'].includes(e.message)?e.message:'重新识别失败'});}
       }
       if(method==='POST'&&route==='/api/speech'){
@@ -420,11 +459,8 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/password'){
         const {current,password}=await body(req);
         if(typeof current!=='string'||current.length>1024||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入当前和新密码'});
-        const old=config.password,hash=await hashPassword(current,old.salt);
-        if(!crypto.timingSafeEqual(Buffer.from(hash,'hex'),Buffer.from(old.hash,'hex')))return json(res,401,{error:'当前密码错误'});
-        const salt=crypto.randomBytes(32).toString('hex'),nextHash=await hashPassword(password,salt);
-        if(config.password!==old)return json(res,409,{error:'密码已变更'});
-        save({...config,password:{salt,hash:nextHash}});sessions.clear();notificationLinks.clear();events.revoke();return ok({ok:true});
+        if(!await verifyPassword(req,res,current,'尝试过多，请稍后重试',user))return;
+        await access.edit(user,{...user,password},currentAdmin);events.revoke();return ok({ok:true});
       }
       if(method==='GET'&&route==='/api/gateway-monitor')return ok(['native','gateway'].includes(account?.kind)?accounts.gatewayMonitor(accountId):{state:'unknown'});
       if(method==='GET'&&route==='/api/gateway-compose'){
@@ -471,7 +507,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??'',presentation})});}
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});
-        try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, max-age=3600'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
+        try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, no-store'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
       }
       if(method==='GET'&&route==='/api/attachment'){
         if(!account)return json(res,400,{error:'请先选择账号'});
@@ -498,7 +534,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
         const timeline=url.searchParams.get('timeline')==='1'?{cursor:url.searchParams.get('cursor')||'',q:url.searchParams.get('q')||''}:null;
         const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids,url.searchParams.get('limit')||200,timeline):null;
-        if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories().map(r=>r.intent)].filter(Boolean))].slice(0,500);
+        if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories(allowed).map(r=>r.intent)].filter(Boolean))].slice(0,500);
         return json(res,data?200:404,data||{error:'客户不存在'});
       }
       if(method==='GET'&&route==='/api/media-file'){
@@ -530,14 +566,14 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,text,id,mediaId,takeover}=await body(req);
+        const {phone,text,id,mediaId,takeover}=checkedInput??await body(req);
         if(takeover!==undefined&&typeof takeover!=='boolean')return json(res,400,{error:'无效消息',rejected:true});
         if(manualRecovery.cancelled(id))return json(res,409,{error:'旧发送请求已取消，请重新发起',rejected:true});
-        try{return ok(await service().manualReply(phone,text,id,mediaId,takeover===true));}
+        try{return ok(await service().manualReply(phone,text,id,mediaId,takeover===true,user.username));}
         catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
       }
       if(method==='POST'&&route==='/api/pause'){
-        const {phone,paused}=await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
+        const {phone,paused}=checkedInput??await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
         if(!account)return json(res,400,{error:'请先选择账号'});
         service().pause(phone,paused);return ok({ok:true});
       }
@@ -583,7 +619,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{notificationLinks.sweep();void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
-  server.on('close',()=>{notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
+  server.on('close',()=>{access.close();notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
   return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);

@@ -9,7 +9,7 @@ test('dashboard redesign preserves unique controls and navigation targets',()=>{
  const tabs=[...html.matchAll(/data-tab="([^"]+)"/g)].map(m=>m[1]).sort();
  const panels=[...html.matchAll(/data-panel="([^"]+)"/g)].map(m=>m[1]).sort();
  assert.deepEqual(tabs,panels);
- assert.deepEqual(tabs,['accounts','inbox','media','overview','rules','settings']);
+ assert.deepEqual(tabs,['accounts','inbox','media','overview','rules','settings','users']);
  assert.match(css,/prefers-color-scheme:dark/);
  assert.match(css,/prefers-reduced-motion:reduce/);
  assert.match(css,/max-width:760px/);

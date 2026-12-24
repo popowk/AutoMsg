@@ -362,7 +362,7 @@ test('both queued destinations receive their own login link, duration and provid
    assert.equal(data.chat_link_valid_minutes,target.loginLinkMinutes);assert.ok(data.chat_url.endsWith('#chat='+slot));
    const msg={phone:'123456789',body:'Hello',received:clock,chatUrl:data.chat_url,chatLinkMinutes:target.loginLinkMinutes};
    for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
-    assert.ok(text.includes(slot==='primary'?'30 分钟内免密一次':'6 小时内免密一次'));assert.ok(text.endsWith(data.chat_url));
+    assert.ok(text.includes(slot==='primary'?'30 分钟内可自动分配，需登录':'6 小时内可自动分配，需登录'));assert.ok(text.endsWith(data.chat_url));
    }
    assert.equal(payload({...msg,chatUrl:''},'json').chat_link_valid_minutes,undefined);
   }

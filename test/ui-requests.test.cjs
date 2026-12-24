@@ -330,11 +330,11 @@ test('avatar retry backoff continues after transient failures without rapid retr
 });
 
 test('notification deep link removes the fragment before exchanging its capability',async()=>{
- const code=extract('async function consumeNotificationLink(){','action(async()=>{try{');
+ const code=extract('let pendingCode=null;','action(async()=>{try{');
  const events=[],location={hash:'#chat='+'a'.repeat(64),pathname:'/',search:''},history={replaceState:()=>events.push('clear')};
  const globalApi=async(name,body)=>{events.push(name);assert.equal(body.token,'a'.repeat(64));return {ok:true,account:'a',phone:'123456789'};};
- const consume=new Function('location','history','globalApi',code+';return consumeNotificationLink;')(location,history,globalApi);
- assert.deepEqual(await consume(),{ok:true,account:'a',phone:'123456789'});assert.deepEqual(events,['clear','notification-login']);
+ const {consume,pendingLink}=new Function('location','history','globalApi',code+';return {consume:consumeNotificationLink,pendingLink};')(location,history,globalApi);
+ assert.equal(await consume(),null);assert.deepEqual(events,['clear']);assert.equal(pendingLink().token,'a'.repeat(64));
  location.hash='#chat=bad';assert.equal(await consume(),null);
 });
 
@@ -395,7 +395,7 @@ test('rules synchronization preserves drafts, ignores stale account reads, and o
  assert.deepEqual(s.get().rules,[{id:'remote'}]);assert.equal(s.$('rule-scope').textContent,'Beta');
 });
 
-test('notification route stays across password login and already signed-in skips the one-time token',async()=>{
+test('notification route survives login and exchanges the original code only when signed in',async()=>{
  const code=extract('function pendingNotificationTarget(){','action(async()=>{try{');
  const token='a'.repeat(64),target='v1.'+'b'.repeat(56);
  const boot=new Function('code',`
@@ -403,7 +403,7 @@ test('notification route stays across password login and already signed-in skips
   const accountChoices=[{phone:'target-account',archived:false}],calls=[],location={hash:'#chat='+${JSON.stringify(token)}+'&target='+${JSON.stringify(target)},pathname:'/',search:''};
   const history={replaceState:(_,unused,path)=>{location.hash=path.includes('#')?path.slice(path.indexOf('#')):'';calls.push(['hash',location.hash]);}};
   const $=id=>id==='dashboard'?{hidden:!signedIn}:{inert:false};
-  const globalApi=async(name,body)=>{calls.push([name,body]);if(name==='auth')return {authenticated:signedIn};if(name==='notification-login')throw Error('Expired');if(name==='notification-target')return {ok:true,account:'target-account',phone:'customer-id'};};
+  const globalApi=async(name,body)=>{calls.push([name,body]);if(name==='auth')return {authenticated:signedIn};if(name==='notification-login'&&signedIn)return {ok:true,account:'target-account',phone:'customer-id'};};
   const choose=async id=>{account=id;calls.push(['choose',id]);};
   const tab=id=>calls.push(['tab',id]);
   const openConversation=async id=>{selectedCustomer=id;calls.push(['open',id]);};
@@ -415,16 +415,17 @@ test('notification route stays across password login and already signed-in skips
  assert.equal(await manual.openNotificationConversation(),false);
  manual.signIn();
  assert.equal(await manual.openNotificationConversation(),true);
- assert.deepEqual(manual.calls.slice(-5),[['notification-target',{target}],['choose','target-account'],['tab','inbox'],['open','customer-id'],['hash','']]);
+ assert.deepEqual(manual.calls.slice(-5),[['notification-login',{token,target}],['choose','target-account'],['tab','inbox'],['open','customer-id'],['hash','']]);
  const short=boot(code),compact='A'.repeat(43);
  short.location.hash='#c='+compact+'.'+target;
  assert.equal(await short.consumeNotificationLink(),null);
  assert.equal(short.location.hash,'#target='+target);
- assert.deepEqual(short.calls.find(([name])=>name==='notification-login'),['notification-login',{token:compact,target}]);
+ assert.equal(short.calls.some(([name])=>name==='notification-login'),false);
  short.signIn();assert.equal(await short.openNotificationConversation(),true);
+ assert.deepEqual(short.calls.find(([name])=>name==='notification-login'),['notification-login',{token:compact,target}]);
  const already=boot(code);already.signIn();
  await already.consumeNotificationLink();
  assert.equal(await already.openNotificationConversation(),true);
- assert.equal(already.calls.some(([name])=>name==='notification-login'),false);
+ assert.equal(already.calls.some(([name])=>name==='notification-login'),true);
  assert.equal(already.calls.some(([name,arg])=>name==='open'&&arg==='customer-id'),true);
 });

@@ -50,9 +50,9 @@ function createLan({handler,getConfig,source=os.networkInterfaces,port=8765}){
   const config=getConfig()||{};
   return {enabled:config.enabled===true,name:config.name||'',address:config.address||'',interfaces:interfaces(source),state,url:url(),port};
  }
- function allows(req){
+ function allows(req,httpsProxy=false){
   const latest=resolve(getConfig(),source);
-  return !!active&&latest?.name===active.name&&latest.address===active.address&&req.socket.localAddress===active.address&&privateIPv4(req.socket.remoteAddress)&&req.headers.host===active.address+':'+listener.address().port;
+  return !!active&&latest?.name===active.name&&latest.address===active.address&&req.socket.localAddress===active.address&&privateIPv4(req.socket.remoteAddress)&&(httpsProxy||req.headers.host===active.address+':'+listener.address().port);
  }
  return {reconcile,status,url,allows,close(){closed=true;stop();state='disabled';}};
 }

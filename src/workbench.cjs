@@ -27,10 +27,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  db.exec("CREATE INDEX IF NOT EXISTS outgoing_manual_created ON outgoing(created) WHERE state IN ('sent','device_sent','device_history'); CREATE INDEX IF NOT EXISTS outgoing_confirmed_phone ON outgoing(phone,created DESC) WHERE state IN ('sent','device_sent','device_history'); DROP INDEX IF EXISTS outgoing_sent;");
  if(!statement(db,'PRAGMA table_info(messages)').all().some(c=>c.name==='remote_id'))db.exec("ALTER TABLE messages ADD COLUMN remote_id TEXT NOT NULL DEFAULT ''");
  db.exec("CREATE TABLE IF NOT EXISTS outbound_receipts(phone TEXT NOT NULL,remote_id TEXT NOT NULL,level INTEGER NOT NULL,PRIMARY KEY(phone,remote_id))");
+ if(!columns(db,'outgoing').some(c=>c.name==='sender'))db.exec("ALTER TABLE outgoing ADD COLUMN sender TEXT NOT NULL DEFAULT ''");
  const receiptSql=table=>"COALESCE((SELECT r.level FROM outbound_receipts r WHERE r.phone="+table+".phone AND r.remote_id="+table+".remote_id),0) AS receipt_level";
  let active=0,compactSql;
  // Never return the native download envelope in conversation responses.
- const outgoingSql="SELECT id,phone,body,created,state,remote_id,error,media_id,"+receiptSql('outgoing')+",CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',substr(json_extract(attachment,'$.name'),1,120),'caption',substr(json_extract(attachment,'$.caption'),1,4096),'kind',substr(json_extract(attachment,'$.kind'),1,32),'mime',substr(json_extract(attachment,'$.mime'),1,100)) ELSE '' END AS attachment FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200";
+ const outgoingSql="SELECT id,phone,body,created,state,remote_id,error,media_id,sender,"+receiptSql('outgoing')+",CASE WHEN attachment<>'' AND json_valid(attachment) THEN json_object('name',substr(json_extract(attachment,'$.name'),1,120),'caption',substr(json_extract(attachment,'$.caption'),1,4096),'kind',substr(json_extract(attachment,'$.kind'),1,32),'mime',substr(json_extract(attachment,'$.mime'),1,100)) ELSE '' END AS attachment FROM outgoing WHERE phone=? ORDER BY created DESC,rowid DESC LIMIT 200";
  function compactConversationSql(){
   if(compactSql)return compactSql;
   // Build after reception migrations finish. The SQLite result must not
@@ -165,20 +166,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   if(unique.length>=20&&markMany)return Number(markMany.run(phone,JSON.stringify(unique)).changes);
   return transaction(db,()=>{let count=0;for(const id of unique)count+=Number(markOne.run(phone,id).changes);return count;});
  }
- const unreadCount=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
+ const allUnread=cachedQuery(db,()=>statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1').get());
  // Cache just the most recent query for this connection. Never reuse results
  // after a write, a different search, or an uncommitted transaction.
+ function unreadCount(allowed){
+  return allowed?statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1 AND phone IN (SELECT value FROM json_each(?))').get(JSON.stringify(allowed)):allUnread();
+ }
  let searchKey='',searchRows=null;
- function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope=''){
+ function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope='',allowed=null){
   // Keep existing defaults. Intent ranking uses the configured lead level,
   // not an invented score or an automatic change to the customer's category.
   const levelOrder="CASE WHEN "+(contactColumns.has('opted_out')?"c.opted_out=0 AND ":"")+"COALESCE(p.stage,'new') NOT IN ('won','closed') THEN CASE l.level WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END ELSE -1 END DESC";
   const order=sort==='latest'?'c.updated DESC,c.phone':sort==='pending'?'pending_manual DESC,unread DESC,c.updated DESC,c.phone':sort==='priority'?'pending_manual DESC,'+levelOrder+',unread DESC,c.updated DESC,c.phone':sort==='waiting'?'pending_manual DESC,pending_since ASC,c.updated DESC,c.phone':'unread DESC,c.updated DESC,c.phone';
   const searchMessages=scope==='messages'&&columns(db,'messages').some(c=>c.name==='body');
   const t=String(q||'').trim().slice(0,100),offset=Math.floor((Math.max(1,Math.min(10000,Number(page)||1))-1)*50);
-  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending,order,searchMessages]);
+  const key=JSON.stringify([t,stage,level,offset,!!unread,category,!!lookahead,!!pending,order,searchMessages,allowed]);
   if(key!==searchKey||!searchRows){
    const clauses=[],args=[];
+   if(allowed){clauses.push('c.phone IN (SELECT value FROM json_each(?))');args.push(JSON.stringify(allowed));}
    if(t){
     const phone=t.replace(/^\+/,'');
     const matches=['instr(lower(c.name),lower(?))>0','instr(c.phone,?)>0'];
@@ -201,14 +206,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // Callers must not mutate the cached data (including nested referral metadata).
   return structuredClone(searchRows());
  }
- function categories(){return statement(db,"SELECT intent,COUNT(*) AS count FROM contacts GROUP BY intent ORDER BY count DESC,intent LIMIT 500").all();}
+ function categories(allowed){return statement(db,"SELECT intent,COUNT(*) AS count FROM contacts"+(allowed?' WHERE phone IN (SELECT value FROM json_each(?))':'')+" GROUP BY intent ORDER BY count DESC,intent LIMIT 500").all(...(allowed?[JSON.stringify(allowed)]:[]));}
  // Count customers, not messages: a contact can belong to only one current category.
- function readIntentDistribution(start=null,end=null){
+ function readIntentDistribution(start=null,end=null,allowed=null){
   const totals={purchase:0,distributor:0,oem:0,support:0};
   const keys=new Map([['purchase','purchase'],['采购','purchase'],['购买','purchase'],['distributor','distributor'],['代理','distributor'],['代理商','distributor'],['oem/odm','oem'],['oem','oem'],['odm','oem'],['support','support'],['技术支持','support'],['售后支持','support']]);
   const values=[...keys.keys()];
   const received=start===null?'':" AND EXISTS(SELECT 1 FROM messages m WHERE m.phone=contacts.phone AND m.received>=? AND m.received<?)";
-  const groups=statement(db,"SELECT lower(trim(intent)) AS category,COUNT(*) AS total FROM contacts WHERE lower(trim(intent)) IN ("+values.map(()=>'?').join(',')+")"+received+" GROUP BY 1").all(...values,...(start===null?[]:[start,end]));
+  const groups=statement(db,"SELECT lower(trim(intent)) AS category,COUNT(*) AS total FROM contacts WHERE lower(trim(intent)) IN ("+values.map(()=>'?').join(',')+")"+received+(allowed?' AND phone IN (SELECT value FROM json_each(?))':'')+" GROUP BY 1").all(...values,...(start===null?[]:[start,end]),...(allowed?[JSON.stringify(allowed)]:[]));
   for(const {category,total} of groups)totals[keys.get(category)]+=total;
   return totals;
  }
@@ -218,7 +223,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const next=statement(db,'SELECT MIN(received) AS due FROM messages WHERE received>?').get(clock).due;
   return {totals:readIntentDistribution(start,clock+1),clock,until:Math.min(day+86400000,next??Infinity)};
  },(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until)]));
- function intentDistribution(period='all'){
+ function intentDistribution(period='all',allowed=null){
+  if(allowed){
+   const clock=now(),days=new Map([['today',1],['7d',7],['30d',30]]).get(period);
+   return readIntentDistribution(days?periods(clock).today[0]-(days-1)*86400000:null,clock+1,allowed);
+  }
   const ranged=periodIntentSnapshots.get(period);
   return {...(ranged?ranged(now()).totals:intentDistributionSnapshot())};
  }
@@ -227,13 +236,15 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   // JSON avoids spreadsheet formula injection and includes complete records.
   return statement(db,base+' ORDER BY c.updated DESC,c.phone LIMIT 10000').all().map(attribution);
  }
- function readStats(clock){
+ function readStats(clock,allowed=null){
+  const filter=allowed?' AND phone IN (SELECT value FROM json_each(?))':'';
+  const params=range=>allowed?[...range,JSON.stringify(allowed)]:range;
   const ranges=periods(clock),entries=Object.entries(ranges);
   const adSource="CASE WHEN json_valid(referral) THEN json_extract(referral,'$.type')='ad' ELSE 0 END";
-  const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COUNT(DISTINCT CASE WHEN "+adSource+" THEN phone END) AS adCustomers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?").join(' UNION ALL ');
-  const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state IN ('sent','device_sent','device_history')").join(' UNION ALL ');
-  const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>range));
-  const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>range));
+  const messageSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers,COUNT(DISTINCT CASE WHEN "+adSource+" THEN phone END) AS adCustomers,COALESCE(SUM(state='sent'),0) AS automatic,COALESCE(SUM(state IN ('failed','uncertain','interrupted')),0) AS errors FROM messages WHERE received>=? AND received<?"+filter).join(' UNION ALL ');
+  const outgoingSql=entries.map(([key])=>"SELECT '"+key+"' AS period,COUNT(*) AS manual FROM outgoing WHERE created>=? AND created<? AND state IN ('sent','device_sent','device_history')"+filter).join(' UNION ALL ');
+  const messages=statement(db,messageSql).all(...entries.flatMap(([,range])=>params(range)));
+  const outgoing=statement(db,outgoingSql).all(...entries.flatMap(([,range])=>params(range)));
   const manual=new Map(outgoing.map(row=>[row.period,row.manual]));
   const value=Object.fromEntries(messages.map(row=>[row.period,{
    messages:row.messages,customers:row.customers,adCustomers:row.adCustomers,automatic:row.automatic,errors:row.errors,manual:manual.get(row.period)
@@ -246,16 +257,17 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  const statsSnapshot=cachedQuery(db,readStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
  const dayMs=86400000;
- const trendSnapshot=cachedQuery(db,clock=>{
+ function readTrend(clock,allowed=null){
   const day=periods(clock).today[0],start=day-6*dayMs;
   const points=Array.from({length:7},(_,i)=>({date:new Date(start+i*dayMs+8*3600000).toISOString().slice(0,10),messages:0}));
-  const rows=statement(db,"SELECT CAST((received-?)/86400000 AS INTEGER) AS bucket,COUNT(*) AS total FROM messages WHERE received>=? AND received<=? GROUP BY 1").all(start,start,clock);
+  const rows=statement(db,"SELECT CAST((received-?)/86400000 AS INTEGER) AS bucket,COUNT(*) AS total FROM messages WHERE received>=? AND received<=?"+(allowed?' AND phone IN (SELECT value FROM json_each(?))':'')+" GROUP BY 1").all(start,start,clock,...(allowed?[JSON.stringify(allowed)]:[]));
   for(const {bucket,total} of rows)points[bucket].messages=total;
   const next=statement(db,"SELECT MIN(received) AS due FROM messages WHERE received>?").get(clock).due;
   return {points,clock,until:Math.min(day+dayMs,next??Infinity)};
- },(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
- function dashboardTrend(){return structuredClone(trendSnapshot(now()).points);}
- function stats(){return structuredClone(statsSnapshot(now()).value);}
+ }
+ const trendSnapshot=cachedQuery(db,readTrend,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
+ function dashboardTrend(allowed){return allowed?readTrend(now(),allowed).points:structuredClone(trendSnapshot(now()).points);}
+ function stats(allowed){return allowed?readStats(now(),allowed).value:structuredClone(statsSnapshot(now()).value);}
  // A period cohort measures from the first eligible inbound in that
  // period, not from takeover time. Only confirmed live manual sends count.
  // Ad coverage is customer-level and is not a purchase/conversion metric.
@@ -277,7 +289,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  const receptionSnapshot=cachedQuery(db,readReceptionStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
  function receptionStats(){return structuredClone(receptionSnapshot(now()).value);}
- async function reply(phone,text,id,mediaId='',takeover=false){
+ async function reply(phone,text,id,mediaId='',takeover=false,sender=''){
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){const storedText=prior.media_id?(prior.body.includes('\n')?prior.body.slice(prior.body.indexOf('\n')+1):''):prior.body;if(prior.phone!==phone||prior.media_id!==mediaId||storedText!==text)throw Error('请求 ID 重复');return prior;}
@@ -302,7 +314,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
     statement(db,"UPDATE contacts SET paused=1,takeover_reason='manual_send',takeover_at=? WHERE phone=?").run(now(),phone);
     statement(db,'DELETE FROM flows WHERE phone=?').run(phone);
    }
-   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id) VALUES(?,?,?,?,'sending',?)").run(id,phone,body,now(),mediaId);
+   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id,sender) VALUES(?,?,?,?,'sending',?,?)").run(id,phone,body,now(),mediaId,sender);
   });active++;
   const mark=(state,remote='',error='')=>statement(db,'UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
