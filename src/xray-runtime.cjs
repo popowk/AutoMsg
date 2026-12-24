@@ -8,7 +8,7 @@ const version='v26.10.31',MAX=64*1024*1024;
 const runtimeError=message=>Object.assign(Error(message),{code:'XRAY_RUNTIME_UNAVAILABLE'});
 const targets={
  darwin:{name:'Xray-macos-arm64-v8a.zip',sha:'0a05dca3bd311b0bc5a89c7ce56350cab1e829e131e4b2bcd48eb304fac07e9a',binary:'xray',arch:'arm64'},
- win32:{name:'Xray-windows-64.zip',sha:'2e04a9995a6f2ad1b28c0bb25c708ecb2695e43a1c9c7889c4b6ac2b48cf7a6a',binary:'xray.exe',arch:'x64'}
+ linux:{name:'Xray-linux-arm64-v8a.zip',sha:'1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d',binary:'xray',arch:'arm64'}
 };
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 async function downloadArchive(target,fetchImpl,mirror){
@@ -48,11 +48,11 @@ function createXrayRuntime(root,{platform=process.platform,arch=process.arch,fet
    fs.writeFileSync(zip,await downloadArchive(target,fetchImpl,mirror),{mode:0o600});
    fs.mkdirSync(unpack);fs.mkdirSync(stage);
    if(platform==='darwin')await run('/usr/bin/ditto',['-x','-k',zip,unpack],{timeout:30000,windowsHide:true});
-   else await run(path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe'),['-xf',zip,'-C',unpack],{timeout:30000,windowsHide:true});
+   else await run('/usr/bin/unzip',['-q',zip,'-d',unpack],{timeout:30000});
    const source=path.join(unpack,target.binary),st=fs.lstatSync(source);
    if(!st.isFile()||st.isSymbolicLink()||st.size<=0||st.size>MAX)throw Error('VLESS 内核文件无效');
    const out=path.join(stage,target.binary);fs.copyFileSync(source,out);
-   if(platform==='darwin')fs.chmodSync(out,0o700);
+   fs.chmodSync(out,0o700);
    const result=await run(out,['version'],{timeout:10000,windowsHide:true});
    if(!/Xray/i.test(String(result.stdout)))throw Error('VLESS 内核启动验证失败');
    for(const name of ['LICENSE','LICENSE.txt','README.md']){const p=path.join(unpack,name);if(fs.existsSync(p)&&fs.lstatSync(p).isFile())fs.copyFileSync(p,path.join(stage,'xray-'+name));}

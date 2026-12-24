@@ -4,7 +4,7 @@ const {spawn}=require('node:child_process');
 const {parseVless}=require('./vless.cjs');
 const children=new Set();
 process.once('exit',()=>{for(const child of children)try{child.kill();}catch{}});
-function executable(){return path.resolve(__dirname,'../.tools',process.platform==='win32'?'xray.exe':'xray');}
+function executable(){return path.resolve(__dirname,'../.tools','xray');}
 function reservePort(){
  return new Promise((resolve,reject)=>{
   const socket=net.createServer();socket.once('error',reject);

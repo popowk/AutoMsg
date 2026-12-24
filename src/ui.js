@@ -450,7 +450,7 @@ $('web-origin-form').onsubmit=action(async()=>{
 });
 let authRevision=0;
 async function init(){
-  const revision=++authRevision;const auth=await api('auth');if(revision!==authRevision)return;setup=!auth.configured;applyIdentity(auth.user);bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
+  const revision=++authRevision;const auth=await api('auth');if(revision!==authRevision)return;setup=!auth.configured;applyIdentity(auth.user);$('vps-migration').hidden=!auth.canMigrate;bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
   $('login').hidden=auth.authenticated;$('dashboard').hidden=!auth.authenticated;$('logout').hidden=!auth.authenticated;$('header-account').hidden=!auth.authenticated;
   $('auth-title').textContent=setup?'设置访问密码':'登录';$('auth-button').textContent=setup?'设置密码':'登录';
   $('password').autocomplete=setup?'new-password':'current-password';
@@ -1037,6 +1037,29 @@ $('recent-next').onclick=action(()=>changeRecentPage((inboxQuery.recentPage||1)+
 function setInboxView(recent){$('inbox-workspace').classList.toggle('show-recent',recent);$('show-customers').setAttribute('aria-pressed',String(!recent));$('show-recent').setAttribute('aria-pressed',String(recent));}
 $('show-customers').onclick=action(async()=>{setInboxView(false);await loadInbox();});
 $('show-recent').onclick=action(async()=>{setInboxView(true);await loadInbox();});
+function migrationSummary(data){
+ const notices=[data.native?data.native+' 个内置扫码账号':'',data.gateway?data.gateway+' 个 WAHA 账号需单独部署网关':'',data.vless?data.vless+' 个账号使用 VLESS，请安装 unzip 并核对出站网络':''].filter(Boolean);
+ return [data.accounts+' 个账号',data.users+' 位用户',data.assignments+' 项授权',data.contacts+' 位客户',data.messages+' 条来信',data.outgoing+' 条人工或设备消息',data.unread+' 条未读',data.media+' 个素材',data.cache+' 个缓存文件','约 '+(data.bytes/1048576).toFixed(1)+' MB',...notices].join(' · ');
+}
+$('vps-inspect').onclick=action(async()=>{
+ $('vps-summary').textContent=migrationSummary(await globalApi('vps-migration'));
+});
+$('vps-form').onsubmit=action(async()=>{
+ const current=$('vps-admin-password').value,password=$('vps-password').value,includeSessions=$('vps-sessions').checked;
+ if(password!==$('vps-confirm').value)throw Error('两次迁移密码不一致');
+ if(password===current)throw Error('请单独设置迁移密码');
+ const button=$('vps-export'),result=$('vps-result');
+ if(button.disabled)return;
+ button.disabled=true;$('vps-form').reset();result.textContent='正在生成整机快照并加密，请保持软件运行。';
+ try{
+  const response=await fetch('/api/vps-migration',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current,password,includeSessions})});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'导出失败');
+  $('vps-summary').textContent=migrationSummary(data.report);
+  result.textContent='已保存 '+(data.bytes/1048576).toFixed(1)+' MB。已保留 '+data.report.paired+' 个扫码登录。'+data.report.held+' 条未完成任务在新端暂停，需人工核对。文件位置 '+data.file;
+ }catch(error){result.textContent=error.message||'请检查本机 migrations 目录，确认文件是否已生成。';}
+ finally{button.disabled=false;}
+});
 function downloadJson(name,value){downloadBlob(name,new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));}
 $('export-customers').onclick=action(async()=>downloadJson('automsg-customers.json',await api('export-customers')));
 $('export-rules').onclick=()=>downloadJson('automsg-rules.json',{rules});

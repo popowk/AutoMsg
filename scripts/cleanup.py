@@ -22,6 +22,9 @@ def complete(r):
     # Any native asset requires the full native trio; never mistake a partial
     # native release for a valid legacy package.
     native = {f"AutoMsg-Lite-{v}-mac-arm64.zip", f"AutoMsg-Lite-{v}-win-x64.zip", f"AutoMsg-Lite-{v}-hot.json"}
+    linux = f"AutoMsg-Lite-{v}-linux-arm64.tar.gz"
+    if linux in names:
+        return (native - {f"AutoMsg-Lite-{v}-win-x64.zip"} | {linux}) <= names
     if native & names or (r["name"] or "").startswith("AutoMsg Lite "):
         return native <= names
     # New packages are ARM64-only; keep legacy releases eligible for the
@@ -46,6 +49,9 @@ def release_plan(releases, current_tag, latest_tag=None):
     keep = {current_tag, latest_tag}
     incomplete = [r["tag_name"] for r in candidates if not complete(r)]
     keep.update(incomplete)
+    # Retired Windows installations can still obtain their original installers.
+    if any(a["name"].endswith("-linux-arm64.tar.gz") for a in current["assets"]):
+        keep.update(r["tag_name"] for r in candidates if any(a["name"].endswith(("-win-x64.zip", "-win-x64.exe")) for a in r["assets"]))
     for preview, retain in [(False, 4), (True, 2)]:
         group = sorted((r for r in candidates if r["prerelease"] == preview and complete(r)), key=lambda r:version(r["tag_name"]), reverse=True)
         keep.update(r["tag_name"] for r in group[:retain])

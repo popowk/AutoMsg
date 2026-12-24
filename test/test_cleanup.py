@@ -87,6 +87,17 @@ class CleanupTests(unittest.TestCase):
         invalid = [{**replacements[0], "merged_at": None}, *replacements[1:]]
         self.assertFalse(cleanup.removable_branch(branch(name, sha=head), invalid, []))
 
+    def test_linux_releases_preserve_retired_windows_installers(self):
+        def version(n, target):
+            v = f"1.2.{n}"
+            return {"tag_name": f"v{v}-preview", "name": f"AutoMsg {v}", "draft": False, "prerelease": True,
+                    "assets": [{"name": f"AutoMsg-Lite-{v}-{name}", "size": 1, "state": "uploaded"}
+                               for name in ("mac-arm64.zip", target, "hot.json")]}
+        rows = [version(1, "win-x64.zip")] + [version(n, "linux-arm64.tar.gz") for n in range(2, 5)]
+        self.assertEqual(cleanup.release_plan(rows, "v1.2.4-preview"), (["v1.2.2-preview"], []))
+        rows[-1]["assets"].pop(1)
+        self.assertFalse(cleanup.complete(rows[-1]))
+
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,

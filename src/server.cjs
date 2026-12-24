@@ -20,6 +20,7 @@ const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
+const migration=require('./vps-migration.cjs');
 const {createNotificationLinks,validNotificationToken,shortLocator}=require('./notification-links.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
@@ -83,7 +84,7 @@ function createRequestTracker(now=Date.now){
  }
  return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='lite',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
+function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='lite',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
   if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
   const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses(networkInterfaces);
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -186,7 +187,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
         return res.end(fs.readFileSync(path.join(__dirname,name)));
       }
-      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate()}:{})});
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate(),canMigrate:local}:{})});
       if(method==='POST' && route==='/api/setup') {
         if(config.password || settingUp || !local) return json(res,403,{error:'请在本机首次设置密码'});
         settingUp=true;
@@ -275,7 +276,26 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           return json(res,200,state());
         }catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'用户或访问设置无效'});}
       }
+      if(route==='/api/vps-migration'){
+        // Export never returns the archive over HTTP. Keep full configuration
+        // backups on the administrator's machine, outside the served paths.
+        if(!admin||!local)return deny();
+        if(method==='GET')return json(res,200,migration.totals(dataDir,config));
+        if(method!=='POST')return deny();
+        const {current,password,includeSessions=false}=await body(req);
+        if(typeof includeSessions!=='boolean'||typeof current!=='string'||current.length>1024||typeof password!=='string'||password===current||password.trim().length<12||Buffer.byteLength(password)>1024)return json(res,400,{error:'请单独设置至少 12 个字符的迁移密码'});
+        if(!await verifyPassword(req,res,current,'尝试过多，请稍后重试',user))return;
+        if(!currentAdmin())return deny();
+        if(portableBusy||!accounts.idle())return json(res,409,{error:'账号或备份正在处理任务，请稍后重试'});
+        if(includeSessions&&(!vault?.available()||!accounts.nativeStopped()))return json(res,409,{error:'请先在本机停止所有扫码账号的连接，保留登录后再迁移'});
+        const original=config;
+        portableBusy=true;
+        try{return json(res,200,await migration.exportMigration(dataDir,original,password,()=>config===original&&currentAdmin()&&(!includeSessions||accounts.nativeStopped()),includeSessions?vault:null));}
+        catch(e){return json(res,400,{error:e.code==='ENOSPC'?'本机磁盘空间不足':/^[一-龥]/.test(e.message)?e.message:'无法生成迁移包，请检查本机磁盘空间和目录权限'});}
+        finally{portableBusy=false;}
+      }
       if(route==='/api/lan-settings'&&bindHost==='127.0.0.1'){
+        if(vps)return method==='GET'?json(res,200,{enabled:false,editable:false,state:'VPS 仅允许本机反向代理',port:8765}):deny();
         if(method==='GET'){const value=lan.status();return json(res,200,local?{...value,editable:true}:{enabled:value.enabled,state:value.state,url:value.url,port:value.port,editable:false,interfaces:[]});}
         if(method==='POST'){
           if(!local)return json(res,403,{error:'请在本机管理页修改局域网设置'});
@@ -613,7 +633,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     } finally {done();}
   };
   const server=http.createServer(handle);
-  if(bindHost==='127.0.0.1')lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
+  if(bindHost==='127.0.0.1'&&!vps)lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
   server.requestTimeout=30000;
   const cleanup=()=>{if(!draining&&requests.active()===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
@@ -626,4 +646,4 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
   })};
 }
-module.exports={createServer,addresses,createRequestTracker};
+module.exports={createServer,addresses,createRequestTracker,hashPassword};

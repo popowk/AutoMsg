@@ -13,7 +13,7 @@
     "test": "node scripts/check-syntax.cjs && node --test test/*.test.cjs",
     "benchmark": "node scripts/benchmark.cjs",
     "build:mac": "bash scripts/build-lite-mac.sh",
-    "build:win": "pwsh -File scripts/build-lite-win.ps1"
+    "build:linux": "bash scripts/build-lite-linux.sh"
   },
   "dependencies": {
     "baileys": "7.2.0",

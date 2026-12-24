@@ -9,3 +9,10 @@ release/
 src/hot-abi.json
 __pycache__/
 *.pyc
+
+# Private VPS transfers and per-instance vault keys
+*.amvps
+vault.key
+
+dist-lite/
+src/lite-hot-abi.json

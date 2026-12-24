@@ -45,6 +45,20 @@
 <section class="settings-card"><div class="settings-heading"><h3>通知访问域名</h3></div><form id="web-origin-form" class="stack"><label class="wide">HTTPS 地址<input id="web-origin" type="url" placeholder="https://chat.example.com"></label><p class="wide muted">通过本机或已启用的局域网 HTTPS 反向代理首次登录管理员账号时自动识别。可手动填写或清空，代理需保留 Host 并设置 X-Forwarded-Proto 为 https。</p><div class="settings-actions"><button>保存域名</button><button id="detect-origin" type="button">识别当前域名</button></div></form><p class="muted" role="status" id="web-origin-state"></p></section>
 <section class="settings-card"><div class="settings-heading"><h3>安全与访问</h3></div><p id="vault-status" class="muted"></p><div id="status"></div><details><summary>修改访问密码</summary><form id="password-form" class="stack"><label>当前密码<input type="password" id="current-password" required></label><label>新密码<input type="password" id="new-password" required></label><button>修改密码</button></form></details><details><summary>数据迁移</summary><div class="stack"><label>备份文件<input id="migration-file" type="file" accept=".amsg,application/octet-stream"></label><label>备份密码<input id="migration-password" type="password" autocomplete="off"></label><button id="migration-import" type="button">导入并创建停用账号</button><p class="muted">仅迁移内置扫码账号的聊天、客户、素材和规则，不迁移登录凭据。导入后重新扫码，自动回复保持关闭。</p></div></details></section>
 </div><div class="settings-grid settings-page" data-settings-page="maintenance" hidden>
+<section id="vps-migration" class="settings-card settings-full maintenance-card" hidden>
+<div class="settings-heading"><h3>整机迁移到 VPS</h3><button type="button" id="vps-inspect">核对数据量</button></div>
+<p class="muted">包含全部账号配置、接口密钥、用户与客户权限、聊天记录、素材和已缓存附件。迁移包保存在本机，密码丢失无法恢复。</p>
+<p id="vps-summary" role="status"></p>
+<form class="stack" id="vps-form" autocomplete="off">
+<label class="wide">当前管理员密码<input type="password" autocomplete="current-password" id="vps-admin-password" required></label>
+<label>迁移密码<input type="password" autocomplete="new-password" id="vps-password" required minlength="12" placeholder="至少 12 个字符"></label>
+<label>确认迁移密码<input type="password" autocomplete="new-password" id="vps-confirm" required minlength="12"></label>
+<label class="toggle wide"><input id="vps-sessions" type="checkbox" checked>保留 WhatsApp 内置扫码登录状态</label>
+<p class="muted wide">勾选后请在账号管理中停止所有扫码连接，切勿退出登录。迁移包包含设备登录权限，请严格保管。旧端停机后再启动 VPS。浏览器需重新登录。</p>
+<div class="settings-actions"><button id="vps-export">生成加密迁移包</button></div>
+</form>
+<p id="vps-result" role="status"></p>
+</section>
 <section class="settings-card settings-full maintenance-card update-card">
 <div class="settings-heading maintenance-heading"><div class="maintenance-title"><h3>软件更新</h3><span class="version-label">当前版本 <strong id="installed-version">—</strong></span></div><div class="settings-actions"><button id="check-update" type="button">检查更新</button><button id="apply-update" type="button" hidden>确认安装</button></div></div>
 <div class="maintenance-update-status"><p id="update-live" role="status">正在读取更新状态</p><p id="update-result" role="status" class="muted"></p></div>
