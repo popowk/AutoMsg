@@ -20,6 +20,7 @@ const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
 const portable=require('./portable-backup.cjs');
+const migration=require('./vps-migration.cjs');
 const {createNotificationLinks,validNotificationToken,shortLocator}=require('./notification-links.cjs');
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
@@ -186,7 +187,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
         return res.end(fs.readFileSync(path.join(__dirname,name)));
       }
-      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate()}:{})});
+      if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate(),canMigrate:local}:{})});
       if(method==='POST' && route==='/api/setup') {
         if(config.password || settingUp || !local) return json(res,403,{error:'请在本机首次设置密码'});
         settingUp=true;
@@ -274,6 +275,23 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           if(!currentAdmin())return json(res,200,{reauth:true});
           return json(res,200,state());
         }catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'用户或访问设置无效'});}
+      }
+      if(route==='/api/vps-migration'){
+        // Export never returns the archive over HTTP. Keep full configuration
+        // backups on the administrator's machine, outside the served paths.
+        if(!admin||!local)return deny();
+        if(method==='GET')return json(res,200,migration.totals(dataDir,config));
+        if(method!=='POST')return deny();
+        const {current,password}=await body(req);
+        if(typeof current!=='string'||current.length>1024||typeof password!=='string'||password===current||password.trim().length<12||Buffer.byteLength(password)>1024)return json(res,400,{error:'请单独设置至少 12 个字符的迁移密码'});
+        if(!await verifyPassword(req,res,current,'尝试过多，请稍后重试',user))return;
+        if(!currentAdmin())return deny();
+        if(portableBusy||!accounts.idle())return json(res,409,{error:'账号或备份正在处理任务，请稍后重试'});
+        const original=config;
+        portableBusy=true;
+        try{return json(res,200,await migration.exportMigration(dataDir,original,password,()=>config===original&&currentAdmin()));}
+        catch(e){return json(res,400,{error:e.code==='ENOSPC'?'本机磁盘空间不足':/^[一-龥]/.test(e.message)?e.message:'无法生成迁移包，请检查本机磁盘空间和目录权限'});}
+        finally{portableBusy=false;}
       }
       if(route==='/api/lan-settings'&&bindHost==='127.0.0.1'){
         if(method==='GET'){const value=lan.status();return json(res,200,local?{...value,editable:true}:{enabled:value.enabled,state:value.state,url:value.url,port:value.port,editable:false,interfaces:[]});}

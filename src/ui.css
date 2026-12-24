@@ -450,3 +450,4 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
 #grant-search :is(input,select),#session-days{width:100%}
 #grant-results,#assigned-customers{max-height:330px;overflow:auto;margin-bottom:10px}
 @media(max-width:840px){.access-layout{grid-template-columns:minmax(0,1fr)}#signed-user{display:none}}
+#vps-result{overflow-wrap:anywhere;user-select:text}#vps-summary{font-variant-numeric:tabular-nums}#vps-form{margin-block:12px}

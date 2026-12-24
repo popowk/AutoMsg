@@ -1,0 +1,25 @@
+[Unit]
+Description=AutoMsg VPS
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/automsg/live/data/.automsg-lite-v1
+
+[Service]
+Type=simple
+User=automsg
+Group=automsg
+WorkingDirectory=/opt/automsg
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node scripts/lite-host.cjs --data-dir /var/lib/automsg/live/data --key-file /var/lib/automsg/live/vault.key --port 8765
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=180
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/automsg/live/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
