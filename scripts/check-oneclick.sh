@@ -36,6 +36,14 @@ sed -i "s/$sha/$(printf '%064d' 0)/" "$fixture/releases"
 if printf 'y\n' | bash "$fixture/install"; then exit 1; fi
 [[ "$pid" == "$(systemctl show -p MainPID --value automsg)" ]]
 mv "$fixture/valid" "$fixture/releases"
+# Simulate a panel-only Node without npm. A newer inaccessible binary must be skipped.
+panel=/www/server/nodejs
+[[ ! -e "$panel" ]]
+mkdir -p "$panel"/{v26.99.0,v26.1.0,v26.0.1}/bin
+install -m 0700 /bin/false "$panel/v26.99.0/bin/node"
+install -m 0755 /opt/automsg/runtime/bin/node "$panel/v26.1.0/bin/node"
+ln -s "$panel/v26.1.0/bin/node" "$panel/v26.0.1/bin/node"
+sed -i '/^  case "\$1" in$/a\    https://nodejs.org/*) exit 1 ;;' "$fixture/install"
 # Mark this disposable fixture as older to exercise the upgrade path.
 jq '.version="0.0.1"' /opt/automsg/package.json > "$fixture/old"
 install -m 0644 "$fixture/old" /opt/automsg/package.json
@@ -45,6 +53,9 @@ if printf 'y\n' | bash "$fixture/fail"; then exit 1; fi
 systemctl is-active -q automsg
 printf 'y\n' | bash "$fixture/install"
 [[ $(jq -r .version /opt/automsg/package.json) == "$version" ]]
+[[ $(readlink /opt/automsg/runtime/bin/node) == "$panel/v26.1.0/bin/node" ]]
+[[ $(readlink "/proc/$(systemctl show -p MainPID --value automsg)/exe") == "$panel/v26.1.0/bin/node" ]]
+echo 'Panel Node.js 26 reused by systemd without npm or a second download'
 [[ "$key" == "$(sha256sum /var/lib/automsg/live/vault.key)" ]]
 curl -fsS http://127.0.0.1:8765/api/auth | jq -e '.configured'
 echo 'AutoMsg one-click install, systemd, idempotency, checksum, rollback and upgrade passed'

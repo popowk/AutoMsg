@@ -98,13 +98,21 @@ choose_mode() {
   origin="https://$domain"
 }
 prepare_node() {
-  local node_bin file hash
+  local node_bin file hash resolved
+  local -a panel=()
   mkdir -p "$work/runtime/bin"
-  for node_bin in /usr/local/bin/node /usr/bin/node; do
-    if [[ -x "$node_bin" && -x "${node_bin%/*}/npm" ]] && "$node_bin" -e "require('node:sqlite');if(process.arch!=='arm64'||!process.version.startsWith('v26.'))process.exit(1)" >/dev/null 2>&1; then
-      ln -s "$node_bin" "$work/runtime/bin/node"
+  # Resolve the panel's versioned binaries without changing its global default.
+  mapfile -t panel < <(printf '%s\n' /www/server/nodejs/{v,}26.*/bin/node | sort -Vr)
+  for node_bin in "${panel[@]}" /www/server/nodejs/bin/node /usr/local/bin/node /usr/bin/node; do
+    [[ -f "$node_bin" && -x "$node_bin" ]] || continue
+    resolved=$(realpath -e "$node_bin") || continue
+    [[ "$resolved" != "$app/"* && "$resolved" != /root/* && "$resolved" != /home/* ]] || continue
+    if timeout 10 runuser -u automsg -- env -i HOME="$data" PATH=/usr/bin:/bin "$resolved" -e "require('node:sqlite');if(process.arch!=='arm64'||!process.version.startsWith('v26.'))process.exit(1)" >/dev/null 2>&1; then
+      ln -s "$resolved" "$work/runtime/bin/node"
+      echo "复用 Node.js 26  $resolved"
       return
     fi
+    echo "跳过不兼容或服务账号不可用的 Node.js  $node_bin" >&2
   done
   echo '正在安装 AutoMsg 专用 Node.js 26，保留系统原有 Node.js。'
   download https://nodejs.org/dist/latest-v26.x/SHASUMS256.txt "$work/sums"
@@ -127,40 +135,13 @@ prepare_app() {
   download "https://api.github.com/repos/$repo/releases?per_page=50" "$work/releases.json"
   release=$(select_release "$work/releases.json")
   mkdir "$work/app"
-  if [[ "$release" == none ]]; then
-    # Bootstrap the first ARM build only while the combined release is pending.
-    local commit=5ec3f0e181d96001ec084b457c0d3c72ffd77c37
-    if [[ "$mode" == upgrade ]] && systemctl is-active -q automsg && health; then
-      echo '本机实例正常，暂无更新的 ARM64 发布包。'
-      exit 0
-    fi
-    echo '首个 ARM64 包尚未发布，将使用已验证的固定版本源码安装。'
-    install_missing git
-    git init -q "$work/source"
-    git -C "$work/source" fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
-    git -C "$work/source" checkout -q --detach "$commit"
-    [[ $(git -C "$work/source" rev-parse HEAD) == "$commit" ]] || die '源码版本不符'
-    version=0.1.765
-    (
-      cd "$work/source"
-      export PATH="$work/runtime/bin:$PATH"
-      GITHUB_RUN_NUMBER=765 node scripts/build-version.cjs
-      node scripts/hot-package.cjs prepare lite
-      node scripts/lite-dependencies.cjs "$work/app"
-      cp -R src deploy README.md LICENSE "$work/app/"
-      mkdir "$work/app/scripts"
-      cp scripts/{lite-host,vps-restore}.cjs "$work/app/scripts/"
-      (cd "$work/app" && npm ci --omit=dev --no-fund --no-audit --ignore-scripts)
-      node scripts/trim-lite.cjs "$work/app"
-    )
-  else
-    read -r version tag digest <<<"$release"
-    echo "安装 GitHub 发布版本 $tag"
-    [[ "$digest" == sha256:* ]] || die '发布包缺少 SHA-256 摘要'
-    download "https://github.com/$repo/releases/download/$tag/AutoMsg-Lite-$version-linux-arm64.tar.gz" "$work/app.tar.gz"
-    verify_file "$work/app.tar.gz" "${digest#sha256:}"
-    tar -xzf "$work/app.tar.gz" --no-same-owner -C "$work/app"
-  fi
+  [[ "$release" != none ]] || die '没有可用的 ARM64 发布包，现有服务不变'
+  read -r version tag digest <<<"$release"
+  echo "安装 GitHub 发布版本 $tag"
+  [[ "$digest" == sha256:* ]] || die '发布包缺少 SHA-256 摘要'
+  download "https://github.com/$repo/releases/download/$tag/AutoMsg-Lite-$version-linux-arm64.tar.gz" "$work/app.tar.gz"
+  verify_file "$work/app.tar.gz" "${digest#sha256:}"
+  tar -xzf "$work/app.tar.gz" --no-same-owner -C "$work/app"
   mv -T "$work/runtime" "$work/app/runtime"
   chmod -R a+rX,go-w "$work/app"
   [[ $(jq -er '.version' "$work/app/package.json") == "$version" ]] || die '安装包版本不一致'
@@ -173,7 +154,6 @@ provision() {
   [[ $(id -u automsg) != 0 && $(id -gn automsg) == automsg && $(getent passwd automsg | cut -d: -f6) == "$data" ]] || die '检测到同名非专用用户'
   install -d -m 0700 -o automsg -g automsg "$data"
   chmod 0711 "$work"
-  as_service "$work/app" "$work/app/scripts/lite-host.cjs" --self-test
 }
 prepare_data() {
   [[ "$mode" != upgrade ]] || return 0
@@ -263,12 +243,13 @@ main() {
   trap cleanup EXIT
   trap 'exit 130' INT TERM HUP
   install_missing ca-certificates curl jq unzip xz-utils
+  provision
   prepare_node
   prepare_app
+  as_service "$work/app" "$work/app/scripts/lite-host.cjs" --self-test
   if ! systemctl is-active -q automsg; then
-    "$work/app/runtime/bin/node" -e "require('node:net').createServer().listen(8765,'127.0.0.1',function(){this.close()})" || die '本机 8765 端口被占用'
+    as_service "$work/app" -e "require('node:net').createServer().listen(8765,'127.0.0.1',function(){this.close()})" || die '本机 8765 端口被占用'
   fi
-  provision
   prepare_data
   switch_app
   echo "AutoMsg $version 已就绪，后端 http://127.0.0.1:8765"
