@@ -124,11 +124,11 @@ test('parent control pipe delivers key without EOF and closes service gracefully
   assert.equal(result[0],0);assert.equal(fs.existsSync(path.join(root,'.running')),false);
  }finally{clearTimeout(timer);if(child.exitCode===null&&child.signalCode===null){child.kill();await exited;}fs.rmSync(temp,{recursive:true,force:true});}
 });
-test('Windows Lite full update selects only x64 ZIP',()=>{
+test('Linux updates select ARM64 only and reject retired Windows packages',()=>{
  const {selectRelease}=require('../src/releases.cjs');
- const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-win-x64.exe',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-win-x64.zip',state:'uploaded',size:1}]}];
- assert.equal(selectRelease(rows,'0.1.1','preview','win32','x64','lite').asset,'AutoMsg-Lite-0.1.2-win-x64.zip');
- assert.equal(selectRelease(rows,'0.1.1','preview','win32','arm64','lite').state,'unsupported');
+ const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-win-x64.exe',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz',state:'uploaded',size:1}]}];
+ assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64','lite').asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');
+ assert.equal(selectRelease(rows,'0.1.1','preview','win32','x64','lite').state,'unsupported');
 });
 
 test('automatic update policy defaults on, preserves authenticated browser work and honors opt-out',async()=>{
@@ -218,13 +218,13 @@ test('macOS menu bar displays only a transparent appearance-aware template glyph
 
 test('native launchers resolve installed Node 26 only and release archives omit bundled runtime',()=>{
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
- const mac=read('lite/macos/main.swift'),win=read('lite/windows/Program.cs'),mb=read('scripts/build-lite-mac.sh'),wb=read('scripts/build-lite-win.ps1');
+ const mac=read('lite/macos/main.swift'),mb=read('scripts/build-lite-mac.sh'),linux=read('scripts/build-lite-linux.sh');
  assert.match(mac,/func systemNode\(\)/);assert.match(mac,/\/opt\/homebrew\/opt\/node@26\/bin\/node/);assert.match(mac,/require\('node:sqlite'\)/);
- assert.match(win,/ProcessStartInfo\(SystemNode\(\)/);assert.match(win,/NVM_SYMLINK/);for(const source of [mac,win]){assert.ok(source.includes("process.versions.node.split('.')[0]!=='26'"));assert.doesNotMatch(source,/node@24|v24\.|Node\.js 24|\['24','26'\]/);}assert.match(win,/require\('node:sqlite'\)/);
+ for(const source of [mac]){assert.ok(source.includes("process.versions.node.split('.')[0]!=='26'"));assert.doesNotMatch(source,/node@24|v24\.|Node\.js 24|\['24','26'\]/);}
  assert.doesNotMatch(mac,/child\.executableURL = resources\.appendingPathComponent\("node"\)/);
- assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.doesNotMatch(wb,/Copy-Item \(Get-Command node\.exe\)/);
- assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(wb,/Unexpected bundled Node.js in ZIP/);
- assert.match(mac,/--node-version/);assert.match(win,/--verify-node-major/);
+ assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.match(linux,/requireNode26/);
+ assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(linux,/--self-test/);
+ assert.match(mac,/--node-version/);
 });
 
 
@@ -284,4 +284,14 @@ test('runtime health export is authenticated and contains bounded numeric proces
   assert.ok(d.runtime.rssBytes>0);assert.ok(d.runtime.uptimeSeconds>=0);assert.equal(d.reception.loadedServices,0);assert.deepEqual(d.reception.accounts,[]);
   assert.ok(d.cloud.translation.budget);assert.doesNotMatch(JSON.stringify(d),/health-test-secret/);
  }finally{try{await host?.close();}finally{key.fill(0);fs.rmSync(root,{recursive:true,force:true});}}
+});
+
+test('Linux releases the instance lock after an unclean process exit',{skip:process.platform!=='linux'},()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-reboot-'));
+ try{
+  const child=require('node:child_process').spawnSync(process.execPath,['-e',"require(process.argv[1]).claim(process.argv[2]); process.kill(process.pid,'SIGKILL')",require.resolve('../scripts/lite-host.cjs'),root]);
+  assert.equal(child.signal,'SIGKILL');
+  const release=claim(root);
+  try{assert.throws(()=>claim(root),/锁定/);}finally{release();}
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

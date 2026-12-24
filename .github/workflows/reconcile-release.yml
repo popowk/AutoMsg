@@ -76,7 +76,7 @@ jobs:
             id="$(jq -r .id <<<"$run")"; attempt="$(jq -r .run_attempt <<<"$run")"
             [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[12]$ ]] || continue
             jobs="$(gh api "repos/$REPO/actions/runs/$id/attempts/$attempt/jobs?per_page=100")"
-            if ! jq -e 'any(.jobs[]; .name == "mac" and .conclusion == "cancelled") and any(.jobs[]; .name == "dependencies" and .conclusion == "success") and any(.jobs[]; .name == "windows" and .conclusion == "success") and all(.jobs[]; .conclusion != "failure")' <<<"$jobs" >/dev/null; then continue; fi
+            if ! jq -e 'any(.jobs[]; .name == "mac" and .conclusion == "cancelled") and any(.jobs[]; .name == "dependencies" and .conclusion == "success") and any(.jobs[]; .name == "linux" and .conclusion == "success") and all(.jobs[]; .conclusion != "failure")' <<<"$jobs" >/dev/null; then continue; fi
             pr="$(gh api "repos/$REPO/pulls/$number")"
             if ! jq -e --arg head "$head" --arg base "$base" '.state == "open" and .draft == false and .head.sha == $head and .base.sha == $base' <<<"$pr" >/dev/null; then continue; fi
             [[ "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" == "$base" ]] || exit 0

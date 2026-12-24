@@ -10,10 +10,11 @@ User=automsg
 Group=automsg
 WorkingDirectory=/opt/automsg
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env node scripts/lite-host.cjs --data-dir /var/lib/automsg/live/data --key-file /var/lib/automsg/live/vault.key --port 8765
+ExecStart=/usr/bin/env node scripts/lite-host.cjs --data-dir /var/lib/automsg/live/data --key-file /var/lib/automsg/live/vault.key --port 8765 --managed --vps
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=180
+RestartForceExitStatus=75
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict

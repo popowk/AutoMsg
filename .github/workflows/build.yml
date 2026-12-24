@@ -36,7 +36,7 @@ jobs:
   mac:
     needs: dependencies
     # Retry on the other standard Apple Silicon image if the first pool is unavailable.
-    runs-on: ${{ github.run_attempt != '2' && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ github.run_attempt != '2' && 'macos-15' || 'macos-26' }}
     outputs:
       notarized: ${{ steps.package.outputs.notarized }}
     env:
@@ -81,14 +81,9 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
-  windows:
+  linux:
     needs: dependencies
-    runs-on: windows-2025
-    outputs:
-      signed: ${{ steps.package.outputs.signed }}
-    env:
-      WIN_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_LINK || '' }}
-      WIN_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,7 +96,7 @@ jobs:
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
-          path: ~/AppData/Local/npm-cache
+          path: ~/.npm
           key: automsg-npm-${{ runner.os }}-node26-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             automsg-npm-${{ runner.os }}-node26-
@@ -110,21 +105,19 @@ jobs:
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
-      - name: Build and verify native Windows x64 Lite ZIP
-        id: package
-        timeout-minutes: 15
-        shell: pwsh
-        run: ./scripts/build-lite-win.ps1
-      - run: node scripts/hot-package.cjs bundle preview lite
+      - name: Verify ARM64 proxy runtime
+        run: node scripts/xray-release.cjs
+      - name: Build and verify extracted Ubuntu ARM64 archive
+        run: bash scripts/build-lite-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: win-lite-build
-          path: dist-lite/*.zip
+          name: linux-lite-build
+          path: dist-lite/*.tar.gz
           if-no-files-found: error
           overwrite: true
           retention-days: 3
   publish:
-    needs: [mac, windows]
+    needs: [mac, linux]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -182,7 +175,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
           MAC_NOTARIZED: ${{ needs.mac.outputs.notarized }}
-          WIN_SIGNED: ${{ needs.windows.outputs.signed }}
         shell: bash
         run: |
           set -euo pipefail
@@ -202,7 +194,7 @@ jobs:
           channel=preview
           tag="v$version-preview"
           args=(--prerelease --latest=false)
-          if [[ "$MAC_NOTARIZED" == true && "$WIN_SIGNED" == true ]]; then
+          if [[ "$MAC_NOTARIZED" == true ]]; then
             channel=stable
             tag="v$version"
             args=(--latest)
@@ -216,9 +208,9 @@ jobs:
           fi
           [[ "$decision" == publish ]]
           node scripts/hot-package.cjs bundle "$channel" lite
-          files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-win-x64.zip" "release/AutoMsg-Lite-$version-hot.json")
+          files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-linux-arm64.tar.gz" "release/AutoMsg-Lite-$version-hot.json")
           for f in "${files[@]}"; do test -s "$f"; done
-          notes="Native desktop release. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED; Windows signed: $WIN_SIGNED."
+          notes="Apple Silicon + Ubuntu 24.04 ARM64. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED. VPS deployment instructions in deploy/VPS.md."
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
             if [[ "$(jq -r .isDraft <<< "$info")" == true ]]; then

@@ -63,7 +63,7 @@ jobs:
           jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"
           if ! jq -e '([.jobs[] | select(.name == "dependencies" and .conclusion == "success")] | length) == 1 and
             ([.jobs[] | select(.name == "mac" and .conclusion == "success")] | length) == 1 and
-            ([.jobs[] | select(.name == "windows" and .conclusion == "success")] | length) == 1' <<<"$jobs" >/dev/null; then
+            ([.jobs[] | select(.name == "linux" and .conclusion == "success")] | length) == 1' <<<"$jobs" >/dev/null; then
             echo "Both native builds must succeed; skip."
             exit 0
           fi

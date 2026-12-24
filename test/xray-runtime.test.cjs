@@ -26,3 +26,18 @@ test('optional core prefers configured download mirror, falls back to official r
  offline=false;clock+=30001;await runtime.ensure();assert.equal(urls.length,4);await runtime.ensure();assert.equal(urls.length,4);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('Linux ARM64 extracts its pinned Xray runtime and grants owner-only execution',async t=>{
+ const {targets}=require('../src/xray-runtime.cjs');
+ assert.equal(targets.linux.name,'Xray-linux-arm64-v8a.zip');
+ assert.match(targets.linux.sha,/^[0-9a-f]{64}$/);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-linux-xray-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const archive=Buffer.from('linux archive fixture');
+ const target={...targets.linux,sha:crypto.createHash('sha256').update(archive).digest('hex')};
+ const runtime=createXrayRuntime(root,{platform:'linux',arch:'arm64',target,fetchImpl:async()=>new Response(archive),run:async(exe,args)=>{
+  if(exe==='/usr/bin/unzip'){assert.equal(args[2],'-d');fs.writeFileSync(path.join(args[3],'xray'),'binary');}
+  else assert.equal(fs.statSync(exe).mode&0o777,0o700);
+  return {stdout:'Xray version'};
+ }});
+ assert.equal(path.basename(await runtime.ensure()),'xray');
+});

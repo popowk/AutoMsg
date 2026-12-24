@@ -1,6 +1,20 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const FORMAT='automsg-auth-encrypted-v1';
+// Preserve the engine's BufferJSON representation exactly across platform changes.
+function validRecordName(name){
+ return typeof name==='string'&&/^[A-Za-z0-9_@+=-][A-Za-z0-9_@.+=-]{0,229}\.json$/.test(name);
+}
+function transferRecord(bytes,source,destination){
+ try{
+  const value=JSON.parse(bytes.toString('utf8'));
+  if(value?.format!==FORMAT||typeof value.data!=='string'||!source?.available()||!destination?.available())throw Error();
+  const raw=source.decrypt(Buffer.from(value.data,'base64'));
+  const parsed=JSON.parse(raw);
+  const paired=!!parsed?.me?.id||parsed?.registered===true;
+  return {paired,bytes:Buffer.from(JSON.stringify({format:FORMAT,data:destination.encrypt(raw).toString('base64')}))};
+ }catch{throw Error('扫码会话无法安全转移，请在本机检查账号状态');}
+}
 function createAuthStore(folder,lib,vault){
  if(!vault?.available())throw Error('系统安全存储不可用');
  if(!lib.BufferJSON||typeof lib.initAuthCreds!=='function')throw Error('扫码凭据接口不兼容');
@@ -31,4 +45,4 @@ function createAuthStore(folder,lib,vault){
   set:async data=>{for(const [type,rows] of Object.entries(data))for(const [id,v] of Object.entries(rows||{})){const name=type+'-'+id+'.json';if(v===null||v===undefined)remove(name);else write(name,v);}},
  }},saveCreds:async()=>write('creds.json',creds)};
 }
-module.exports={createAuthStore};
+module.exports={createAuthStore,validRecordName,transferRecord};

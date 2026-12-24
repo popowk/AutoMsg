@@ -4,7 +4,8 @@ const {DatabaseSync}=require('node:sqlite');
 const {createGunzip}=require('node:zlib');
 const {Writable}=require('node:stream');
 const {pipeline}=require('node:stream/promises');
-const {MAGIC,shared,accountFiles,totals,check,keyFor}=require('../src/vps-migration.cjs');
+const {transferRecord,validRecordName}=require('../src/auth-store.cjs');
+const {MAGIC,LEGACY,transferVault,recordLimit,sessionRecords,shared,accountFiles,totals,check,keyFor}=require('../src/vps-migration.cjs');
 const {keyVault,requireNode26}=require('./lite-host.cjs');
 const {writeConfig,readConfig}=require('../src/vault.cjs');
 const {validateRules}=require('../src/rules.cjs');
@@ -14,7 +15,7 @@ const marker='.automsg-lite-v1',hold='.awaiting-cutover';
 const invalid=()=>Error('迁移包不完整或格式不兼容');
 const readJson=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 // Exact-length reads avoid buffering a large SQLite file or attachment.
-async function unpack(stream,root){
+async function unpack(stream,root,source,target){
  const iterator=stream[Symbol.asyncIterator]();
  let block=Buffer.alloc(0),config,report;
  async function take(length,fd){
@@ -40,6 +41,14 @@ async function unpack(stream,root){
    config=JSON.parse((await take(size)).toString('utf8'));
    allowed=new Set([...shared,...accountFiles(config),'cloud-usage.json']);
    phones=new Set(config.accounts.map(a=>a.phone));
+  }else if(name.startsWith('native-sessions/')){
+   const parts=name.split('/'),[,phone,record]=parts;
+   if(!source||parts.length!==3||!phones.has(phone)||!validRecordName(record)||size>recordLimit||
+      !config.accounts.some(a=>a.phone===phone&&a.kind==='native'))throw invalid();
+   const dir=path.join(root,'native-sessions',phone);
+   fs.mkdirSync(dir,{recursive:true,mode:0o700});
+   const {bytes}=transferRecord(await take(size),source,target);
+   fs.writeFileSync(path.join(dir,record),bytes,privateFile);
   }else if(name==='manifest.json'){
    if(size>65536)throw invalid();
    report=JSON.parse((await take(size)).toString('utf8'));
@@ -59,12 +68,12 @@ async function unpack(stream,root){
  if(block.length||!(await iterator.next()).done||!Array.isArray(report.files)||report.files.length!==seen.size||report.files.some(name=>!seen.has(name)))throw invalid();
  return {config,report};
 }
-async function extract(file,password,root){
+async function extract(file,password,root,target){
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
- let key;
+ let key,wrapped;
  try{
   const st=fs.fstatSync(fd),prefix=Buffer.alloc(MAGIC.length+28),tag=Buffer.alloc(16);
-  if(!st.isFile()||st.size<=prefix.length+16||fs.readSync(fd,prefix,0,prefix.length,0)!==prefix.length||!prefix.subarray(0,MAGIC.length).equals(MAGIC)||fs.readSync(fd,tag,0,16,st.size-16)!==16)throw invalid();
+  if(!st.isFile()||st.size<=prefix.length+16||fs.readSync(fd,prefix,0,prefix.length,0)!==prefix.length||![MAGIC,LEGACY].some(m=>prefix.subarray(0,m.length).equals(m))||fs.readSync(fd,tag,0,16,st.size-16)!==16)throw invalid();
   key=await keyFor(password,prefix.subarray(MAGIC.length,MAGIC.length+16));
   function decrypt(){
    const d=crypto.createDecipheriv('aes-256-gcm',key,prefix.subarray(-12));d.setAAD(prefix);d.setAuthTag(tag);
@@ -73,12 +82,13 @@ async function extract(file,password,root){
   // Authenticate before interpreting any record, then verify again on extraction.
   try{await pipeline(...decrypt(),new Writable({write(_chunk,_encoding,done){done();}}));}
   catch{throw Error('迁移密码错误或文件损坏');}
+  if(prefix.subarray(0,MAGIC.length).equals(MAGIC))wrapped=transferVault(key);
   let data;
-  await pipeline(...decrypt(),createGunzip(),async source=>{data=await unpack(source,root);});
+  await pipeline(...decrypt(),createGunzip(),async source=>{data=await unpack(source,root,wrapped,target);});
   return data;
- }finally{key?.fill(0);fs.closeSync(fd);}
+ }finally{wrapped?.clear();key?.fill(0);fs.closeSync(fd);}
 }
-function verify(root,config,report){
+function verify(root,config,report,vault){
  validateRules(config.rules);
  for(const account of config.accounts)validateRules(account.rules||[]);
  const files=new Set([...accountFiles(config),...shared,'cloud-usage.json']);
@@ -90,7 +100,14 @@ function verify(root,config,report){
  }
  const result=totals(root,config);
  for(const field of Object.keys(result))if(field!=='bytes'&&result[field]!==report[field])throw Error('迁移前后数据数量不一致');
- return {...result,held:report.held,started:report.started};
+ const sessions=sessionRecords(root,config);
+ let paired=0;
+ for(const {name} of sessions){
+  const state=transferRecord(fs.readFileSync(path.join(root,name)),vault,vault);
+  if(name.endsWith('/creds.json')&&state.paired)paired++;
+ }
+ if(sessions.length!==(report.sessionRecords??0)||paired!==(report.paired??0))throw Error('扫码会话数量不一致，请重新迁移');
+ return {...result,paired,sessionRecords:sessions.length,held:report.held,started:report.started};
 }
 async function restore(file,destination,password){
  // Never merge or replace an existing installation, even an empty directory.
@@ -98,8 +115,8 @@ async function restore(file,destination,password){
  const root=path.join(destination,'data'),key=crypto.randomBytes(32);
  try{
   fs.mkdirSync(root,{mode:0o700});
-  const {config,report}=await extract(file,password,root);
-  const result=verify(root,config,report);
+  const {config,report}=await extract(file,password,root,keyVault(key));
+  const result=verify(root,config,report,keyVault(key));
   config.lan={enabled:false};
   for(const account of config.accounts)if(account.kind==='native')account.nativeRunning=false;
   fs.writeFileSync(path.join(destination,'vault.key'),key,privateFile);
@@ -117,7 +134,7 @@ function activate(destination,origin){
  const key=fs.readFileSync(path.join(destination,'vault.key'));
  try{
   const vault=keyVault(key),config=readConfig(readJson(settings),vault);
-  const result=verify(root,config,readJson(path.join(destination,'report.json')));
+  const result=verify(root,config,readJson(path.join(destination,'report.json')),vault);
   const tmp=settings+'.new';
   fs.writeFileSync(tmp,JSON.stringify(writeConfig({...config,webOrigin:origin},vault)),privateFile);
   fs.renameSync(tmp,settings);
@@ -125,18 +142,34 @@ function activate(destination,origin){
   return result;
  }finally{key.fill(0);}
 }
+async function init(destination,origin,password){
+ if(!origin?.startsWith('https://')||domainOrigin(origin.slice(8))!==origin)throw Error('请输入 HTTPS 访问域名，可含端口，不含路径');
+ if(typeof password!=='string'||password.trim().length<12||password.length>1024)throw Error('新管理员密码需为 12 至 1024 个字符');
+ const salt=crypto.randomBytes(32).toString('hex'),hash=await require('../src/server.cjs').hashPassword(password,salt);
+ const key=crypto.randomBytes(32),root=path.join(destination,'data');
+ fs.mkdirSync(destination,{mode:0o700});
+ try{
+  fs.mkdirSync(root,{mode:0o700});
+  fs.writeFileSync(path.join(destination,'vault.key'),key,privateFile);
+  const config={password:{salt,hash},rules:[],accounts:[],lan:{enabled:false},webOrigin:origin};
+  fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify(writeConfig(config,keyVault(key))),privateFile);
+  fs.writeFileSync(path.join(root,marker),'AutoMsg Lite\n',privateFile);
+ }catch(e){fs.rmSync(destination,{recursive:true,force:true});throw e;}
+ finally{key.fill(0);}
+}
 async function main(){
  requireNode26();
  const [cmd,a,b,...rest]=process.argv.slice(2);
  if(cmd==='activate'&&a&&b&&rest.length===1&&rest[0]==='--source-stopped'){
-  console.log(activate(path.resolve(a),b));console.log('已启用，请启动 VPS 服务并重新扫码。');return;
+  console.log(activate(path.resolve(a),b));console.log('已启用。请启动 VPS 服务，在账号管理中点击启动以恢复原连接。仅在 WhatsApp 要求时重新扫码。');return;
  }
- if(cmd!=='restore'||!a||!b||rest.length||process.stdin.isTTY)throw Error('恢复需要从标准输入读取迁移密码。请参阅 VPS 迁移说明。');
+ if(!['init','restore'].includes(cmd)||!a||!b||rest.length||process.stdin.isTTY)throw Error('恢复需要从标准输入读取迁移密码。请参阅 VPS 迁移说明。');
  let password='';
  process.stdin.setEncoding('utf8');
  for await(const chunk of process.stdin){password+=chunk;if(password.length>1026)throw invalid();}
+ if(cmd==='init'){await init(path.resolve(a),b,password.replace(/\r?\n$/,''));console.log('已初始化空实例，管理员为 admin');return;}
  console.log(await restore(path.resolve(a),path.resolve(b),password.replace(/\r?\n$/,'')));
  console.log('离线核对通过。请确认旧端已停机，再执行 activate。');
 }
 if(require.main===module)main().catch(e=>{console.error(e.code==='EEXIST'?'目标目录已存在，请使用新目录':/^[一-龥]/.test(e.message)?e.message:'恢复失败，请检查迁移包、目录权限和可用空间');process.exitCode=1;});
-module.exports={restore,activate};
+module.exports={restore,activate,init};

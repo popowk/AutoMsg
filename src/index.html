@@ -53,7 +53,8 @@
 <label class="wide">当前管理员密码<input type="password" autocomplete="current-password" id="vps-admin-password" required></label>
 <label>迁移密码<input type="password" autocomplete="new-password" id="vps-password" required minlength="12" placeholder="至少 12 个字符"></label>
 <label>确认迁移密码<input type="password" autocomplete="new-password" id="vps-confirm" required minlength="12"></label>
-<p class="muted wide">导出不会停机。正式切换前请暂停旧端收发并重新导出，核对后再启动 VPS。扫码账号需重新配对，浏览器需重新登录。</p>
+<label class="toggle wide"><input id="vps-sessions" type="checkbox" checked>保留 WhatsApp 内置扫码登录状态</label>
+<p class="muted wide">勾选后请在账号管理中停止所有扫码连接，切勿退出登录。迁移包包含设备登录权限，请严格保管。旧端停机后再启动 VPS。浏览器需重新登录。</p>
 <div class="settings-actions"><button id="vps-export">生成加密迁移包</button></div>
 </form>
 <p id="vps-result" role="status"></p>

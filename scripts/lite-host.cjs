@@ -9,26 +9,14 @@ const {createHot}=require('../src/hot-update.cjs');
 const {createReleaseReader}=require('../src/releases.cjs');
 const installed=require('../package.json').version;
 function requireNode26(version=process.versions.node){if(!/^26\.\d+\.\d+(?:[-+].*)?$/.test(String(version)))throw Error('AutoMsg 仅支持 Node.js 26.x，请安装 Node.js 26 后重试');}
-function keyVault(key){
- if(!Buffer.isBuffer(key)||key.length!==32)throw Error('需要 32 字节加密密钥');
- return {available:()=>true,encrypt(value){
-  const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,iv);
-  const data=Buffer.concat([c.update(value,'utf8'),c.final()]);
-  return Buffer.concat([Buffer.from([1]),iv,c.getAuthTag(),data]);
- },decrypt(bytes){
-  if(bytes.length<29||bytes[0]!==1)throw Error('AutoMsg 凭据格式无效');
-  const d=crypto.createDecipheriv('aes-256-gcm',key,bytes.subarray(1,13));
-  d.setAuthTag(bytes.subarray(13,29));
-  return Buffer.concat([d.update(bytes.subarray(29)),d.final()]).toString('utf8');
- }};
-}
+const {keyVault}=require('../src/vault.cjs');
 function readKey(file,root){
  const relative=path.relative(fs.realpathSync(root),fs.realpathSync(file));
  if(relative===''||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative)))throw Error('密钥必须单独存放在数据目录之外');
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
  try{
   const st=fs.fstatSync(fd);
-  if(!st.isFile()||st.size!==32||(process.platform!=='win32'&&(st.mode&0o077)!==0))throw Error('密钥须为独立的 32 字节私有文件（0600）');
+  if(!st.isFile()||st.size!==32||((st.mode&0o077)!==0))throw Error('密钥须为独立的 32 字节私有文件（0600）');
   return fs.readFileSync(fd);
  }finally{fs.closeSync(fd);}
 }
@@ -40,11 +28,18 @@ function claim(root){
   try{fs.writeFileSync(marker,'AutoMsg Lite\n',{flag:'wx',mode:0o600});}catch(e){if(e.code!=='EEXIST')throw e;}
  }
  if(fs.lstatSync(marker).isSymbolicLink()||fs.readFileSync(marker,'utf8')!=='AutoMsg Lite\n')throw Error('AutoMsg 数据目录标记无效');
+ // SQLite releases the exclusive OS lock even after an abrupt VM reboot.
+ if(process.platform==='linux'){
+  if(fs.existsSync(lock))throw Error('数据目录已锁定，请先检查旧版进程');
+  const db=new (require('node:sqlite').DatabaseSync)(path.join(root,'.instance.sqlite'));
+  try{db.exec('BEGIN EXCLUSIVE');}catch(e){db.close();if(e.errcode===5)throw Error('数据目录已锁定');throw e;}
+  return ()=>{if(db.isOpen)db.close();};
+ }
  try{fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')throw Error('数据目录已锁定，请确认原进程退出后再清理锁文件');throw e;}
  let released=false;
  return ()=>{if(!released){released=true;fs.unlinkSync(lock);}};
 }
-async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onRestart=()=>{},loadNative=nativeLoader}){
+async function start({root,keyFile,key:providedKey,port=8765,vps=false,trust,fetchImpl,onRestart=()=>{},loadNative=nativeLoader}){
  requireNode26();
  if(Boolean(keyFile)===Boolean(providedKey))throw Error('必须提供一种密钥来源');
  if(!Number.isInteger(port)||port<0||port>65535)throw Error('无效端口');
@@ -124,7 +119,7 @@ async function start({root,keyFile,key:providedKey,port=8765,trust,fetchImpl,onR
    try{
     if(boot.trial)await loadNative();
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:value=>createTransport(value,{xrayRuntime}),defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
+    service=create({dataDir:root,port,vps,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:value=>createTransport(value,{xrayRuntime}),defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
     service.health();
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;
@@ -172,16 +167,18 @@ async function main(){
  requireNode26();
  const args=process.argv.slice(2);
  if(args.length===1&&args[0]==='--self-test')return selfTest();
- const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--managed','--control-stdin'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--key-stdin'||name==='--managed'||name==='--control-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
+ const opts={};for(let i=0;i<args.length;i++){const name=args[i];if(!['--data-dir','--key-file','--key-stdin','--port','--vps','--managed','--control-stdin'].includes(name)||opts[name]!==undefined)throw Error('无效参数');if(name==='--vps'||name==='--key-stdin'||name==='--managed'||name==='--control-stdin'){opts[name]=true;continue;}if(i+1===args.length||args[i+1].startsWith('--'))throw Error('缺少参数值');opts[name]=args[++i];}
  if(!opts['--data-dir']||Boolean(opts['--key-file'])===Boolean(opts['--key-stdin']))throw Error('必须指定独立数据目录及一种密钥来源');
  if(opts['--control-stdin']&&!opts['--key-stdin'])throw Error('控制管道需要 stdin 密钥');
+ const vps=!!opts['--vps'];
+ if(vps&&(!opts['--key-file']||opts['--port']!=='8765'||!fs.existsSync(path.join(opts['--data-dir'],'.automsg-lite-v1'))||!fs.existsSync(path.join(opts['--data-dir'],'settings.json'))))throw Error('请先初始化或启用 VPS 实例，固定端口为 8765');
  let key,host,quitting=false;
  const quit=()=>{quitting=true;if(host)void host.close().then(()=>process.exit(0)).catch(()=>{process.exitCode=1;});};
  const trust=opts['--managed']?JSON.parse(fs.readFileSync(path.join(__dirname,'../src/lite-hot-abi.json'),'utf8')):undefined;
- try{if(opts['--control-stdin']){key=await pipeKey(process.stdin);process.stdin.once('end',quit);process.stdin.once('error',quit);process.stdin.resume();}else if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port']),trust,onRestart:()=>process.exit(quitting?0:75)});}finally{key?.fill(0);}
+ try{if(opts['--control-stdin']){key=await pipeKey(process.stdin);process.stdin.once('end',quit);process.stdin.once('error',quit);process.stdin.resume();}else if(opts['--key-stdin'])key=fs.readFileSync(0);host=await start({vps,root:path.resolve(opts['--data-dir']),keyFile:opts['--key-file']?path.resolve(opts['--key-file']):undefined,key,port:opts['--port']===undefined?8765:Number(opts['--port']),trust,onRestart:()=>process.exit(quitting?0:75)});}finally{key?.fill(0);}
  console.log('AutoMsg Lite: '+host.url);
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,quit);
  if(quitting)quit();else host.startUpdates();
 }
-if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
+if(require.main===module)main().catch(e=>{console.error(e.code==='EADDRINUSE'?'固定端口 8765 已被占用，请检查是否重复启动 AutoMsg':e.message);process.exitCode=1;});
 module.exports={keyVault,claim,start,requireNode26};

@@ -154,7 +154,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var address: URL?
     var buffer = Data()
     var terminating = false
-    var servicePort = 0
+    let servicePort = 8765
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.title = ""
@@ -210,9 +210,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             buffer.removeSubrange(...end)
             let prefix = "AutoMsg Lite: "
             if line.hasPrefix(prefix), let url = URL(string: String(line.dropFirst(prefix.count))),
-               url.scheme == "http", url.host == "127.0.0.1", let port = url.port, (1...65535).contains(port),
+               url.scheme == "http", url.host == "127.0.0.1", url.port == servicePort,
                url.user == nil, url.password == nil, url.path.isEmpty, url.query == nil, url.fragment == nil {
-                address = url; servicePort = port; openItem.isEnabled = true; stateItem.title = "服务运行中"
+                address = url; openItem.isEnabled = true; stateItem.title = "服务运行中"
             }
         }
         if buffer.count > 65536 { buffer.removeAll() }

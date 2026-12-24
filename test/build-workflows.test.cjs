@@ -3,11 +3,11 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const read=file=>fs.readFileSync(path.join(__dirname,'../.github/workflows',file),'utf8').replace(/\r\n/g,'\n');
 test('both native jobs consume the same CI dependency artifact and publish pins a tested graph before release',()=>{
  const y=read('build.yml');
- assert.match(y,/mac:\n    needs: dependencies/);assert.match(y,/windows:\n    needs: dependencies/);
+ assert.match(y,/mac:\n    needs: dependencies/);assert.match(y,/linux:\n    needs: dependencies/);
  assert.equal((y.match(/name: dependency-lock/g)||[]).length,4);
  assert.equal((y.match(/npm ci --no-audit --no-fund --prefer-offline/g)||[]).length,2);
  const publish=y.slice(y.indexOf('  publish:'));
- assert.match(publish,/needs: \[mac, windows\]/);assert.match(publish,/github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
+ assert.match(publish,/needs: \[mac, linux\]/);assert.match(publish,/github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
  assert.match(publish,/git cat-file -e HEAD:package-lock\.json/);
  assert.match(publish,/git diff --cached --name-only/);assert.match(publish,/git push origin HEAD:refs\/heads\/main/);
  assert.doesNotMatch(publish,/git push[^\n]*--force/);
@@ -54,13 +54,13 @@ test('CI builds and tests exactly once per native platform on Node.js 26',()=>{
  const y=read('build.yml');assert.equal((y.match(/node-version: 26/g)||[]).length,4);
  assert.doesNotMatch(y,/node-version: 24|node24-/);assert.equal((y.match(/- run: npm test/g)||[]).length,2);
  const file=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
- assert.ok(file('scripts/build-lite-mac.sh').includes('--node-version | grep'));assert.ok(file('scripts/build-lite-win.ps1').includes('--verify-node-major 26'));
+ assert.ok(file('scripts/build-lite-mac.sh').includes('--node-version | grep'));assert.ok(file('scripts/build-lite-linux.sh').includes('requireNode26()'));
  assert.ok(file('scripts/hot-package.cjs').includes("compatibility=['lite',26,"));
 });
 
 
 test('owner PR reconciliation retries only bounded cancelled Mac runner attempts without executing PR content',()=>{
  const y=read('reconcile-release.yml'),pr=y.slice(y.indexOf('  retry-owner-pr:'));
- for(const value of ['.user.login == $owner','.head.repo.full_name == $repo','.head.sha == $head','.pull_requests[0].base.sha == $base','.run_attempt == 1 or .run_attempt == 2','.name == "mac" and .conclusion == "cancelled"','.name == "windows" and .conclusion == "success"','all(.jobs[]; .conclusion != "failure")','gh run rerun "$id" --repo "$REPO"'])assert.ok(pr.includes(value),value);
+ for(const value of ['.user.login == $owner','.head.repo.full_name == $repo','.head.sha == $head','.pull_requests[0].base.sha == $base','.run_attempt == 1 or .run_attempt == 2','.name == "mac" and .conclusion == "cancelled"','.name == "linux" and .conclusion == "success"','all(.jobs[]; .conclusion != "failure")','gh run rerun "$id" --repo "$REPO"'])assert.ok(pr.includes(value),value);
  assert.doesNotMatch(pr,/actions\/checkout|gh pr merge|--failed/);
 });

@@ -6,7 +6,14 @@ const {pipeline}=require('node:stream/promises');
 const {createGzip}=require('node:zlib');
 const {promisify}=require('node:util');
 const {transaction}=require('./sql.cjs');
-const MAGIC=Buffer.from('AMVPS001');
+const {validRecordName,transferRecord}=require('./auth-store.cjs');
+const {keyVault}=require('./vault.cjs');
+const MAGIC=Buffer.from('AMVPS002'),LEGACY=Buffer.from('AMVPS001');
+const recordLimit=16*1024*1024;
+function transferVault(key){
+ const derived=Buffer.from(crypto.hkdfSync('sha256',key,MAGIC,'AutoMsg paired devices',32));
+ return {...keyVault(derived),clear:()=>derived.fill(0)};
+}
 const shared=['user-access.sqlite','notification-links.sqlite','manual-recovery.sqlite','account-alerts.sqlite','account-alerts-secondary.sqlite'];
 const privateFile={flag:'wx',mode:0o600};
 const dbName=a=>a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite';
@@ -124,9 +131,39 @@ function header(name,size){
  const raw=Buffer.from(JSON.stringify({name,size}));
  const len=Buffer.alloc(4);len.writeUInt32BE(raw.length);return Buffer.concat([len,raw]);
 }
-async function* records(root,stage,config,files,report){
+function sessionRecords(root,config){
+ const base=path.join(root,'native-sessions'),result=[];
+ if(!directory(base))return result;
+ for(const a of config.accounts){
+  if(a.kind!=='native')continue;
+  const folder=path.join(base,a.phone);
+  if(!directory(folder))continue;
+  const names=fs.readdirSync(folder).filter(n=>n.endsWith('.json')).sort();
+  if(!names.length)continue;
+  if(!names.includes('creds.json')||!names.every(validRecordName))throw Error('扫码会话文件不完整，请在本机核对');
+  for(const name of names){
+   const st=regular(path.join(folder,name));
+   if(!st||st.size>recordLimit)throw Error('扫码会话文件异常');
+   result.push({name:'native-sessions/'+a.phone+'/'+name,mtime:st.mtimeMs,size:st.size});
+  }
+ }
+ return result;
+}
+async function* records(root,stage,config,files,report,source,wrapped){
  const settings=Buffer.from(JSON.stringify(config));
  yield header('settings.json',settings.length);yield settings;
+ if(source){
+  const list=sessionRecords(root,config);
+  for(const entry of list){
+   const raw=await fs.promises.readFile(path.join(root,entry.name),{flag:fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)});
+   const {bytes,paired}=transferRecord(raw,source,wrapped);
+   if(bytes.length>recordLimit)throw Error('扫码会话记录过大');
+   yield header(entry.name,bytes.length);yield bytes;
+   report.sessionRecords++;
+   if(entry.name.endsWith('/creds.json')&&paired)report.paired++;
+  }
+  if(JSON.stringify(list)!==JSON.stringify(sessionRecords(root,config)))throw Error('扫码会话已变化，请停止连接后重试');
+ }
  for(const name of files){
   const file=path.join(stage,name);
   yield header(name,regular(file).size);yield* fs.createReadStream(file);
@@ -144,26 +181,26 @@ async function* records(root,stage,config,files,report){
  const manifest=Buffer.from(JSON.stringify(report));
  yield header('manifest.json',manifest.length);yield manifest;
 }
-async function exportMigration(root,config,password,current=()=>true){
- const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),prefix=Buffer.concat([MAGIC,salt,iv]);
- const key=await keyFor(password,salt);
+async function exportMigration(root,config,password,current=()=>true,source=null){
+ const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),prefix=Buffer.concat([source?MAGIC:LEGACY,salt,iv]);
+ const key=await keyFor(password,salt),wrapped=transferVault(key);
  let stage;
  try{
   const dir=path.join(root,'migrations');
   if(!directory(dir))fs.mkdirSync(dir,{mode:0o700});
   stage=fs.mkdtempSync(path.join(dir,'.building-'));
   const started=Date.now(),{files,held}=await snapshot(root,stage,config,current);
-  const report={...totals(stage,config),held,started,files};
+  const report={...totals(stage,config),held,started,files,sessionRecords:0,paired:0};
   if(Buffer.byteLength(JSON.stringify(config))>128*1024*1024)throw Error('配置超过 128 MB，请先精简设置');
   const tmp=path.join(stage,'archive.partial'),file=path.join(dir,'AutoMsg-'+started+'-'+crypto.randomUUID()+'.amvps');
   const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(prefix);
   fs.writeFileSync(tmp,prefix,privateFile);
-  await pipeline(Readable.from(records(root,stage,config,files,report)),createGzip({level:1}),cipher,fs.createWriteStream(tmp,{flags:'a'}));
+  await pipeline(Readable.from(records(root,stage,config,files,report,source,wrapped)),createGzip({level:1}),cipher,fs.createWriteStream(tmp,{flags:'a'}));
   fs.appendFileSync(tmp,cipher.getAuthTag());
   if(!current())throw Error('导出期间管理员会话或配置已变更，请重试');
   const bytes=fs.statSync(tmp).size;
   fs.renameSync(tmp,file);
   return {file,bytes,report};
- }finally{key.fill(0);if(stage)fs.rmSync(stage,{recursive:true,force:true});}
+ }finally{wrapped.clear();key.fill(0);if(stage)fs.rmSync(stage,{recursive:true,force:true});}
 }
-module.exports={MAGIC,shared,accountFiles,totals,check,keyFor,exportMigration};
+module.exports={MAGIC,LEGACY,transferVault,sessionRecords,recordLimit,shared,accountFiles,totals,check,keyFor,exportMigration};
