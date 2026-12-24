@@ -314,11 +314,11 @@ function createAccounts({dataDir,getConfig,save,fetchImpl,nativeLoader,transport
     if(!monitorFlight)monitorFlight=inspectAccounts().finally(()=>{monitorFlight=null;});
     return monitorFlight;
   }
-  function overview(){
-   const rows=list().filter(a=>!a.archived).map(a=>{
+  function overview(scope){
+   const rows=list().filter(a=>!a.archived&&(!scope||scope(a.phone).length)).map(a=>{
     const status=a.kind==='native'?native.status(a.phone):a.kind==='gateway'?monitor.get(a.phone):{state:'CONFIGURED'};
     const file=path.join(dataDir,a.legacy?'messages.sqlite':'messages-'+a.phone+'.sqlite');
-    let unread=0;try{if(services.has(a.phone)||fs.existsSync(file))unread=(services.get(a.phone)||service(a.phone)).unreadCount().messages;}catch{console.error('AutoMsg unread summary unavailable');}
+    let unread=0;try{if(services.has(a.phone)||fs.existsSync(file))unread=(services.get(a.phone)||service(a.phone)).unreadCount(scope?.(a.phone)).messages;}catch{console.error('AutoMsg unread summary unavailable');}
     return {phone:a.phone,label:a.label,state:status.state,unread,enabled:a.enabled===true};
    });
    return {accounts:rows,unread:rows.reduce((n,a)=>n+a.unread,0),online:rows.filter(a=>a.state==='WORKING').length,errors:rows.filter(a=>['FAILED','AUTH_SAVE_FAILED','LOGGED_OUT','CONNECTION_REPLACED','ACCESS_DENIED','AUTH_REQUIRED','unavailable'].includes(a.state)).length};

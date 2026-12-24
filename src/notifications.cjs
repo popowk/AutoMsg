@@ -23,7 +23,7 @@ function validateNotification(input,previous={}){
  let sameRobot=false;
  if(format==='dingtalk'&&previous.format==='dingtalk'&&url&&previous.url)try{sameRobot=dingURL(previous.url).href===url;}catch{}
  const secret=format!=='dingtalk'||!url||input.clear===true||input.clearSecret===true?'':String(input.secret||(sameRobot?previous.secret:'')||'').trim();
- if(input.clear!==true&&input.loginLinkMinutes!==undefined&&!LINK_MINUTES.includes(input.loginLinkMinutes))throw Error('无效免密链接有效期');
+ if(input.clear!==true&&input.loginLinkMinutes!==undefined&&!LINK_MINUTES.includes(input.loginLinkMinutes))throw Error('无效分配有效期');
  if(input.clear!==true&&input.handoffMinutes!==undefined&&handoffMinutes(input.handoffMinutes)!==input.handoffMinutes)throw Error('等待回复时间须为 1–60 分钟');
  if(secret&&(!/^SEC[^\s]{1,509}$/.test(secret)))throw Error('钉钉加签密钥格式无效');
  return {enabled,url,format,secret,handoffReminder:input.clear!==true&&(input.handoffReminder===undefined?previous.handoffReminder===true:input.handoffReminder===true),handoffMinutes:input.clear===true?1:handoffMinutes(input.handoffMinutes??previous.handoffMinutes),accountHealth:input.clear===true?true:input.accountHealth===undefined?previous.accountHealth!==false:input.accountHealth===true,loginLink:input.clear===true?false:input.loginLink===undefined?previous.loginLink===true:input.loginLink===true,loginLinkMinutes:input.clear===true?DEFAULT_LINK_MINUTES:linkMinutes(input.loginLinkMinutes??previous.loginLinkMinutes),desktop:input.desktop===undefined?previous.desktop===true:input.desktop===true,silent:input.silent===undefined?previous.silent!==false:input.silent===true};
@@ -89,7 +89,7 @@ function payload(message,format){
  if(message.translation){data.translation=String(message.translation);data.translation_language='zh-Hans';data.source_language=String(message.translation_language||'');}
  if(message.translation_state)data.translation_status=message.translation_state;
  if(message.chatUrl){data.chat_url=message.chatUrl;data.chat_link_valid_minutes=linkMinutes(message.chatLinkMinutes);}
- const chatLinkText=data.chat_url?'\n打开聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内免密一次）：'+data.chat_url:'';
+ const chatLinkText=data.chat_url?'\n打开聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内可自动分配，需登录）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
  const title=message.test?'通知测试':(kind==='voice_call'||kind==='video_call')?'WhatsApp 来电':data.handoff_unanswered?'人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'WhatsApp 新消息';
  const groupedText=data.handoff_messages&&[

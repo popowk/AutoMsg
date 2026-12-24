@@ -32,10 +32,14 @@ test('22-character codes have independent lifetimes and retain only a non-login 
   const bytes=fs.readFileSync(targetFile);
   for(const value of [first,second,third,row.account,row.phone])assert.equal(bytes.includes(value),false);
   links=make();assert.equal(links.consume(third,origin,true),null);
+  assert.equal(links.issuedAt(third,origin,true,row),0);
+  assert.equal(links.issuedAt(third,origin+'x',true,row),null);
+  assert.equal(links.issuedAt(second,origin,true,row),null);
   assert.deepEqual(links.resolve(locator),row);assert.deepEqual(links.resolve(shortLocator(third)),row);
   assert.equal(links.resolve(shortLocator('A'.repeat(22))),null);
   const revoked=issue('primary');links.clear();assert.equal(links.consume(revoked,origin,true),null);
   assert.deepEqual(links.resolve(shortLocator(revoked)),row);
+  assert.equal(links.issuedAt(revoked,origin,true,row),null);
  }finally{links.close();}
 });
 test('if the local index cannot open, notifications keep working with self-contained links',t=>{
@@ -45,7 +49,7 @@ test('if the local index cannot open, notifications keep working with self-conta
   assert.deepEqual(links.consume(token,origin,true,links.resolve(target)),{account:'A',phone:'12345'});
  }finally{links.close();}
 });
-test('webhook short links open one session, signed-in visits do not spend them, replay requires authentication',async t=>{
+test('webhook short links never create a session and only valid tokens assign the exact customer',async t=>{
  const dataDir=scratch(t),send=globalThis.fetch,notifications=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   if(String(url)!=='https://example.invalid/notification')throw Error('unexpected external request');
@@ -72,11 +76,29 @@ test('webhook short links open one session, signed-in visits do not spend them, 
   const signed=await post('notification-login',{token},cookie);
   assert.deepEqual(await signed.json(),{ok:true,account,phone});assert.equal(signed.headers.get('set-cookie'),null);
   const first=await post('notification-login',{token});
-  assert.deepEqual(await first.json(),{ok:true,account,phone});assert.ok(first.headers.get('set-cookie'));
+  assert.equal(first.status,401);assert.equal(first.headers.get('set-cookie'),null);
   const replay=await post('notification-login',{token});
   assert.equal(replay.status,401);assert.equal(replay.headers.get('set-cookie'),null);
-  assert.deepEqual(await replay.json(),{error:'通知链接无效或已过期',target});
+  assert.deepEqual(await replay.json(),{error:'请先登录'});
+  const actor={username:'sales',password:'test',role:'operator'};
+  const {users}=await (await post('users',actor,cookie)).json(),id=users[1].id;
+  const operator=(await post('login',actor)).headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('notification-target',{target},operator)).status,403);
+  assert.equal((await post('notification-login',{token,target},operator)).status,403);
+  const assigned=await (await post('notification-login',{token},operator)).json();
+  assert.equal(assigned.assigned,true);assert.equal(assigned.phone,phone);assert.equal(assigned.account,account);
+  assert.equal((await post('notification-target',{target},operator)).status,200);
+  assert.equal((await post('assignments',{id,account,phone,enabled:false},cookie)).status,200);
+  assert.equal((await post('notification-login',{token},operator)).status,403);
+  assert.equal((await post('notification-target',{target},operator)).status,403);
   assert.equal((await post('notification-login',{token:target})).status,401);
   assert.deepEqual(await (await post('notification-target',{target},cookie)).json(),{ok:true,account,phone});
+  const domain='https://chat.example.test:8443';
+  assert.equal((await post('web-origin',{origin:domain},cookie)).status,200);
+  const second=raw.replace('fixture','next-contact').replace(phone,'987654321');
+  const hmac='sha256='+crypto.createHmac('sha256',secret).update(second).digest('hex');
+  assert.equal((await send(base+'/webhook/whatsapp',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':hmac},body:second})).status,200);
+  for(let i=0;i<100&&notifications.length<2;i++)await new Promise(r=>setTimeout(r,30));
+  assert.equal(new URL(notifications[1].chat_url).origin,domain);
  }finally{await new Promise(resolve=>service.server.close(resolve));}
 });

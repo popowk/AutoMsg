@@ -433,3 +433,20 @@ dialog{max-width:min(720px,95vw);max-height:90vh;overflow:auto;background:var(--
 }
 
 .chat-send-outcome{display:block;margin-top:5px;color:var(--muted);font-size:var(--text-xs,12px);line-height:1.45;overflow-wrap:anywhere}
+
+/* Login users and their WhatsApp customer assignments */
+body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[data-tab="settings"],#nav .nav-group:not(:first-child),#manual-reconcile,#edit-quick,#export-customers,#media-form,#media-upload-hint,.media-row .text-danger){display:none!important}
+#signed-user{max-width:10em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+#signed-user:empty{display:none}
+.access-layout{display:grid;grid-template-columns:minmax(245px,1fr) minmax(0,2fr);gap:var(--panel-gap);align-items:start}
+.access-details,#user-list{display:grid;gap:var(--panel-gap);min-width:0}
+#user-list{gap:6px;margin-bottom:18px}
+.access-user,.grant-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;overflow-wrap:anywhere}
+.access-user small,.grant-row button{flex:none}
+.access-user[aria-pressed=true]{border-color:var(--accent);background:var(--subtle);color:var(--accent)}
+.grant-row{padding:7px 0;border-bottom:1px solid var(--border)}
+#grant-search,#session-form{margin:14px 0;display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+#grant-search label,#session-form label{flex:1;min-width:120px}
+#grant-search :is(input,select),#session-days{width:100%}
+#grant-results,#assigned-customers{max-height:330px;overflow:auto;margin-bottom:10px}
+@media(max-width:840px){.access-layout{grid-template-columns:minmax(0,1fr)}#signed-user{display:none}}
