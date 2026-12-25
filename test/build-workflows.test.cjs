@@ -1,18 +1,17 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const read=file=>fs.readFileSync(path.join(__dirname,'../.github/workflows',file),'utf8').replace(/\r\n/g,'\n');
-test('Linux consumes the CI dependency artifact and publish pins a tested graph before release',()=>{
- const y=read('build.yml');
+test('Linux builds from the committed lock and only publishes tested main artifacts',()=>{
+ const y=read('build.yml'),publish=y.slice(y.indexOf('  publish:'));
  assert.match(y,/linux:\n    needs: dependencies/);
- assert.equal((y.match(/name: dependency-lock/g)||[]).length,3);
+ assert.match(y,/liteManifest\(p,l\)/);
  assert.equal((y.match(/npm ci --no-audit --no-fund --prefer-offline/g)||[]).length,1);
- const publish=y.slice(y.indexOf('  publish:'));
- assert.match(publish,/needs: linux/);assert.match(publish,/github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
- assert.match(publish,/git cat-file -e HEAD:package-lock\.json/);
- assert.match(publish,/git diff --cached --name-only/);assert.match(publish,/git push origin HEAD:refs\/heads\/main/);
- assert.doesNotMatch(publish,/git push[^\n]*--force/);
- assert.match(publish,/gh workflow run build\.yml --repo "\$GITHUB_REPOSITORY" --ref main/);
- assert.match(publish,/if: steps\.pin_lock\.outputs\.publish == 'true'\n        id: publish/);
+ assert.match(publish,/needs: linux/);
+ assert.match(publish,/github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
+ assert.doesNotMatch(y,/git push|npm install --package-lock-only/);
+ assert.match(publish,/name: linux-lite-build/);
+ assert.match(publish,/AutoMsg-Lite-\$version-linux-arm64\.tar\.gz/);
+ assert.match(y,/runs-on: ubuntu-24\.04-arm/);
 });
 test('trusted merge workflow cannot execute PR content and requires the exact owner head and tested base',()=>{
  const y=read('merge-verified.yml');
@@ -39,8 +38,6 @@ test('only the strict verified merge workflow handles successful PR builds',()=>
 
 test('publication permits verified ancestors but rejects rewritten history and older channel releases',()=>{
  const y=read('build.yml'),publish=y.slice(y.indexOf('  publish:'));
- const pin=publish.slice(publish.indexOf('id: pin_lock'),publish.indexOf('      - run: node scripts/build-version.cjs'));
- assert.ok(pin.indexOf('git cat-file -e HEAD:package-lock.json')<pin.indexOf('Main advanced before lockfile pin'));
  assert.ok(publish.includes('compare/$GITHUB_SHA...$main'));
  assert.ok(publish.includes('"$relation" != ahead && "$relation" != identical'));
  assert.ok(publish.includes('node scripts/release-guard.cjs "$tag"'));
@@ -52,7 +49,7 @@ test('publication permits verified ancestors but rejects rewritten history and o
 
 test('CI builds and tests exactly once per native platform on Node.js 26',()=>{
  const y=read('build.yml');assert.equal((y.match(/node-version: 26/g)||[]).length,3);
- assert.doesNotMatch(y,/node-version: 24|node24-/);assert.equal((y.match(/- run: npm test/g)||[]).length,1);
+ assert.equal((y.match(/- run: npm test/g)||[]).length,1);
  const file=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
  assert.ok(file('scripts/build-lite-linux.sh').includes('requireNode26()'));
  assert.ok(file('scripts/hot-package.cjs').includes("compatibility=['lite',26,"));
@@ -66,4 +63,18 @@ test('release numbering advances from the package version independent of CI run 
  const y=read('build.yml');
  assert.ok(y.includes('tag="v$version"'));assert.ok(y.includes('channel=stable'));
  for(const job of ['linux','publish'])assert.ok(y.split('  '+job+':')[1].split('node scripts/build-version.cjs')[0].includes('fetch-depth: 0'));
+});
+
+const {decision}=require('../scripts/release-guard.cjs');
+const r=(tag_name,draft=false)=>({tag_name,draft});
+test('verified publication refuses a newer already-published version in the same channel',()=>{
+ assert.equal(decision('v0.2.5-preview',[[r('v0.2.1-preview')],[r('v0.2.6-preview')]]),'skip');
+ assert.equal(decision('v0.2.5-preview',[[r('v0.2.5-preview')]]),'publish');
+ assert.equal(decision('v0.2.5-preview',[[r('v0.2.6-preview',true),r('v0.2.4-preview'),r('custom')]]),'publish');
+ assert.equal(decision('v0.2.5-preview',[[r('v0.2.0')]]),'publish');
+ assert.equal(decision('v1.9.99',[[r('v1.10.0')]]),'skip');
+ assert.equal(decision('v1.10.0',[[r('v1.9.99'),r('v2.0.0-preview')]]),'publish');
+ assert.throws(()=>decision('bad',[]),/Invalid/);
+ assert.throws(()=>decision('v0.2.5-preview',{}),/Invalid/);
+ assert.throws(()=>decision('v0.2.5-preview',[[{}]]),/Invalid/);
 });

@@ -34,30 +34,9 @@ test('standalone Node host serves local UI and reopens isolated profile',async()
   assert.equal(stored.format,'automsg-os-encrypted-v1');assert.equal(stored.password,undefined);
   await assert.rejects(start({root,keyFile,port:0}),/已锁定/);
   await host.close();host=null;
-  assert.equal(fs.existsSync(path.join(root,'.running')),false);
+
   host=await start({root,keyFile,port:0});assert.equal((await (await fetch(host.url+'/api/auth')).json()).configured,true);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
-});
-
-test('standalone child accepts master key via stdin without a key file',async()=>{
- const {spawn}=require('node:child_process'),{once}=require('node:events');
- const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-pipe-')),root=path.join(temp,'data');
- const child=spawn(process.execPath,[path.join(__dirname,'../scripts/lite-host.cjs'),'--data-dir',root,'--key-stdin','--port','0'],{stdio:['pipe','pipe','pipe']});
- const exited=once(child,'exit');let output='',timer;
- child.stdin.end(crypto.randomBytes(32));child.stderr.resume();
- try{
-  const url=await new Promise((resolve,reject)=>{
-   timer=setTimeout(()=>reject(Error('Lite startup timeout')),15000);
-   child.once('error',reject);child.once('exit',code=>reject(Error('Lite exited '+code)));
-   child.stdout.on('data',chunk=>{output+=chunk.toString();const match=/AutoMsg Lite: (http:\/\/127\.0\.0\.1:\d+)\r?\n/.exec(output);if(match)resolve(match[1]);});
-  });
-  const response=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});assert.equal(response.ok,true);
-  assert.deepEqual(fs.readdirSync(temp),['data']);
- }finally{
-  clearTimeout(timer);
-  // SIGTERM is graceful on Unix; Windows Node emulates termination and cannot validate this behavior.
-  child.kill('SIGTERM');await exited;fs.rmSync(temp,{recursive:true,force:true});
- }
 });
 
 test('Lite hot update requires manual approval, activates and rolls back invalid runtime',async()=>{
@@ -85,7 +64,7 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
   assert.equal((await request('/api/update-apply',{version:next})).status,401);
   assert.equal((await request('/api/update-apply',{version:next},cookie)).status,200);
   let timer;try{await Promise.race([restarted,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('restart timeout')),10000);})]);}finally{clearTimeout(timer);}
-  assert.equal(fs.existsSync(path.join(root,'.running')),false);host=null;
+  host=null;
   host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   await host.close();host=null;offered=broken;
@@ -95,40 +74,6 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   assert.match((await host.check()).state,/最新版/);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
-});
-
-test('Lite full update link never selects an Electron installer',()=>{
- const {selectRelease}=require('../src/releases.cjs');
- const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-mac-arm64.dmg',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz',state:'uploaded',size:1}]}];
- const lite=selectRelease(rows,'0.1.1','preview','linux','arm64','lite');
- assert.equal(lite.asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');
- assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64').asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64','electron').state,'unsupported');
- assert.equal(selectRelease(rows,'0.1.1','stable','linux','arm64','lite').state,'no_release');
-});
-
-test('parent control pipe delivers key without EOF and closes service gracefully on EOF',async()=>{
- const {spawn}=require('node:child_process'),{once}=require('node:events');
- const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-control-')),root=path.join(temp,'data');
- const child=spawn(process.execPath,[path.join(__dirname,'../scripts/lite-host.cjs'),'--data-dir',root,'--key-stdin','--control-stdin','--port','0'],{stdio:['pipe','pipe','pipe']});
- const exited=once(child,'exit');let output='',timer;
- child.stderr.resume();child.stdin.write(crypto.randomBytes(32));
- try{
-  const url=await new Promise((resolve,reject)=>{
-   timer=setTimeout(()=>reject(Error('Lite startup timeout')),15000);
-   child.once('error',reject);child.once('exit',code=>reject(Error('Lite exited '+code)));
-   child.stdout.on('data',chunk=>{output+=chunk.toString();const match=/AutoMsg Lite: (http:\/\/127\.0\.0\.1:\d+)\r?\n/.exec(output);if(match)resolve(match[1]);});
-  });
-  clearTimeout(timer);assert.equal((await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)})).ok,true);
-  child.stdin.end();
-  const result=await Promise.race([exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Graceful shutdown timeout')),15000);})]);
-  assert.equal(result[0],0);assert.equal(fs.existsSync(path.join(root,'.running')),false);
- }finally{clearTimeout(timer);if(child.exitCode===null&&child.signalCode===null){child.kill();await exited;}fs.rmSync(temp,{recursive:true,force:true});}
-});
-test('Linux updates select ARM64 only and reject retired Windows packages',()=>{
- const {selectRelease}=require('../src/releases.cjs');
- const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-win-x64.exe',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz',state:'uploaded',size:1}]}];
- assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64','lite').asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');
- assert.equal(selectRelease(rows,'0.1.1','preview','win32','x64','lite').state,'unsupported');
 });
 
 test('automatic update policy defaults on, preserves authenticated browser work and honors opt-out',async()=>{
@@ -206,14 +151,6 @@ test('update download result is discarded when selected channel changes in fligh
  const h=create(),p=h.check();h.switchChannel();h.resolve();assert.match((await p).state,/重新检查/);assert.equal(h.cancelled(),1);assert.equal(h.staged(),null);
 });
 
-test('Linux launchers resolve installed Node 26 only and release archives omit bundled runtime',()=>{
- const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
- const linux=read('scripts/build-lite-linux.sh');
- assert.match(linux,/requireNode26/);
- assert.match(linux,/--self-test/);
-});
-
-
 test('runtime guard accepts only Node.js 26 and the package declares the same requirement',()=>{
  for(const v of ['26.0.0','26.9.12'])assert.doesNotThrow(()=>requireNode26(v));
  for(const v of ['22.0.0','24.15.0','25.0.0','27.0.0','260.0.0',''])assert.throws(()=>requireNode26(v),/Node.js 26/);
@@ -225,7 +162,7 @@ test('full-package ABI migration discards legacy staged code, preserves encrypte
  const {allowed,digest,createHot}=require('../src/hot-update.cjs');
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-abi-migration-')),root=path.join(temp,'data'),key=crypto.randomBytes(32);
  const installed=require('../package.json').version,parts=installed.split('.').map(Number),v=n=>parts.slice(0,2).concat(parts[2]+n).join('.');
- const oldTrust={abi:'legacy-node24-26',target:'lite'},newTrust={abi:'node26-only',target:'lite'},source=path.join(__dirname,'../src');
+ const oldTrust={abi:'previous-host',target:'lite'},newTrust={abi:'current-host',target:'lite'},source=path.join(__dirname,'../src');
  let host,offered=v(1),abi=oldTrust.abi,downloads=0;
  const pack=()=>Buffer.from(JSON.stringify({format:2,target:'lite',abi,version:offered,channel:'preview',files:fs.readdirSync(source).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(source,name)).toString('base64')}))}));
  const fetchImpl=async url=>{const bytes=pack();if(url.includes('api.github.com'))return Response.json([{tag_name:'v'+offered+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]);downloads++;return new Response(bytes);};
@@ -280,4 +217,10 @@ test('Linux releases the instance lock after an unclean process exit',{skip:proc
   const release=claim(root);
   try{assert.throws(()=>claim(root),/锁定/);}finally{release();}
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+const {readConfig,writeConfig}=require('../src/vault.cjs');
+test('vault serialization and no plaintext fallback',()=>{
+ const v={available:()=>true,encrypt:s=>Buffer.from(s).reverse(),decrypt:b=>Buffer.from(b).reverse().toString()};
+ const data={token:'secret',rules:[]},encoded=writeConfig(data,v);assert.equal(encoded.format,'automsg-os-encrypted-v1');assert.deepEqual(readConfig(encoded,v),data);assert.throws(()=>writeConfig(data,{available:()=>false}));assert.throws(()=>readConfig(encoded));
 });

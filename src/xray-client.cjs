@@ -18,7 +18,7 @@ async function startXray(value,{binary=executable(),timeout=8000}={}){
  const port=await reservePort(),user=crypto.randomBytes(16).toString('hex'),pass=crypto.randomBytes(24).toString('hex');
  const config=configuration(value,port,user,pass);
  if(!fs.existsSync(binary))throw Error('VLESS 内核尚未准备完成');
- const child=spawn(binary,['run','-config','stdin:'],{stdio:['pipe','pipe','pipe'],windowsHide:true,cwd:path.dirname(binary)});
+ const child=spawn(binary,['run','-config','stdin:'],{stdio:['pipe','pipe','pipe'],cwd:path.dirname(binary)});
  children.add(child);let stopped=false;
  const close=()=>{if(stopped)return;stopped=true;try{child.kill();}catch{}};
  child.once('exit',()=>{children.delete(child);stopped=true;});

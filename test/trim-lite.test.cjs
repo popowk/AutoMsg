@@ -43,3 +43,18 @@ test('trim removes declaration-only assets from pinned runtime packages, not run
   assert.deepEqual(trim(root),{files:0,bytes:0});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('staged dependency cleanup respects exact versions, notices and symlink boundaries',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-package-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,'node_modules','thread-stream');
+ fs.mkdirSync(path.join(dir,'test'),{recursive:true});
+ const write=v=>fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'thread-stream',version:v}));
+ for(const file of ['index.js','test/example.js','test/LICENSE'])fs.writeFileSync(path.join(dir,file),'data');
+ fs.symlinkSync(dir,path.join(dir,'test','linked'));
+ write('4.0.0');assert.equal(trim(root).files,0);
+ write('3.2.0');assert.deepEqual(trim(root),{files:1,bytes:4});
+ assert.ok(!fs.existsSync(path.join(dir,'test/example.js')));
+ for(const file of ['index.js','test/LICENSE','test/linked/index.js'])assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'data');
+ assert.equal(trim(root).files,0);
+});

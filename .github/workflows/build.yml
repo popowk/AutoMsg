@@ -15,26 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      - name: Resolve shared npm lockfile
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -f package-lock.json ]]; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          fi
-          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dependency-lock
-          path: package-lock.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
+      - name: Validate committed dependency graph
+        run: node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
   linux:
     needs: dependencies
     runs-on: ubuntu-24.04-arm
@@ -45,10 +30,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: dependency-lock
-          path: .
       - name: Cache npm downloads
         uses: actions/cache@v4
         with:
@@ -100,47 +81,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: dependency-lock
-          path: .
-      - name: Pin the tested dependency lock on first main build
-        id: pin_lock
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          echo "publish=false" >> "$GITHUB_OUTPUT"
-          if git cat-file -e HEAD:package-lock.json 2>/dev/null; then
-            git diff --exit-code -- package-lock.json
-            # A tested main commit remains releasable if main merely advances.
-            # The publish step verifies ancestry and channel version ordering.
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
-            echo "Main advanced before lockfile pin; skip mutation."
-            exit 0
-          fi
-          node -e "const p=require('./package.json'),l=require('./package-lock.json');require('./scripts/lite-dependencies.cjs').liteManifest(p,l)"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- package-lock.json
-          test "$(git diff --cached --name-only)" = package-lock.json
-          git commit -m 'Pin CI-tested npm dependency lock'
-          # Fast-forward only: never overwrite new commits or bypass branch protection.
-          git push origin HEAD:refs/heads/main
-          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
       - run: node scripts/build-version.cjs
-        if: steps.pin_lock.outputs.publish == 'true'
       - uses: actions/download-artifact@v4
-        if: steps.pin_lock.outputs.publish == 'true'
         with:
           path: release
           name: linux-lite-build
       - name: Publish native Lite release only
-        if: steps.pin_lock.outputs.publish == 'true'
         id: publish
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}

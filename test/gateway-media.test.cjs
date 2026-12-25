@@ -12,3 +12,12 @@ test('download stays on configured local gateway',async()=>{
  const r=await g.download({port:3001,key:'key'},row.attachment,async(url,opts)=>{assert.equal(url,'http://127.0.0.1:3001/api/files/photo.jpg');assert.equal(opts.redirect,'error');return new Response('photo',{headers:{'Content-Type':'image/jpeg'}});});
  assert.equal(r.mime,'image/jpeg');assert.equal(g.mediaPath('http://localhost/api/files/%2e%2e%2fsecret'),'');
 });
+
+test('gateway authenticates and only handles direct inbound text',async()=>{
+ const crypto=require('node:crypto');
+ const secret='1234567890123456',p={event:'message',session:'default',payload:{id:'m1',from:'123456789@c.us',fromMe:false,body:'hi',timestamp:1800000000}};
+ const raw=Buffer.from(JSON.stringify(p)),mac=crypto.createHmac('sha512',secret).update(raw).digest('hex');
+ assert.equal(g.authenticated(raw,mac,'sha512',secret),true);assert.equal(g.authenticated(raw,mac,'sha256',secret),false);assert.equal(g.extract(p,'default')[0].from,'123456789');
+ assert.equal(g.extract({...p,payload:{...p.payload,fromMe:true}},'default').length,0);assert.equal(g.extract({...p,payload:{...p.payload,from:'123@g.us'}},'default').length,0);
+ const result=await g.send({port:3000,session:'default',key:'key'},'123456789','hello',async(url,options)=>{assert.equal(url,'http://127.0.0.1:3000/api/sendText');assert.equal(JSON.parse(options.body).chatId,'123456789@c.us');assert.equal(options.headers['X-Api-Key'],'key');return {ok:true,json:async()=>({id:'out'})};});assert.equal(result.id,'out');
+});
