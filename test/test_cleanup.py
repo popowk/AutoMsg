@@ -67,6 +67,28 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             cleanup.release_plan(rows, "v1.2.9")
 
+    def test_artifact_pruning_rechecks_live_branch_before_deletion(self):
+        stamp = "2020-01-01T00:00:00Z"
+        def item(i, name, sha):
+            return {"id": i, "name": name, "created_at": stamp,
+                    "workflow_run": {"id": i, "repository_id": 7, "head_repository_id": 7, "head_sha": sha}}
+        rows = [item(1, "linux-lite-build", "old"), item(2, "unmanaged", "other"),
+                item(3, "linux-lite-build", "active"), item(4, "linux-lite-build", "reused")]
+        def api(path, *args):
+            if path == "branches/main":
+                return {"commit": {"sha": "active"}}
+            if path.startswith("actions/artifacts?"):
+                return [{"artifacts": rows}]
+            self.assertIn(path, ("actions/runs/1", "actions/runs/4"))
+            return {"id": int(path[-1]), "head_sha": "old" if path.endswith("/1") else "reused",
+                    "repository": {"id": 7}, "head_repository": {"id": 7}, "status": "completed",
+                    "conclusion": "success", "updated_at": stamp, "path": ".github/workflows/build.yml"}
+        with patch.object(cleanup, "api", side_effect=api), patch.object(cleanup, "gh", return_value='{"id":7}') as gh, patch.object(
+                cleanup, "pages", side_effect=[[], [], [], [], [branch(sha="reused")]]):
+            cleanup.cleanup_artifacts()
+        self.assertEqual(gh.call_count, 2)
+        gh.assert_called_with("api", "-X", "DELETE", "repos/owner/repo/actions/artifacts/1")
+
     def test_artifact_cleanup_only_completed_owned_old_builds(self):
         from datetime import datetime, timezone
         now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
