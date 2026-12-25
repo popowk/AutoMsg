@@ -9,7 +9,7 @@ test('superseded QR responses cannot restore a hidden or old-account image',asyn
  const image={hidden:true,src:'',removeAttribute(){this.src='';}},controls={'gateway-qr-image':image,'gateway-controls':{hidden:false},'wa-kind':{value:'native'},'gateway-state':{},'gateway-qr':{}};
  const $=id=>controls[id],snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel,document={visibilityState:'visible'},action=fn=>fn;
  class AbortController{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}}
- const AbortSignal={timeout:()=>({aborted:false}),any:signals=>signals[0]};
+ const requestSignals={timeout:()=>({aborted:false}),any:signals=>signals[0]};
  const URL={createObjectURL:()=>String(++counter),revokeObjectURL:v=>revoked.push(v)},URLSearchParams=class{constructor(v){this.v=v;}toString(){return this.v.account;}};
  const fetch=(url,options)=>new Promise(resolve=>requests.push({url,signal:options.signal,resolve}));
  const api=()=>new Promise(resolve=>monitors.push(resolve)),connectionState=v=>v,beijingTime=v=>v;
@@ -28,7 +28,7 @@ test('health watcher returns to login only on confirmed session expiry and ignor
  const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{\n if(document.visibilityState==='visible')void watchUpdate();");
  const h=new Function(`
  let updateWatchBusy=false,updateApplying=false,authRevision=0,bootIdentity='boot',updateWatchTimer,reloads=0,requests=[],marker='',renders=0;
- const document={visibilityState:'visible'},dashboard={hidden:false},$=()=>dashboard,AbortSignal={timeout:()=>null};
+ const document={visibilityState:'visible'},dashboard={hidden:false},$=()=>dashboard,requestSignals={timeout:()=>null};
  const fetch=()=>new Promise(resolve=>requests.push(resolve)),location={reload(){reloads++;}},sessionStorage={setItem(k,v){marker=v;}};
  const hasUnsavedWork=()=>false,confirm=()=>true,renderUpdate=()=>renders++,setTimeout=()=>0,clearTimeout=()=>{};
  ${code}
@@ -43,7 +43,7 @@ test('hidden idle page stops health polling but an installing update keeps watch
  const code=extract('async function watchUpdate(){',"document.addEventListener('visibilitychange',()=>{\n if(document.visibilityState==='visible')void watchUpdate();");
  const h=new Function(`
   let updateWatchBusy=false,updateApplying=false,authRevision=0,bootIdentity='boot',updateWatchTimer,requests=0,timers=[];
-  const document={visibilityState:'hidden'},$=()=>({hidden:false}),AbortSignal={timeout:()=>null};
+  const document={visibilityState:'hidden'},$=()=>({hidden:false}),requestSignals={timeout:()=>null};
   const fetch=async()=>{requests++;return {ok:true,json:async()=>({authenticated:true,bootId:'boot',update:{applying:updateApplying}})};};
   const hasUnsavedWork=()=>false,renderUpdate=()=>{},setTimeout=(fn,ms)=>{timers.push(ms);return timers.length;},clearTimeout=()=>{};
   ${code}
@@ -70,7 +70,7 @@ test('preview reads share cancellation, timeout and unused-response cleanup',asy
  const code=extract('async function fetchPreviewBlob(','function clearQR(){');
  const h=new Function(`
   let deadline,signal,resolve,reject,cancelled=0;
-  const AbortSignal={timeout:ms=>(deadline={aborted:false,ms}),any:signals=>(signal={get aborted(){return signals.some(s=>s.aborted);}})};
+  const requestSignals={timeout:ms=>(deadline={aborted:false,ms}),any:signals=>(signal={get aborted(){return signals.some(s=>s.aborted);}})};
   const fetch=()=>new Promise((r,j)=>{resolve=r;reject=j;});
   ${code}
   return {read:fetchPreviewBlob,timeout:()=>{deadline.aborted=true;reject(Error('abort'));},fail:()=>resolve({ok:false,body:{cancel:async()=>{cancelled++;}}}),late:()=>resolve({ok:true,blob:async()=>({})}),deadline:()=>deadline,cancelled:()=>cancelled};

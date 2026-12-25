@@ -7,7 +7,7 @@ const code=source.slice(a,b);
 function setup(){
  const controls=Object.fromEntries(['portable-export','portable-import','migration-import','portable-password','portable-file','migration-password','migration-file','error'].map(id=>[id,{}]));
  const calls=[],pending=[];
- const h=new Function('controls','calls','pending','Blob','TextEncoder','URLSearchParams','AbortSignal','confirm',`
+ const h=new Function('controls','calls','pending','Blob','TextEncoder','URLSearchParams','requestSignals','confirm',`
  let account='A',revision=0,archivedAccount=true,dirty=false,loads=0,lists=0;
  const $=id=>controls[id],action=fn=>fn,snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,hasUnsavedWork=()=>dirty;
  const loadAccounts=async()=>{lists++;},loadAccount=async()=>{loads++;};
