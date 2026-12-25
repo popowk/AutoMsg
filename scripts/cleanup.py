@@ -91,9 +91,12 @@ def removable_branch(branch, merged, opened):
     return any(p.get("merged_at") and same_head(p, name)
                and p["head"]["sha"] == branch["commit"]["sha"] for p in merged)
 
+def build_artifact(artifact):
+    return artifact.get("name") == "linux-lite-build" and not artifact.get("expired")
+
 def artifact_eligible(artifact, run, repo_id, protected, now):
     source = artifact.get("workflow_run") or {}
-    if artifact.get("name") != "linux-lite-build" or artifact.get("expired"):
+    if not build_artifact(artifact):
         return False
     if source.get("repository_id") != repo_id or source.get("head_repository_id") != repo_id:
         return False
@@ -147,7 +150,7 @@ def cleanup_artifacts():
     groups = {}
     for a in rows:
         source = a.get("workflow_run") or {}
-        if (a.get("name") in BUILD_ARTIFACTS and not a.get("expired")
+        if (build_artifact(a)
                 and source.get("repository_id") == repo_id
                 and source.get("head_repository_id") == repo_id
                 and source.get("head_sha") not in protected and source.get("id")):
