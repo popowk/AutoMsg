@@ -451,3 +451,30 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
 #grant-results,#assigned-customers{max-height:330px;overflow:auto;margin-bottom:10px}
 @media(max-width:840px){.access-layout{grid-template-columns:minmax(0,1fr)}#signed-user{display:none}}
 #vps-result{overflow-wrap:anywhere;user-select:text}#vps-summary{font-variant-numeric:tabular-nums}#vps-form{margin-block:12px}
+
+/* Embedded browsers without dvh or :has() still get a bounded, single-pane inbox. */
+@media(max-width:760px){
+ .topbar{height:auto;min-height:var(--header);flex-wrap:wrap;padding-block:5px}
+ .topbar .top-actions{min-width:0;flex-wrap:wrap}
+ #username,#password,#manual-text,#customer-search,#history-search{font-size:16px}
+ #login input,#auth-button{min-height:44px}
+ #inbox-workspace{height:clamp(390px,calc(100vh - 220px),1000px)}
+ #inbox-workspace.has-conversation{
+  position:fixed;z-index:12;left:0;right:0;top:var(--chat-offset,0px);
+  height:100vh;height:var(--chat-height,100vh);min-height:0;grid-template-rows:minmax(0,1fr);
+  background:var(--surface);overscroll-behavior:none;
+ }
+ #inbox-workspace.has-conversation .chat-pane{border:0;border-radius:0;box-shadow:none;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+ #conversation{overflow-y:auto;overscroll-behavior:contain}
+ #conversation-title,#customer-attribution{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .conversation-heading .conversation-identity{min-width:0}
+ .conversation-actions{flex-wrap:nowrap;gap:5px}
+ .conversation-category{flex:1;min-width:0;white-space:nowrap}
+ .conversation-category select{width:100%;min-width:0}
+ .conversation-actions button{padding-inline:6px;white-space:nowrap}
+ #conversation-back,.conversation-actions button,.conversation-category select,#reply-tools select,#reply-tools button{min-height:38px}
+ #manual-text{resize:none;min-height:44px;max-height:90px}
+ #reply-tools #manual-send{min-width:54px}
+ #inbox-workspace.short-chat #manual-text{height:44px}
+ #inbox-workspace.short-chat .chat-scroll-wrap,#inbox-workspace.short-chat #chat-history{min-height:50px}
+}

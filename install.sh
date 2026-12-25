@@ -80,7 +80,7 @@ choose_mode() {
     [[ "$answer" == y || "$answer" == Y ]] || exit 0
     return
   fi
-  echo '1. 从 Mac 的 .amvps 迁移包恢复'
+  echo '1. 从已有的 .amvps 迁移包恢复'
   echo '2. 新建空实例'
   read -r -p '请选择 1 或 2 ' answer
   case "$answer" in

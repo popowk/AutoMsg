@@ -4,7 +4,7 @@ function parse(s){const m=/^v?(\d+)\.(\d+)\.(\d+)(-preview)?$/.exec(String(s));r
 function cmp(a,b){for(let i=0;i<3;i++)if(a.parts[i]!==b.parts[i])return a.parts[i]-b.parts[i];return Number(b.preview)-Number(a.preview);}
 function selectRelease(rows,current,channel,platform,arch=process.arch,target='lite'){
  const installed=parse(current);if(!installed||!Array.isArray(rows)||!['stable','preview'].includes(channel))throw Error('版本信息无效');
- const suffix=target==='lite'?(platform==='darwin'&&arch==='arm64'?'mac-arm64.zip':platform==='linux'&&arch==='arm64'?'linux-arm64.tar.gz':''):'';
+ const suffix=target==='lite'&&platform==='linux'&&arch==='arm64'?'linux-arm64.tar.gz':'';
  if(!suffix)return {state:'unsupported'};
  const list=[];
  for(const r of rows){

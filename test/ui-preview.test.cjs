@@ -10,7 +10,7 @@ function setup(){
   const $=id=>{if(!controls.has(id))controls.set(id,{open:false,textContent:'',children:[],replaceChildren(){this.children=[];},append(el){this.children.push(el);},showModal(){if(this.open)throw Error('already open');this.open=true;},close(){this.open=false;}});return controls.get(id);};
   const snapshot=()=>({account,revision}),isCurrent=s=>s.account===account&&s.revision===revision,activePanel=()=>panel;
   class AbortController{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}}
-  const AbortSignal={timeout:()=>({aborted:false}),any:signals=>({get aborted(){return signals.some(s=>s.aborted);}})};
+  const requestSignals={timeout:()=>({aborted:false}),any:signals=>({get aborted(){return signals.some(s=>s.aborted);}})};
   const fetch=(url,opt)=>new Promise(resolve=>requests.push({url,signal:opt.signal,resolve}));
   const URL={createObjectURL:()=>('blob:'+ ++seq),revokeObjectURL:url=>revoked.push(url)};
   const document={createElement:tag=>({tagName:tag.toUpperCase()})};

@@ -134,18 +134,18 @@ test('manual installer lookup and hot download share one metadata request and re
   metadata++;if(offline)throw Error('offline');
   return new Promise(resolve=>{release=()=>resolve(Response.json([{tag_name:'v0.1.2-preview',prerelease:true,assets:[
    {name:'AutoMsg-Lite-0.1.2-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)},
-   {name:'AutoMsg-Lite-0.1.2-mac-arm64.zip',state:'uploaded',size:123}
+   {name:'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz',state:'uploaded',size:123}
   ]}]))});
  };
  const readRows=createReleaseReader(fetchImpl);
  const h=createHot({root,trust,installed:'0.1.1',fetchImpl,readRows,manual:true});
  try{
-  const manual=checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows);
+  const manual=checkRelease('0.1.1','preview','linux',fetchImpl,'arm64','lite',readRows);
   const update=h.check('0.1.1','preview');await Promise.resolve();
   assert.equal(metadata,1);release();
   assert.equal((await manual).state,'available');assert.equal((await update).state,'staged');assert.equal(downloads,1);
-  offline=true;assert.equal((await checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows)).state,'error');assert.equal(metadata,2);
-  offline=false;const retry=checkRelease('0.1.1','preview','darwin',fetchImpl,'arm64','lite',readRows);await Promise.resolve();assert.equal(metadata,3);release();assert.equal((await retry).state,'available');
+  offline=true;assert.equal((await checkRelease('0.1.1','preview','linux',fetchImpl,'arm64','lite',readRows)).state,'error');assert.equal(metadata,2);
+  offline=false;const retry=checkRelease('0.1.1','preview','linux',fetchImpl,'arm64','lite',readRows);await Promise.resolve();assert.equal(metadata,3);release();assert.equal((await retry).state,'available');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 

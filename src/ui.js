@@ -6,12 +6,35 @@ const activePanel=()=>document.querySelector('[data-panel]:not([hidden])')?.data
 const snapshot=()=>({account,revision:accountRevision});
 const isCurrent=s=>s.account===account&&s.revision===accountRevision;
 let setup=false,rules=[],account='',dirty=false,selectedCustomer='',page=1,mediaItems=[],quickItems=[],events=null,live=false,eventTimer=null,archivedAccount=false;
+// Embedded WebViews may implement AbortController but lack either static helper.
+const requestSignals=(()=>{
+ const releases=new WeakMap();
+ function release(signal){const dispose=releases.get(signal);if(dispose){releases.delete(signal);dispose();}}
+ function timeout(ms){
+  if(typeof globalThis.AbortSignal?.timeout==='function')return globalThis.AbortSignal.timeout(ms);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);
+  releases.set(controller.signal,()=>clearTimeout(timer));
+  return controller.signal;
+ }
+ function any(signals){
+  if(typeof globalThis.AbortSignal?.any==='function')return globalThis.AbortSignal.any(signals);
+  const controller=new AbortController();
+  const stop=()=>{release(controller.signal);controller.abort();};
+  releases.set(controller.signal,()=>signals.forEach(s=>s.removeEventListener('abort',stop)));
+  for(const signal of signals){
+   if(signal.aborted){stop();break;}
+   signal.addEventListener('abort',stop,{once:true});
+  }
+  return controller.signal;
+ }
+ return {timeout,any,release};
+})();
 async function api(path,data,params={},scope=account){
   const query=new URLSearchParams(params);if(scope)query.set('account',scope);
   const write=data!==undefined;
   // Speech may spend 60s queued, 45s downloading and 45s recognizing.
   // Never retry a mutation merely because its response did not arrive.
-  const signal=AbortSignal.timeout(write?180000:30000);
+  const signal=requestSignals.timeout(write?180000:30000);
   let response,value;
   try{
     response=await fetch('/api/'+path+'?'+query,write?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal}:{signal});
@@ -20,7 +43,7 @@ async function api(path,data,params={},scope=account){
     if(signal.aborted)throw Error(write?'等待响应超时，操作结果未确认，请核对后再试':'请求超时，请稍后刷新');
     if(response)throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
     throw Error(write?'连接中断，操作结果未确认，请核对后再试':'连接中断，请检查服务后刷新');
-  }
+  }finally{requestSignals.release?.(signal);}
   if(!response.ok){const err=Error(value?.error||(response.status===401?'登录已过期，请重新登录':'请求失败（HTTP '+response.status+'）'));err.status=response.status;
     if(path==='reply'&&value?.rejected===true)err.replyRejected=true;throw err;}
   if(!value||typeof value!=='object')throw Error(write?'响应格式异常，操作结果未确认，请核对后再试':'服务响应异常，请稍后刷新');
@@ -198,7 +221,7 @@ function render(){
   const i=rules.findIndex(r=>r.id===selectedRuleId);
   if(i<0){$('rules').append(element('p','选择或新增规则开始编辑','muted rule-empty'));return;}
   const r=rules[i],panel=element('div','','rule-edit-panel'),header=element('div','','rule-editor-heading');
-  header.append(element('h3',ruleTitle(r)),button('复制',change(()=>{const clone=structuredClone(r);clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending||ruleConflict)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{const result=await api('rule-delete',{id:r.id,version:rulesVersion},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);rememberRuleVersion(result.version);render();$('error').textContent='规则已删除';}catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}}),{cls:'rule-delete'}));panel.append(header);
+  header.append(element('h3',ruleTitle(r)),button('复制',change(()=>{const clone=JSON.parse(JSON.stringify(r));clone.id=newId();clone.intent+='（副本）';if(['welcome','fallback'].includes(clone.mode)){clone.mode='contains';clone.keywords=['replace-me'];clone.enabled=false;}rules.splice(i+1,0,clone);selectedRuleId=clone.id;localeEdit='';$('rule-search').value='';})),button('删除',action(async()=>{if(ruleWritePending||ruleConflict)return;if(!confirm('永久删除此规则？立即生效，其他未保存修改不受影响。'))return;const current=account,revision=accountRevision;ruleWritePending=true;$('save').disabled=true;try{const result=await api('rule-delete',{id:r.id,version:rulesVersion},{},current);if(current!==account||revision!==accountRevision)return;rules=rules.filter(item=>item.id!==r.id);rememberRuleVersion(result.version);render();$('error').textContent='规则已删除';}catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}}),{cls:'rule-delete'}));panel.append(header);
   const enabled=field(header,'启用规则',r.enabled!==false,v=>r.enabled=v,'checkbox');enabled.parentElement.className='rule-header-enabled';
   header.insertBefore(enabled.parentElement,header.children[1]);
   const editor=element('div','','rule-editor-body');
@@ -732,7 +755,7 @@ function renderInboundTrend(points){
  gradient.append(svg('stop',{offset:0,'stop-color':'var(--accent)','stop-opacity':'.34'}),svg('stop',{offset:1,'stop-color':'var(--accent)','stop-opacity':'.02'}));
  defs.append(gradient);plot.append(defs);
  for(const y of [14,44,74,104])plot.append(svg('line',{x1:0,y1:y,x2:700,y2:y,class:'overview-trend-baseline'}));
- plot.append(svg('polygon',{points:coordinates[0][0]+',104 '+line+' '+coordinates.at(-1)[0]+',104',fill:'url(#overview-inbound-fill)'}));
+ plot.append(svg('polygon',{points:coordinates[0][0]+',104 '+line+' '+coordinates[coordinates.length-1][0]+',104',fill:'url(#overview-inbound-fill)'}));
  plot.append(svg('polyline',{points:line,pathLength:1,class:'overview-trend-line'}));
  const guide=svg('line',{x1:0,y1:12,x2:0,y2:104,class:'overview-trend-guide',visibility:'hidden'});
  const marker=svg('circle',{cx:0,cy:0,r:4,class:'overview-trend-marker',visibility:'hidden'});
@@ -790,7 +813,7 @@ function canLeaveConversation(){return !hasReplyDraft()||confirm('放弃未保�
 let conversationCopyEpoch=0,conversationRequest=0,inboxRecentFingerprint='';
 function resetConversation(){cancelConversationCopy();$('conversation').inert=false;conversationRequest++;inboxRecentFingerprint='';selectedCustomer='';chatFingerprint='';$('chat-history').chatRows=null;$('chat-history').replaceChildren();$('chat-history').scrollTop=0;$('manual-text').value='';$('manual-media').value='';$('conversation').hidden=true;$('inbox-workspace').classList.remove('has-conversation');for(const b of $('contacts').querySelectorAll('.contact-button'))b.setAttribute('aria-current','false');}
 async function openConversation(phone){if(phone===selectedCustomer&&!$('conversation').hidden&&!$('conversation').inert)return;if(!canLeaveConversation())return;cancelConversationCopy();resetPreview();conversationRequest++;chatFingerprint='';$('manual-text').value='';$('manual-media').value='';selectedCustomer=phone;$('conversation').inert=true;const current=snapshot(),pending=loadConversation(),request=conversationRequest;try{await pending;if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){$('conversation').inert=false;inboxFingerprint='';scheduleRefresh();}}catch(err){if(request===conversationRequest&&isCurrent(current)&&selectedCustomer===phone){resetConversation();inboxFingerprint='';scheduleRefresh();throw err;}}}
-$('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();if($('inbox-workspace').classList.contains('show-recent'))$('show-recent').focus();else $('customer-search').focus();});
+$('conversation-back').onclick=action(async()=>{if(!canLeaveConversation())return;resetConversation();inboxFingerprint='';await loadInbox();if($('inbox-workspace').classList.contains('show-recent'))$('show-recent').focus();else if(!globalThis.matchMedia?.('(pointer:coarse)')?.matches) $('customer-search').focus();});
 let avatarRetryTimer=null;
 function scheduleAvatarRetry(){
  if(avatarRetryTimer!==null)return;
@@ -911,7 +934,7 @@ function voiceLanguagePicker(customer){
 function showConfirmedAutoReply(m){return !!m.reply&&m.state==='sent';}
 function chatInboundResult(m){
  const known={pending:'待接待',sending:'正在发送',paused:'人工接管 · 未自动回复',disabled:'未发送：自动回复已关闭',cooldown:'未发送：重复内容已拦截',peer_away_reply:'未发送：对方离线自动回复',opted_out:'未发送：客户已退订',opted_out_hold:'未发送：客户已退订',expired:'未发送：已超出接待时限',grouped:'本条未单独发送：已合并接待',failed:'发送失败',uncertain:'发送结果未知，请先核对手机端',interrupted:'发送中断，结果未知'};
- let status=Object.hasOwn(known,m.state)?known[m.state]:'';
+ let status=Object.prototype.hasOwnProperty.call(known,m.state)?known[m.state]:'';
  if(m.state==='paused'){
   if(m.error==='其他设备已发送消息 · 自动回复已暂停')status='其他设备接管 · 未自动回复';
   else if(m.error&&m.error!=='人工接管中 · 未自动回复')status=m.error;
@@ -1507,12 +1530,12 @@ function closeQuick(){
 }
 $('edit-quick').onclick=action(async()=>{
  if(!account)throw Error('请先选择账号');const control=$('edit-quick'),dialog=$('quick-dialog'),current=snapshot();if(control.disabled||dialog.open)return;
- control.disabled=true;try{if(!await loadQuick()||!isCurrent(current)||activePanel()!=='inbox')return;quickDraft=structuredClone(quickItems);quickScope=current;renderQuick();dialog.showModal();}finally{control.disabled=false;}
+ control.disabled=true;try{if(!await loadQuick()||!isCurrent(current)||activePanel()!=='inbox')return;quickDraft=JSON.parse(JSON.stringify(quickItems));quickScope=current;renderQuick();dialog.showModal();}finally{control.disabled=false;}
 });
 $('quick-add').onclick=()=>{if(!quickDraft||quickSaving)return;quickDraft.push({id:newId(),title:'',body:'',language:''});renderQuick();};
 $('quick-save').onclick=action(async()=>{
  if(!quickDraft||quickSaving||!isCurrent(quickScope))return;
- const current=quickScope,items=structuredClone(quickDraft),dialog=$('quick-dialog');quickSaving=true;dialog.inert=true;
+ const current=quickScope,items=JSON.parse(JSON.stringify(quickDraft)),dialog=$('quick-dialog');quickSaving=true;dialog.inert=true;
  try{await api('quick',{items},{},current.account);if(!isCurrent(current))return;await loadQuick();if(isCurrent(current)){$('error').textContent='已保存';quickSaving=false;closeQuick();}}
  finally{quickSaving=false;dialog.inert=false;if(quickScope&&!isCurrent(quickScope))closeQuick();}
 });
@@ -1634,10 +1657,12 @@ function renderUpdate(version,update){
 }
 async function watchUpdate(){
  if(updateWatchBusy)return;
+ let deadline;
  updateWatchBusy=true;const applyingAtStart=updateApplying,authAtStart=authRevision;
  try{
   if(document.visibilityState==='hidden'&&!updateApplying)return;
-  const r=await fetch('/api/auth',{cache:'no-store',signal:AbortSignal.timeout(updateApplying?1500:3500)});
+  deadline=requestSignals.timeout(updateApplying?1500:3500);
+  const r=await fetch('/api/auth',{cache:'no-store',signal:deadline});
   if(!r.ok)return;const a=await r.json();if(authAtStart!==authRevision)return;
   if(a.user&&typeof signedUser!=='undefined'&&signedUser&&(a.user.id!==signedUser.id||a.user.revision!==signedUser.revision||a.user.role!==signedUser.role||a.user.username!==signedUser.username)){$('dashboard').hidden=true;location.reload();return;}
   if(a.authenticated===false&&!$('dashboard').hidden&&!updateApplying){try{sessionStorage.setItem('automsg.sessionExpired','1');}catch{}location.reload();return;}
@@ -1649,6 +1674,7 @@ async function watchUpdate(){
   if(!applyingAtStart&&updateApplying)return;
   renderUpdate(a.version,a.update);
  }catch{}finally{
+  requestSignals.release?.(deadline);
   updateWatchBusy=false;clearTimeout(updateWatchTimer);updateWatchTimer=null;
   if(document.visibilityState!=='hidden'||updateApplying)updateWatchTimer=setTimeout(watchUpdate,updateApplying?350:8000);
  }
@@ -1754,7 +1780,7 @@ $('wa-kind').onchange=showGatewayFields;
 for(const btn of document.querySelectorAll('[data-gateway]'))btn.onclick=action(async()=>{const command=btn.dataset.gateway;if(command==='logout'&&!confirm('退出 WhatsApp 扫码会话？'))return;const current=account,r=await api('gateway-action',{command});if(current===account)$('gateway-state').textContent=r.ok?'操作已提交':'操作失败 HTTP '+r.status;});
 $('gateway-compose').onclick=action(async()=>{if(!confirm('部署文件包含当前网关 API 密钥，请妥善保管。下载后在该目录运行 docker compose -f compose.json up -d。'))return;downloadJson('compose.json',await api('gateway-compose'));});
 async function fetchPreviewBlob(url,controller,timeout,unavailable){
- const deadline=AbortSignal.timeout(timeout),signal=AbortSignal.any([controller.signal,deadline]);
+ const deadline=requestSignals.timeout(timeout),signal=requestSignals.any([controller.signal,deadline]);
  try{
   const response=await fetch(url,{signal});
   if(!response.ok){try{await response.body?.cancel?.();}catch{}throw Error(unavailable);}
@@ -1762,6 +1788,7 @@ async function fetchPreviewBlob(url,controller,timeout,unavailable){
   if(signal.aborted)throw Error('读取已取消');
   return blob;
  }catch(err){if(deadline.aborted&&!controller.signal.aborted)throw Error('读取超时，请重试');throw err;}
+ finally{requestSignals.release?.(signal);requestSignals.release?.(deadline);}
 }
 function clearQR(){
  monitorRequest++;qrController?.abort();qrController=null;
@@ -1854,12 +1881,13 @@ async function withPortableWork(task){
  try{await task();}finally{portableWork=false;for(const control of controls)control.disabled=false;}
 }
 async function portableRequest(path,body,scope='',binary=true){
- const signal=AbortSignal.timeout(180000);
+ const signal=requestSignals.timeout(180000);
  let response,value;
  try{
   response=await fetch('/api/'+path+'?'+new URLSearchParams(scope?{account:scope}:{}),{method:'POST',headers:{'Content-Type':binary?'application/octet-stream':'application/json'},body,signal});
   value=response.ok&&path==='portable-export'?await response.blob():await response.json();
  }catch{throw Error(signal.aborted?'备份操作超时，结果未确认，请核对后再试':'连接或响应异常，备份操作结果未确认，请核对后再试');}
+ finally{requestSignals.release?.(signal);}
  if(!response.ok)throw Error(value?.error||'备份操作失败（HTTP '+response.status+'）');
  if(path!=='portable-export'&&(!value||typeof value!=='object'||!Number.isInteger(value.inserted)||!Number.isInteger(value.addedRules)||(path==='portable-import-new'&&typeof value.phone!=='string')))throw Error('备份响应异常，结果未确认，请核对后再试');
  return value;
@@ -1899,6 +1927,7 @@ function bindStatusToast(wrapper,status,close,{Observer=MutationObserver,setTime
  function refresh(restore=false){
   if(timer!==null){clearTimer(timer);timer=null;}
   const version=++revision,text=status.textContent;
+  wrapper.hidden=!text.trim();
   if(!text.trim()){
    if(restore&&wrapper.contains(document.activeElement)&&returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
    close.hidden=true;hovering=false;focused=false;returnFocus=null;
@@ -2021,3 +2050,17 @@ window.addEventListener('hashchange',action(async()=>{
  if($('dashboard').hidden)await init();
  await openNotificationConversation();
 }));
+
+// Follow the visible WebView when the keyboard opens or its toolbar collapses.
+function fitMobileChat(){
+ const view=window.visualViewport,box=$('inbox-workspace');
+ if(!view||view.scale!==1||window.innerWidth>760)return;
+ const log=$('chat-history'),bottom=log.scrollHeight-log.scrollTop-log.clientHeight<32;
+ box.style.setProperty('--chat-height',Math.floor(view.height)+'px');
+ box.style.setProperty('--chat-offset',Math.round(view.offsetTop)+'px');
+ box.classList.toggle('short-chat',view.height<460);
+ if(bottom&&box.classList.contains('has-conversation'))log.scrollTop=log.scrollHeight;
+}
+window.visualViewport?.addEventListener('resize',fitMobileChat);
+window.visualViewport?.addEventListener('scroll',fitMobileChat);
+fitMobileChat();

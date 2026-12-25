@@ -62,9 +62,8 @@ jobs:
           fi
           jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"
           if ! jq -e '([.jobs[] | select(.name == "dependencies" and .conclusion == "success")] | length) == 1 and
-            ([.jobs[] | select(.name == "mac" and .conclusion == "success")] | length) == 1 and
             ([.jobs[] | select(.name == "linux" and .conclusion == "success")] | length) == 1' <<<"$jobs" >/dev/null; then
-            echo "Both native builds must succeed; skip."
+            echo "Linux ARM64 build must succeed; skip."
             exit 0
           fi
           if [[ "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" != "$base" ]]; then

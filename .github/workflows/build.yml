@@ -33,54 +33,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
-  mac:
-    needs: dependencies
-    # Retry on the other standard Apple Silicon image if the first pool is unavailable.
-    runs-on: ${{ github.run_attempt != '2' && 'macos-26' || 'macos-15' }}
-    outputs:
-      notarized: ${{ steps.package.outputs.notarized }}
-    env:
-      MAC_CSC_LINK: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_LINK || '' }}
-      MAC_CSC_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-      APPLE_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_ID || '' }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-      APPLE_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_TEAM_ID || '' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - uses: actions/download-artifact@v4
-        with:
-          name: dependency-lock
-          path: .
-      - name: Cache npm downloads
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: automsg-npm-${{ runner.os }}-node26-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            automsg-npm-${{ runner.os }}-node26-
-      - run: npm ci --no-audit --no-fund --prefer-offline
-      - run: node scripts/build-version.cjs
-      - name: Verify native engine import
-        run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
-      - run: npm test
-      - run: npm run benchmark
-      - name: Verify release cleanup protections
-        run: python3 -m unittest discover -s test -p 'test_cleanup.py'
-      - name: Sign, package and verify extracted macOS Lite ZIP
-        id: package
-        timeout-minutes: 30
-        run: bash scripts/build-lite-mac.sh
-      - run: node scripts/hot-package.cjs bundle preview lite
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-lite-build
-          path: dist-lite/*.zip
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
   linux:
     needs: dependencies
     runs-on: ubuntu-24.04-arm
@@ -105,6 +57,7 @@ jobs:
       - name: Verify native engine import
         run: node -e "import('baileys').then(m=>{if(!m.useMultiFileAuthState||!(m.default||m.makeWASocket)||!m.downloadMediaMessage)process.exit(1)})"
       - run: npm test
+      - run: python3 -m unittest discover -s test -p "test*.py"
       - name: Verify ARM64 proxy runtime
         run: node scripts/xray-release.cjs
       - name: Build and verify extracted Ubuntu ARM64 archive
@@ -129,7 +82,7 @@ jobs:
           overwrite: true
           retention-days: 3
   publish:
-    needs: [mac, linux]
+    needs: linux
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -179,14 +132,12 @@ jobs:
         if: steps.pin_lock.outputs.publish == 'true'
         with:
           path: release
-          pattern: '*-lite-build'
-          merge-multiple: true
+          name: linux-lite-build
       - name: Publish native Lite release only
         if: steps.pin_lock.outputs.publish == 'true'
         id: publish
         env:
           GH_TOKEN: ${{ secrets.AUTOMSG_RELEASE_TOKEN || github.token }}
-          MAC_NOTARIZED: ${{ needs.mac.outputs.notarized }}
         shell: bash
         run: |
           set -euo pipefail
@@ -206,12 +157,7 @@ jobs:
           channel=preview
           tag="v$version-preview"
           args=(--prerelease --latest=false)
-          if [[ "$MAC_NOTARIZED" == true ]]; then
-            channel=stable
-            tag="v$version"
-            args=(--latest)
-          fi
-          # Main may have advanced during the slow native builds. Publish
+          # Main may have advanced during the ARM64 build. Publish
           # the verified immutable commit without allowing channel downgrades.
           decision="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node scripts/release-guard.cjs "$tag")"
           if [[ "$decision" == skip ]]; then
@@ -220,9 +166,9 @@ jobs:
           fi
           [[ "$decision" == publish ]]
           node scripts/hot-package.cjs bundle "$channel" lite
-          files=("release/AutoMsg-Lite-$version-mac-arm64.zip" "release/AutoMsg-Lite-$version-linux-arm64.tar.gz" "release/AutoMsg-Lite-$version-hot.json")
+          files=("release/AutoMsg-Lite-$version-linux-arm64.tar.gz" "release/AutoMsg-Lite-$version-hot.json")
           for f in "${files[@]}"; do test -s "$f"; done
-          notes="Apple Silicon + Ubuntu 24.04 ARM64. Commit: $GITHUB_SHA. Mac notarized: $MAC_NOTARIZED. VPS deployment instructions in deploy/VPS.md."
+          notes="Ubuntu 24.04 ARM64. Commit: $GITHUB_SHA. VPS deployment instructions in deploy/VPS.md."
           if gh release view "$tag" >/dev/null 2>&1; then
             info="$(gh release view "$tag" --json isDraft,targetCommitish)"
             if [[ "$(jq -r .isDraft <<< "$info")" == true ]]; then
