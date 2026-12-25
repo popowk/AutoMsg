@@ -94,9 +94,19 @@ class CleanupTests(unittest.TestCase):
                     "assets": [{"name": f"AutoMsg-Lite-{v}-{name}", "size": 1, "state": "uploaded"}
                                for name in (target, "hot.json")]}
         rows = [version(1, "win-x64.zip")] + [version(n, "linux-arm64.tar.gz") for n in range(2, 5)]
-        self.assertEqual(cleanup.release_plan(rows, "v1.2.4-preview"), (["v1.2.2-preview"], ["v1.2.1-preview"]))
+        self.assertEqual(cleanup.release_plan(rows, "v1.2.4-preview"), (["v1.2.2-preview", "v1.2.3-preview"], ["v1.2.1-preview"]))
         rows[-1]["assets"].pop(1)
         self.assertFalse(cleanup.complete(rows[-1]))
+
+    def test_retire_complete_legacy_only_after_linux_publication(self):
+        def row(n, assets):
+            return {"tag_name": f"v0.1.{n}", "name": "AutoMsg 0.1", "draft": False, "prerelease": False,
+                    "assets": [{"name": f"AutoMsg-Lite-0.1.{n}-{a}", "size": 1, "state": "uploaded"} for a in assets]}
+        old = row(1, ["mac-arm64.zip", "win-x64.zip", "hot.json"])
+        new = row(2, ["linux-arm64.tar.gz", "hot.json"])
+        self.assertEqual(cleanup.release_plan([old, new], "v0.1.2"), (["v0.1.1"], []))
+        old["assets"].pop()
+        self.assertEqual(cleanup.release_plan([old, new], "v0.1.2"), ([], ["v0.1.1"]))
 
     def test_complete_release_required(self):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
@@ -131,8 +141,8 @@ class CleanupTests(unittest.TestCase):
         rows = [release(n) for n in range(1, 9)] + [release(9, valid=False)]
         rows += [release(n, True) for n in range(1, 5)] + [release(5, True, False)]
         remove, incomplete = cleanup.release_plan(rows, "v1.2.8", "v1.2.8")
-        self.assertEqual(set(remove), {"v1.2.1", "v1.2.2", "v1.2.3", "v1.2.4",
-                                       "v1.2.1-preview", "v1.2.2-preview"})
+        self.assertEqual(set(remove), {f"v1.2.{n}" for n in range(1, 8)} |
+                         {f"v1.2.{n}-preview" for n in range(1, 5)})
         self.assertEqual(set(incomplete), {"v1.2.9", "v1.2.5-preview"})
         self.assertNotIn("v1.2.9", remove)
         self.assertNotIn("v1.2.1", cleanup.release_plan(rows, "v1.2.8", "v1.2.1")[0])

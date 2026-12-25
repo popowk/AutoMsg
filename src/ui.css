@@ -452,13 +452,26 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
 @media(max-width:840px){.access-layout{grid-template-columns:minmax(0,1fr)}#signed-user{display:none}}
 #vps-result{overflow-wrap:anywhere;user-select:text}#vps-summary{font-variant-numeric:tabular-nums}#vps-form{margin-block:12px}
 
+.customer-toolbar{flex:none;min-width:0}
+#mobile-filters{display:none}
 /* Embedded browsers without dvh or :has() still get a bounded, single-pane inbox. */
 @media(max-width:760px){
  .topbar{height:auto;min-height:var(--header);flex-wrap:wrap;padding-block:5px}
  .topbar .top-actions{min-width:0;flex-wrap:wrap}
  #username,#password,#manual-text,#customer-search,#history-search{font-size:16px}
  #login input,#auth-button{min-height:44px}
- #inbox-workspace{height:clamp(390px,calc(100vh - 220px),1000px)}
+ #inbox-workspace:not(.has-conversation){height:var(--list-height,calc(100vh - 230px));min-height:240px;grid-template-rows:minmax(0,1fr);padding-bottom:env(safe-area-inset-bottom,0px)}
+ #inbox-workspace:not(.has-conversation)>.customer-pane,#inbox-workspace.show-recent:not(.has-conversation)>.chat-pane{max-height:100%;align-self:start;overflow-y:auto}
+ #inbox-workspace .customer-toolbar{display:flex;align-items:center;gap:6px;margin-bottom:5px}
+ #inbox-workspace .customer-list-heading{order:1;margin:0}
+ #inbox-workspace .customer-list-heading button{min-height:38px;white-space:nowrap}
+ #inbox-workspace #customer-page-count,#inbox-workspace .recent-heading h3,#inbox-workspace .customer-list-heading h3,#inbox-workspace .single-page,#inbox-workspace #customer-options:not(.expanded){display:none}
+ #inbox-workspace #mobile-filters{display:inline-flex;align-items:center;min-height:38px;padding:4px 8px;font-size:13px}
+ #mobile-filters[aria-expanded=true]{color:var(--accent);background:var(--selected)}
+ #inbox-workspace #customer-search{flex:1;min-width:0;font-size:16px;min-height:38px}
+ #inbox-workspace #contacts,#inbox-workspace #messages{flex:0 1 auto;max-height:none;min-height:0;scrollbar-gutter:auto}
+ #inbox-workspace #customer-options.expanded+#contacts:not(:empty){min-height:80px}
+ #inbox-workspace .customer-filter-toggles label{min-height:32px}
  #inbox-workspace.has-conversation{
   position:fixed;z-index:12;left:0;right:0;top:var(--chat-offset,0px);
   height:100vh;height:var(--chat-height,100vh);min-height:0;grid-template-rows:minmax(0,1fr);

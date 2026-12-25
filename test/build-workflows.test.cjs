@@ -57,3 +57,13 @@ test('CI builds and tests exactly once per native platform on Node.js 26',()=>{
  assert.ok(file('scripts/build-lite-linux.sh').includes('requireNode26()'));
  assert.ok(file('scripts/hot-package.cjs').includes("compatibility=['lite',26,"));
 });
+
+test('release numbering advances from the package version independent of CI run numbers',()=>{
+ const {buildVersion}=require('../scripts/build-version.cjs');
+ assert.equal(buildVersion('0.2.1',0),'0.2.1');
+ assert.equal(buildVersion('0.2.1',1),'0.2.2');
+ assert.throws(()=>buildVersion('0.2.1',-1));
+ const y=read('build.yml');
+ assert.ok(y.includes('tag="v$version"'));assert.ok(y.includes('channel=stable'));
+ for(const job of ['linux','publish'])assert.ok(y.split('  '+job+':')[1].split('node scripts/build-version.cjs')[0].includes('fetch-depth: 0'));
+});

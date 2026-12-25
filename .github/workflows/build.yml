@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -38,6 +40,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -91,6 +95,8 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -154,9 +160,9 @@ jobs:
           }
           verify_main_ancestry
           version="$(node -p "require('./package.json').version")"
-          channel=preview
-          tag="v$version-preview"
-          args=(--prerelease --latest=false)
+          channel=stable
+          tag="v$version"
+          args=(--latest)
           # Main may have advanced during the ARM64 build. Publish
           # the verified immutable commit without allowing channel downgrades.
           decision="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node scripts/release-guard.cjs "$tag")"
@@ -184,7 +190,7 @@ jobs:
             gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "AutoMsg $version" --notes "$notes" "${args[@]}" --draft
           fi
           verify_main_ancestry
-          gh release edit "$tag" --draft=false
+          gh release edit "$tag" --draft=false --latest
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           ls -lh "${files[@]}"
       - name: Clean old automated releases and merged branches

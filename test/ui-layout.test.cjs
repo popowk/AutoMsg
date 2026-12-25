@@ -427,3 +427,18 @@ test('only setup supplies admin and normal login preserves browser-filled fields
  ctx.setup=false;apply({username:'manager',role:'admin'});apply(null);
  assert.equal(fields.username.value,'');assert.equal(fields.password.value,'');assert.equal(fields.username.readOnly,false);
 });
+
+test('mobile inbox toggles filters without resetting selection and hides redundant footers',()=>{
+ const js=read('ui.js'),css=read('ui.css'),html=read('index.html');
+ assert.ok(html.includes('aria-expanded="false" aria-controls="customer-options"'));
+ const code=js.slice(js.indexOf("$('mobile-filters').onclick="),js.indexOf('function setInboxView('));
+ let open=false,expanded;
+ const controls={'mobile-filters':{setAttribute:(k,v)=>{assert.equal(k,'aria-expanded');expanded=v;}},
+  'customer-options':{classList:{toggle:key=>{assert.equal(key,'expanded');return open=!open;}}}};
+ new Function('$',code)(id=>controls[id]);
+ controls['mobile-filters'].onclick();assert.equal(expanded,'true');
+ controls['mobile-filters'].onclick();assert.equal(expanded,'false');
+ assert.ok(css.includes('#customer-options:not(.expanded){display:none}'));
+ assert.ok(css.includes('#inbox-workspace .single-page'));
+ assert.ok(js.includes('page===1&&$(\'next-page\').disabled'));
+});
