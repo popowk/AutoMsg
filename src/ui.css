@@ -478,3 +478,8 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
  #inbox-workspace.short-chat #manual-text{height:44px}
  #inbox-workspace.short-chat .chat-scroll-wrap,#inbox-workspace.short-chat #chat-history{min-height:50px}
 }
+#self-dialog{width:min(380px,calc(100vw - 28px));max-height:90vh;overflow:auto}
+#self-dialog input{width:100%;min-height:44px;font-size:16px}
+#self-error{color:var(--danger,#bc3030)}
+#self-error:empty{display:none}
+#self-dialog .actions{display:flex;justify-content:flex-end;gap:8px}

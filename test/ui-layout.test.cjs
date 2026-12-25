@@ -417,7 +417,7 @@ test('only setup supplies admin and normal login preserves browser-filled fields
   assert.doesNotMatch(input,/\svalue=/);
   assert.ok(input.includes('autocomplete="'+hint+'"'));
  }
- const fields={username:{value:''},password:{value:''},'signed-user':{},'auth-form':{reset(){fields.username.value=fields.password.value='';}}};
+ const fields={username:{value:''},password:{value:''},'signed-user':{},'self-password':{},'auth-form':{reset(){fields.username.value=fields.password.value='';}}};
  const ctx={document:{body:{classList:{toggle(){}}}},$:id=>fields[id],setup:false,signedUser:null};
  const apply=require('node:vm').runInNewContext(js.slice(js.indexOf('function applyIdentity('),js.indexOf('function showUsers('))+'\napplyIdentity',ctx);
  apply(null);assert.equal(fields.username.value,'');assert.equal(fields.username.readOnly,false);

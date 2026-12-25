@@ -62,6 +62,17 @@ function createAccess(file,config,save,hashPassword){
   return true;
  }
  const list=()=>({days:days(),users:users().map(u=>({...identity(u),customers:assignments(u.id)}))});
+ async function changePassword(token,user,password){
+  const salt=crypto.randomBytes(32).toString('hex');
+  const credential={salt,hash:await hashPassword(password,salt)};
+  const live=session(token);
+  if(!live||live.id!==user.id||version(live)!==version(user))return false;
+  const next=config();
+  if(live.id==='primary')save({...next,password:credential});
+  else save({...next,users:next.users.map(u=>u.id===live.id?{...u,password:credential}:u)});
+  revoke(live.id);
+  return true;
+ }
  async function edit(actor,input,stillAdmin){
   const {id,role,password,remove}=input,username=normalize(input.username);
   const old=id?byId(id):null;
@@ -90,7 +101,7 @@ function createAccess(file,config,save,hashPassword){
    if(old.role!==role)sql('DELETE FROM assignments WHERE uid=?').run(id);
   }
  }
- return {list,edit,describe,byName,byId,session,login,logout,active,days,setDays,revoke,assign,phones,
+ return {list,edit,changePassword,describe,byName,byId,session,login,logout,active,days,setDays,revoke,assign,phones,
   allowed:(id,account,phone)=>typeof phone==='string'&&!!grant(id,account,phone)?.active,
   clearAccount:account=>sql('DELETE FROM assignments WHERE account=?').run(account),close:()=>db.close()};
 }

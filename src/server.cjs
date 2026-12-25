@@ -228,6 +228,19 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         }
         return json(res,200,{ok:true,account:row.account,phone:row.phone,...(assigned?{assigned:true,user:access.describe(user)}:{})});
       }
+      if(method==='POST'&&route==='/api/password'){
+        const input=await body(req);
+        if(!input||Object.keys(input).some(k=>k!=='current'&&k!=='password'))return json(res,400,{error:'仅支持修改自己的密码'});
+        const {current,password}=input;
+        if(typeof current!=='string'||!current||current.length>1024||typeof password!=='string'||!password.trim()||password.length>1024)return json(res,400,{error:'请输入当前和新密码'});
+        if(password===current)return json(res,400,{error:'新密码不能与当前密码相同'});
+        if(!access.session(sid))return deny();
+        if(!await verifyPassword(req,res,current,'尝试过多，请稍后重试',user))return;
+        if(!await access.changePassword(sid,user,password))return deny();
+        events.revoke();
+        res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+        return json(res,200,{ok:true});
+      }
       if(method==='POST'&&route==='/api/logout'){
         access.logout(sid);events.revoke();
         res.setHeader('Set-Cookie','automsg=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
@@ -475,12 +488,6 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
       if(method==='POST'&&route==='/api/notification'){
         const input=await body(req),previous=config.notification||{};
         const notification=input.clearSecondary===true?validateNotificationSet({...previous,format:previous.format||'dingtalk',secondary:{clear:true,enabled:false,format:previous.secondary?.format||'dingtalk'}},previous):validateNotificationSet(input,previous);save({...config,notification});notificationLinks.clear();return ok({ok:true});
-      }
-      if(method==='POST'&&route==='/api/password'){
-        const {current,password}=await body(req);
-        if(typeof current!=='string'||current.length>1024||typeof password!=='string'||!password.length||password.length>1024)return json(res,400,{error:'请输入当前和新密码'});
-        if(!await verifyPassword(req,res,current,'尝试过多，请稍后重试',user))return;
-        await access.edit(user,{...user,password},currentAdmin);events.revoke();return ok({ok:true});
       }
       if(method==='GET'&&route==='/api/gateway-monitor')return ok(['native','gateway'].includes(account?.kind)?accounts.gatewayMonitor(accountId):{state:'unknown'});
       if(method==='GET'&&route==='/api/gateway-compose'){

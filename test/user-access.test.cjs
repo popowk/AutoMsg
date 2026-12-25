@@ -54,7 +54,7 @@ test('sessions persist across restarts, have bounded lifetime and are invalidate
  assert.equal((await api('users',primary)).status,401);
 });
 test('operators only read and act on assigned customers, including counts, timeline, attachments and sender',async t=>{
- const {api,admin,id,op,dir,boot,close}=await fixture(t);
+ let {api,admin,id,op,dir,boot,close,login}=await fixture(t);
  t.mock.method(globalThis,'fetch',async()=>Response.json({messages:[{id:'fixture'}]}));
  for(const number of [account,'54321'])assert.equal((await api('whatsapp',admin,{kind:'cloud',phone:number,version:'v25.0',token:'private-token',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
  await close();
@@ -70,6 +70,8 @@ test('operators only read and act on assigned customers, including counts, timel
  assert.equal((await api('assignments',op,grant)).status,403);
  assert.equal((await api('assignments',admin,grant)).status,200);
  assert.deepEqual((await (await api('accounts',op)).json()).accounts.map(a=>a.phone),[account]);
+ assert.equal((await api('password',op,{current:actor.password,password:'changed-password'})).status,200);
+ op=await login({...actor,password:'changed-password'});
  const query=(route,extra='',cookie=op)=>api(route+'?account='+account+extra,cookie);
  const value=async(...args)=>{const r=await query(...args);assert.equal(r.status,200,args[0]);return r.json();};
  const all=await value('inbox-view','',admin);
@@ -113,4 +115,25 @@ test('only a successful admin login through a local HTTPS proxy can pin the noti
  assert.equal((await proxy({password:'original'},'other.example.test')).statusCode,403);
  assert.equal((await api('web-origin',admin,{origin:'https://chat.test/path'})).status,400);
  assert.equal((await api('web-origin',admin,{origin:''})).status,200);assert.equal(await origin(),'');
+});
+
+test('operators can only rotate their own password, invalidating all their sessions',async t=>{
+ const {api,admin,op,login,id,close,boot}=await fixture(t);
+ const otherSession=await login(actor);
+ const data={current:actor.password,password:'new-operator-password'};
+ assert.equal((await api('password','',data)).status,401);
+ assert.equal((await api('password',op,{...data,current:'wrong'})).status,401);
+ for(const extra of [{id:'primary'},{role:'admin'},{username:'admin'},{password:' '},{password:actor.password}]){
+  assert.equal((await api('password',op,{...data,...extra})).status,400);
+ }
+ const changed=await api('password',op,data);
+ assert.equal(changed.status,200);assert.match(changed.headers.get('set-cookie'),/Max-Age=0/);
+ for(const cookie of [op,otherSession])assert.equal((await api('accounts',cookie)).status,401);
+ assert.equal((await api('users',admin)).status,200);
+ await close();await boot();
+ assert.equal(await login(actor),undefined);
+ const fresh=await login({...actor,password:data.password});
+ assert.equal((await api('users',fresh)).status,403);
+ const {user}=await (await api('auth',fresh)).json();
+ assert.equal(user.id,id);assert.equal(user.role,'operator');assert.equal(user.username,actor.username);
 });

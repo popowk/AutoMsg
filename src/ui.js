@@ -360,6 +360,7 @@ function applyIdentity(user){
  const limited=user?.role==='operator';
  document.body.classList.toggle('operator',limited);
  $('signed-user').textContent=user?.username||'';
+ $('self-password').hidden=!limited;
  $('signed-user').title=limited?'普通用户':'管理员';
  $('username').readOnly=setup;
  if(setup)$('username').value='admin';
@@ -1169,6 +1170,26 @@ $('manual-form').onsubmit=action(async()=>{const text=$('manual-text').value,pho
  if(current!==account||revision!==accountRevision||phone!==selectedCustomer)return;if(r.state==='sent'&&$('manual-text').value===text&&$('manual-media').value===mediaId){$('manual-text').value='';$('manual-media').value='';}$('error').textContent=r.state==='sent'?'已发送':r.state==='failed'?'发送失败，可重新尝试':'发送状态：'+messageState(r.state)+(['uncertain','interrupted'].includes(r.state)?'。若手机端未收到，再次点击发送即可确认重发。':'。再次点击将核对原请求。');await loadConversation();}finally{b.disabled=false;}
 });
 $('check-account').onclick=action(async()=>{const current=snapshot(),control=$('check-account');if(control.disabled)return;control.disabled=true;try{const r=await api('account-check',{});if(!isCurrent(current))return;$('connection-result').textContent=r.ok?'连接正常 · '+r.name+' '+r.number:'连接状态 · '+connectionState(r.state||r.status||'网络异常');}finally{control.disabled=false;}});
+$('self-password').onclick=()=>$('self-dialog').showModal();
+$('self-cancel').onclick=()=>$('self-dialog').close();
+$('self-dialog').onclose=()=>{$('self-form').reset();$('self-error').textContent='';};
+$('self-dialog').oncancel=e=>{if($('self-save').disabled)e.preventDefault();};
+$('self-form').onsubmit=async e=>{
+ e.preventDefault();
+ if($('self-save').disabled)return;
+ const current=$('self-current').value,password=$('self-new').value,error=$('self-error');
+ if(!password.trim()){error.textContent='新密码不能为空';return;}
+ if(password===current){error.textContent='新密码不能与当前密码相同';return;}
+ if(password!==$('self-confirm').value){error.textContent='两次输入的新密码不一致';return;}
+ if(hasUnsavedWork()&&!confirm('修改密码将退出登录，未保存的回复草稿会丢失，继续？'))return;
+ error.textContent='';
+ $('self-save').disabled=$('self-cancel').disabled=true;
+ try{
+  await globalApi('password',{current,password});
+  $('self-form').reset();clearManualRequests();account='';dirty=false;location.reload();
+ }catch(err){error.textContent=err.message;}
+ finally{$('self-save').disabled=$('self-cancel').disabled=false;}
+};
 $('password-form').onsubmit=action(async()=>{await globalApi('password',{current:$('current-password').value,password:$('new-password').value});clearManualRequests();$('current-password').value='';$('new-password').value='';account='';dirty=false;location.reload();});
 $('wa-form').onsubmit=action(async()=>{const form=$('wa-form');if(form.inert)return;if((dirty||hasReplyDraft())&&!confirm('保存账号配置需要重新加载账号，未保存的规则或回复草稿将丢失，继续？'))return;const current=snapshot();const payload=getFields(accountFields),min=$('reply-delay-min').valueAsNumber,max=$('reply-delay-max').valueAsNumber;if(!Number.isInteger(min)||!Number.isInteger(max)||min<0||max>60||min>max)throw Error('请输入 0–60 秒的有效回复延迟范围');payload.replyDelay={min,max};form.inert=true;$('account-select').disabled=true;$('managed-accounts').inert=true;$('new-account').disabled=true;try{const result=await api('whatsapp',payload);if(!isCurrent(current))return;configSaved('account');account=result.account.phone;await loadAccounts();await loadAccount();$('error').textContent='已保存';}finally{form.inert=false;$('managed-accounts').inert=false;$('new-account').disabled=false;$('account-select').disabled=loadingAccount;}});
 $('refresh-inbox').onclick=action(loadInbox);
