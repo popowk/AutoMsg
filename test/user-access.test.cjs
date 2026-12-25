@@ -200,7 +200,7 @@ test('admin can transfer one customer from chat with stale-write protection and 
  assert.equal((await set(id,[])).status,200);
  assert.equal((await set(next,[])).status,409);
  assert.equal((await set(staff.find(u=>u.role==='admin').id,[id])).status,400);
- assert.deepEqual((await read(inbox)).contacts.find(c=>c.phone===phone).assignees,['Sales']);
+ assert.equal((await read(inbox)).contacts.find(c=>c.phone===phone).assignees,undefined);
  assert.deepEqual((await read(chat)).assignees,['Sales']);
  assert.equal((await read(chat,op)).assignees,undefined);
  assert.equal((await read(inbox,op)).contacts[0].assignees,undefined);

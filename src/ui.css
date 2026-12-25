@@ -497,9 +497,9 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
 #self-error:empty{display:none}
 #self-dialog .actions{display:flex;justify-content:flex-end;gap:8px}
 
-body.operator #assign-customer,body.operator .contact-owner{display:none!important}
-.contact-number-row .contact-owner{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;padding:1px 5px;font-size:11px;font-weight:500;background:var(--selected);color:var(--accent)}
-#assign-customer{flex:none;font-size:12px;padding:5px 8px;color:var(--accent);min-height:34px}
+body.operator #assign-customer{display:none!important}
+#assign-customer{position:relative;flex:none;max-width:min(30vw,170px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;padding:5px 22px 5px 9px;color:var(--accent);min-height:34px}
+#assign-customer::after{content:"";position:absolute;right:9px;top:40%;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #assignment-dialog{width:min(400px,92vw);overflow-wrap:anywhere}
 #transfer-operator{display:block;width:100%;margin-top:6px}
 #transfer-error{color:var(--danger)}
