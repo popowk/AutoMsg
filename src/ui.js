@@ -865,10 +865,14 @@ async function readInbox(flight){
   if(JSON.stringify(query)!==JSON.stringify(inboxQuery())){flight.again=true;return;}
   const category=$('category-filter');if(Array.isArray(data.categories)){const key=JSON.stringify(data.categories);if(category.renderKey!==key){const selected=category.value;category.replaceChildren(new Option('全部分类',''),new Option('未分类','__unclassified__'));for(const row of data.categories)if(row.intent)category.add(new Option(row.intent+' ('+row.count+')',row.intent));if(selected&&![...category.options].some(o=>o.value===selected))category.add(new Option(selected,selected));category.value=selected;category.renderKey=key;}}
   if(page>1&&!data.contacts.length){page--;flight.again=true;return;}
+  const filters=[query.category,query.level,query.sort,query.scope,query.unread==='1',query.pending==='1'].filter(Boolean).length;
+  $('mobile-filters').textContent=filters?'筛选 · '+filters:'筛选';
   $('customer-page-count').textContent=data.contacts.length+' 位 / 本页';$('clear-customer-filters').disabled=!query.q&&!query.category&&!query.level&&query.unread!=='1'&&query.pending!=='1'&&!query.sort&&!query.scope;$('page-number').textContent='第 '+page+' 页';$('first-page').disabled=page<=1;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=10000||!(data.hasMore??data.contacts.length===50);
+  $('first-page').parentElement.classList.toggle('single-page',page===1&&$('next-page').disabled);
   $('counts').textContent='未读 '+data.unread.messages+' 条 · '+data.unread.customers+' 位客户';$('counts').title=data.counts.map(x=>messageState(x.state)+': '+x.total).join(' · ');$('inbox-empty').hidden=!!selectedCustomer||data.messages.length>0;$('recent-heading').hidden=!!selectedCustomer;$('contacts-empty').hidden=data.contacts.length>0;
   const rp=query.recentPage;if(!selectedCustomer&&rp>1&&!data.messages.length){inboxQuery.recentPage=rp-1;flight.again=true;return;}
   $('recent-pagination').hidden=!!selectedCustomer||(!data.messages.length&&rp===1);$('recent-page-count').textContent=data.messages.length+' 条 / 本页 · 按时间排序';$('recent-page-number').textContent='第 '+rp+' 页';$('recent-first').disabled=rp<=1;$('recent-prev').disabled=rp<=1;$('recent-next').disabled=rp>=10000||!data.recentHasMore;
+  $('recent-pagination').classList.toggle('single-page',rp===1&&!data.recentHasMore);
   const visible=data.selectedContact?[data.selectedContact,...data.contacts]:data.contacts;
   const fingerprint=JSON.stringify([current,archivedAccount,query.selected,visible]);
   if(inboxFingerprint!==fingerprint){inboxFingerprint=fingerprint;const list=$('contacts'),focused=document.activeElement?.closest?.('.contact-button')?.dataset.phone,scroll=list.scrollTop;const previousRows=new Map([...list.children].map(row=>[row.querySelector('.contact-button')?.dataset.phone,row]));const nextRows=[];
@@ -1059,6 +1063,10 @@ async function changeRecentPage(next){inboxQuery.recentPage=Math.max(1,Math.min(
 $('recent-first').onclick=action(()=>changeRecentPage(1));
 $('recent-prev').onclick=action(()=>changeRecentPage((inboxQuery.recentPage||1)-1));
 $('recent-next').onclick=action(()=>changeRecentPage((inboxQuery.recentPage||1)+1));
+$('mobile-filters').onclick=()=>{
+ const expanded=$('customer-options').classList.toggle('expanded');
+ $('mobile-filters').setAttribute('aria-expanded',String(expanded));
+};
 function setInboxView(recent){$('inbox-workspace').classList.toggle('show-recent',recent);$('show-customers').setAttribute('aria-pressed',String(!recent));$('show-recent').setAttribute('aria-pressed',String(recent));}
 $('show-customers').onclick=action(async()=>{setInboxView(false);await loadInbox();});
 $('show-recent').onclick=action(async()=>{setInboxView(true);await loadInbox();});
@@ -2082,6 +2090,22 @@ function fitMobileChat(){
  box.classList.toggle('short-chat',view.height<460);
  if(bottom&&box.classList.contains('has-conversation'))log.scrollTop=log.scrollHeight;
 }
+// Measure the actual toolbar, including wrapped account controls and the in-app browser.
+function fitMobileInbox(){
+ const box=$('inbox-workspace');
+ if(window.innerWidth>760||!box.offsetWidth||box.classList.contains('has-conversation'))return;
+ const viewport=window.visualViewport;
+ if(viewport&&viewport.scale!==1)return;
+ const height=(viewport?.height||window.innerHeight)-box.getBoundingClientRect().top-window.scrollY-8;
+ box.style.setProperty('--list-height',Math.max(240,Math.floor(height))+'px');
+}
+if(window.ResizeObserver){
+ const observer=new ResizeObserver(fitMobileInbox);
+ for(const el of [document.querySelector('.topbar'),$('nav'),$('inbox-view-switch'),$('inbox-workspace'),$('counts').closest('.page-heading')])if(el)observer.observe(el);
+}
+window.addEventListener('resize',fitMobileInbox);
+window.visualViewport?.addEventListener('resize',fitMobileInbox);
+fitMobileInbox();
 window.visualViewport?.addEventListener('resize',fitMobileChat);
 window.visualViewport?.addEventListener('scroll',fitMobileChat);
 fitMobileChat();

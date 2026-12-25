@@ -19,6 +19,12 @@ def complete(r):
     v = r["tag_name"].removesuffix("-preview")[1:]
     names = {a["name"] for a in r["assets"] if a["size"] > 0 and a["state"] == "uploaded"}
     return {f"AutoMsg-Lite-{v}-linux-arm64.tar.gz", f"AutoMsg-Lite-{v}-hot.json"} <= names
+def historical_package(r):
+    # Only recognize complete, repository-generated desktop archives.
+    v = r["tag_name"].removesuffix("-preview")[1:]
+    names = {a["name"] for a in r["assets"] if a["size"] > 0 and a["state"] == "uploaded"}
+    return complete(r) or names == {f"AutoMsg-Lite-{v}-{suffix}" for suffix in ("mac-arm64.zip", "win-x64.zip", "hot.json")}
+
 def owned(r):
     tag = r["tag_name"]
     return version(tag) is not None and not r["draft"] and r["prerelease"] == tag.endswith("-preview") and (r["name"] or "").startswith("AutoMsg ")
@@ -27,14 +33,12 @@ def release_plan(releases, current_tag, latest_tag=None):
     if not current or not owned(current) or not complete(current):
         raise RuntimeError("Current release is incomplete; no cleanup.")
     candidates = [r for r in releases if owned(r)]
-    # An incomplete historical release is never deleted or counted as a
-    # usable fallback. Retain the newest complete releases in each channel.
     keep = {current_tag, latest_tag}
-    incomplete = [r["tag_name"] for r in candidates if not complete(r)]
+    incomplete = [r["tag_name"] for r in candidates if not historical_package(r)]
     keep.update(incomplete)
-    for preview, retain in [(False, 4), (True, 2)]:
-        group = sorted((r for r in candidates if r["prerelease"] == preview and complete(r)), key=lambda r:version(r["tag_name"]), reverse=True)
-        keep.update(r["tag_name"] for r in group[:retain])
+    # Never retire stable builds on the strength of a preview.
+    if current["prerelease"]:
+        keep.update(r["tag_name"] for r in candidates if not r["prerelease"])
     # A publication that starts while cleanup runs must not be pruned.
     keep.update(r["tag_name"] for r in candidates if version(r["tag_name"]) >= version(current_tag))
     return [r["tag_name"] for r in candidates if r["tag_name"] not in keep], incomplete
@@ -99,6 +103,9 @@ MERGED_ALIASES = {
 # cancellation/recovery, retry, bilingual UI/webhooks and compact payload
 # are present in main; later PRs extend rather than replace those features.
 REVIEWED_SUPERSEDED_ALIASES = {
+    "automsg/operations-dashboard": ("1637d679f2e51e74ed15e45597e36c9b75333c27", (242,)),
+    "feat/keep-notification-chat-destination": ("0b48380573edda0d2158f3c91b3b0ddea633a2f8", (234,)),
+    "fix/menu-language-followup": ("b34db02d3174afaa1dc5e16f119f550fcc92294b", (231,)),
     "automsg/translation-stability": ("f7199dedba0fa1b19cb71336d938d0be45903556", (172, 173, 174, 177, 180, 195)),
 }
 
@@ -110,8 +117,12 @@ def main():
     for tag in incomplete:
         print("Preserve incomplete managed release:", tag, flush=True)
     for tag in remove:
+        # Recheck the replacement after publication before pruning each older tag.
+        current = api("releases/tags/" + urllib.parse.quote(CURRENT, safe=""))
+        if current["tag_name"] != CURRENT or not owned(current) or not complete(current):
+            raise RuntimeError("Replacement release unavailable; stopping cleanup.")
         live = api("releases/tags/" + urllib.parse.quote(tag, safe=""))
-        if not owned(live) or not complete(live) or live["tag_name"] != tag:
+        if not owned(live) or not historical_package(live) or live["tag_name"] != tag:
             print("Preserve changed release:", tag, flush=True)
             continue
         if not live["prerelease"] and api("releases/latest")["tag_name"] == tag:
@@ -143,14 +154,14 @@ def same_head(pr, name):
 
 def removable_branch(branch, merged, opened):
     name = branch["name"]
-    if name == "main" or branch["protected"] or not name.startswith(("automsg/", "feat/")):
+    if name == "main" or branch["protected"] or not (name.startswith(("automsg/", "feat/")) or name in REVIEWED_SUPERSEDED_ALIASES):
         return False
     if any(same_head(p, name) for p in opened):
         return False
     # Exact tested/merged commit only, including squash merges. Never delete
     # a branch that acquired additional commits after its PR was merged.
     sha = branch["commit"]["sha"]
-    if any(p.get("merged_at") and same_head(p, name)
+    if name not in REVIEWED_SUPERSEDED_ALIASES and any(p.get("merged_at") and same_head(p, name)
            and p["head"]["sha"] == sha for p in merged):
         return True
     by_number = {p.get("number"): p for p in merged}
