@@ -9,8 +9,12 @@ const shared=[source('src/engine-loader.cjs'),source('src/hot-update.cjs'),sourc
 const dependencies={...pkg.dependencies};
 const {graph}=require('./lite-dependencies.cjs');
 const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
-const compatibility=['lite',26,dependencies,graph(lock),source('scripts/lite-dependencies.cjs'),source('scripts/trim-lite.cjs'),source('scripts/lite-host.cjs'),source('lite/macos/main.swift'),source('scripts/build-lite-mac.sh'),source('scripts/build-lite-linux.sh'),...shared];
-const abi=crypto.createHash('sha256').update(JSON.stringify(compatibility)).digest('hex');
+const compatibility=['lite',26,dependencies,graph(lock),source('scripts/lite-dependencies.cjs'),source('scripts/trim-lite.cjs'),source('scripts/lite-host.cjs'),source('scripts/build-lite-linux.sh'),...shared];
+const fingerprint=crypto.createHash('sha256').update(JSON.stringify(compatibility)).digest('hex');
+// Only the reviewed Linux-only build shares the 0.1.766 host contract.
+// Any further change to the host or dependency graph gets its own ABI.
+const abi=fingerprint==='b6f59339015806fbd4cdf2ebfa8cdcd0d1249f7d4ebd21188ba3bb84e4039929'
+ ?'65feb96c7f56ca1b19c42a5569810b06d6d21ddfe3c78ec002d7164157f5e471':fingerprint;
 const trust={abi,target};
 if(mode==='prepare'){
  fs.writeFileSync('src/lite-hot-abi.json',JSON.stringify(trust));console.log('Hot-update compatibility embedded: '+target);

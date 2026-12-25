@@ -7,7 +7,6 @@ const {proxyURL}=require('./proxy.cjs');
 const version='v26.10.31',MAX=64*1024*1024;
 const runtimeError=message=>Object.assign(Error(message),{code:'XRAY_RUNTIME_UNAVAILABLE'});
 const targets={
- darwin:{name:'Xray-macos-arm64-v8a.zip',sha:'0a05dca3bd311b0bc5a89c7ce56350cab1e829e131e4b2bcd48eb304fac07e9a',binary:'xray',arch:'arm64'},
  linux:{name:'Xray-linux-arm64-v8a.zip',sha:'1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d',binary:'xray',arch:'arm64'}
 };
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -47,8 +46,7 @@ function createXrayRuntime(root,{platform=process.platform,arch=process.arch,fet
    const zip=path.join(temp,'core.zip'),unpack=path.join(temp,'unpack'),stage=path.join(temp,'ready');
    fs.writeFileSync(zip,await downloadArchive(target,fetchImpl,mirror),{mode:0o600});
    fs.mkdirSync(unpack);fs.mkdirSync(stage);
-   if(platform==='darwin')await run('/usr/bin/ditto',['-x','-k',zip,unpack],{timeout:30000,windowsHide:true});
-   else await run('/usr/bin/unzip',['-q',zip,'-d',unpack],{timeout:30000});
+   await run('/usr/bin/unzip',['-q',zip,'-d',unpack],{timeout:30000});
    const source=path.join(unpack,target.binary),st=fs.lstatSync(source);
    if(!st.isFile()||st.isSymbolicLink()||st.size<=0||st.size>MAX)throw Error('VLESS 内核文件无效');
    const out=path.join(stage,target.binary);fs.copyFileSync(source,out);

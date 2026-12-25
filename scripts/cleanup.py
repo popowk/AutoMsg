@@ -18,24 +18,7 @@ def version(tag):
 def complete(r):
     v = r["tag_name"].removesuffix("-preview")[1:]
     names = {a["name"] for a in r["assets"] if a["size"] > 0 and a["state"] == "uploaded"}
-    # Branding is independent of the backwards-compatible native asset names.
-    # Any native asset requires the full native trio; never mistake a partial
-    # native release for a valid legacy package.
-    native = {f"AutoMsg-Lite-{v}-mac-arm64.zip", f"AutoMsg-Lite-{v}-win-x64.zip", f"AutoMsg-Lite-{v}-hot.json"}
-    linux = f"AutoMsg-Lite-{v}-linux-arm64.tar.gz"
-    if linux in names:
-        return (native - {f"AutoMsg-Lite-{v}-win-x64.zip"} | {linux}) <= names
-    if native & names or (r["name"] or "").startswith("AutoMsg Lite "):
-        return native <= names
-    # New packages are ARM64-only; keep legacy releases eligible for the
-    # normal retention policy until a replacement has been published.
-    mac_arch = "arm64" if f"AutoMsg-{v}-mac-arm64.dmg" in names else "universal"
-    required = {f"AutoMsg-{v}-mac-{mac_arch}.dmg", f"AutoMsg-{v}-win-x64.exe"}
-    if mac_arch == "arm64":
-        required.add(f"AutoMsg-{v}-hot.json")
-    if not r["prerelease"]:
-        required |= {"latest.yml", "latest-mac.yml", f"AutoMsg-{v}-mac-{mac_arch}.zip"}
-    return required <= names
+    return {f"AutoMsg-Lite-{v}-linux-arm64.tar.gz", f"AutoMsg-Lite-{v}-hot.json"} <= names
 def owned(r):
     tag = r["tag_name"]
     return version(tag) is not None and not r["draft"] and r["prerelease"] == tag.endswith("-preview") and (r["name"] or "").startswith("AutoMsg ")
@@ -49,9 +32,6 @@ def release_plan(releases, current_tag, latest_tag=None):
     keep = {current_tag, latest_tag}
     incomplete = [r["tag_name"] for r in candidates if not complete(r)]
     keep.update(incomplete)
-    # Retired Windows installations can still obtain their original installers.
-    if any(a["name"].endswith("-linux-arm64.tar.gz") for a in current["assets"]):
-        keep.update(r["tag_name"] for r in candidates if any(a["name"].endswith(("-win-x64.zip", "-win-x64.exe")) for a in r["assets"]))
     for preview, retain in [(False, 4), (True, 2)]:
         group = sorted((r for r in candidates if r["prerelease"] == preview and complete(r)), key=lambda r:version(r["tag_name"]), reverse=True)
         keep.update(r["tag_name"] for r in group[:retain])
@@ -205,7 +185,7 @@ def removable_branch(branch, merged, opened):
     return False
 # Historical build artifacts are not release assets. Only known build output
 # names from this repository's completed build.yml runs are eligible.
-BUILD_ARTIFACTS = {"dependency-lock", "mac-lite-build", "win-lite-build",
+BUILD_ARTIFACTS = {"dependency-lock", "linux-lite-build", "mac-lite-build", "win-lite-build",
                    "mac-lite-experimental", "win-lite-experimental", "mac-build", "win-build"}
 
 def artifact_eligible(artifact, run, repo_id, protected, now):

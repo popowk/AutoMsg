@@ -99,11 +99,11 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
 
 test('Lite full update link never selects an Electron installer',()=>{
  const {selectRelease}=require('../src/releases.cjs');
- const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-mac-arm64.dmg',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-mac-arm64.zip',state:'uploaded',size:1}]}];
- const lite=selectRelease(rows,'0.1.1','preview','darwin','arm64','lite');
- assert.equal(lite.asset,'AutoMsg-Lite-0.1.2-mac-arm64.zip');
- assert.equal(selectRelease(rows,'0.1.1','preview','darwin','arm64').asset,'AutoMsg-Lite-0.1.2-mac-arm64.zip');assert.equal(selectRelease(rows,'0.1.1','preview','darwin','arm64','electron').state,'unsupported');
- assert.equal(selectRelease(rows,'0.1.1','stable','darwin','arm64','lite').state,'no_release');
+ const rows=[{tag_name:'v0.1.3-preview',prerelease:true,assets:[{name:'AutoMsg-0.1.3-mac-arm64.dmg',state:'uploaded',size:1}]},{tag_name:'v0.1.2-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz',state:'uploaded',size:1}]}];
+ const lite=selectRelease(rows,'0.1.1','preview','linux','arm64','lite');
+ assert.equal(lite.asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');
+ assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64').asset,'AutoMsg-Lite-0.1.2-linux-arm64.tar.gz');assert.equal(selectRelease(rows,'0.1.1','preview','linux','arm64','electron').state,'unsupported');
+ assert.equal(selectRelease(rows,'0.1.1','stable','linux','arm64','lite').state,'no_release');
 });
 
 test('parent control pipe delivers key without EOF and closes service gracefully on EOF',async()=>{
@@ -206,25 +206,11 @@ test('update download result is discarded when selected channel changes in fligh
  const h=create(),p=h.check();h.switchChannel();h.resolve();assert.match((await p).state,/重新检查/);assert.equal(h.cancelled(),1);assert.equal(h.staged(),null);
 });
 
-test('macOS menu bar displays only a transparent appearance-aware template glyph',()=>{
- const source=fs.readFileSync(path.join(__dirname,'../lite/macos/main.swift'),'utf8');
- assert.match(source,/statusItem\(withLength: NSStatusItem\.squareLength\)/);
- assert.match(source,/item\.button\?\.title = ""/);
- assert.match(source,/item\.button\?\.image = menuBarIcon\(\)/);
- assert.match(source,/item\.button\?\.imagePosition = \.imageOnly/);
- assert.match(source,/image\.isTemplate = true/);
- assert.doesNotMatch(source,/item\.button\?\.title = "AutoMsg"/);
-});
-
-test('native launchers resolve installed Node 26 only and release archives omit bundled runtime',()=>{
+test('Linux launchers resolve installed Node 26 only and release archives omit bundled runtime',()=>{
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
- const mac=read('lite/macos/main.swift'),mb=read('scripts/build-lite-mac.sh'),linux=read('scripts/build-lite-linux.sh');
- assert.match(mac,/func systemNode\(\)/);assert.match(mac,/\/opt\/homebrew\/opt\/node@26\/bin\/node/);assert.match(mac,/require\('node:sqlite'\)/);
- for(const source of [mac]){assert.ok(source.includes("process.versions.node.split('.')[0]!=='26'"));assert.doesNotMatch(source,/node@24|v24\.|Node\.js 24|\['24','26'\]/);}
- assert.doesNotMatch(mac,/child\.executableURL = resources\.appendingPathComponent\("node"\)/);
- assert.doesNotMatch(mb,/cp -L.*resources\/node/);assert.match(linux,/requireNode26/);
- assert.match(mb,/test ! -e "\$unpacked\/Contents\/Resources\/node"/);assert.match(linux,/--self-test/);
- assert.match(mac,/--node-version/);
+ const linux=read('scripts/build-lite-linux.sh');
+ assert.match(linux,/requireNode26/);
+ assert.match(linux,/--self-test/);
 });
 
 

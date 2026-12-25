@@ -92,9 +92,9 @@ class CleanupTests(unittest.TestCase):
             v = f"1.2.{n}"
             return {"tag_name": f"v{v}-preview", "name": f"AutoMsg {v}", "draft": False, "prerelease": True,
                     "assets": [{"name": f"AutoMsg-Lite-{v}-{name}", "size": 1, "state": "uploaded"}
-                               for name in ("mac-arm64.zip", target, "hot.json")]}
+                               for name in (target, "hot.json")]}
         rows = [version(1, "win-x64.zip")] + [version(n, "linux-arm64.tar.gz") for n in range(2, 5)]
-        self.assertEqual(cleanup.release_plan(rows, "v1.2.4-preview"), (["v1.2.2-preview"], []))
+        self.assertEqual(cleanup.release_plan(rows, "v1.2.4-preview"), (["v1.2.2-preview"], ["v1.2.1-preview"]))
         rows[-1]["assets"].pop(1)
         self.assertFalse(cleanup.complete(rows[-1]))
 
@@ -102,7 +102,7 @@ class CleanupTests(unittest.TestCase):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg Lite 1.2.3",
                    "prerelease": True, "draft": False,
                    "assets": [{"name": "AutoMsg-Lite-1.2.3-" + name, "size": 1, "state": "uploaded"}
-                              for name in ("mac-arm64.zip", "win-x64.zip", "hot.json")]}
+                              for name in ("linux-arm64.tar.gz", "hot.json")]}
         self.assertTrue(cleanup.owned(release))
         self.assertTrue(cleanup.complete(release))
         release["assets"].pop()
@@ -112,7 +112,7 @@ class CleanupTests(unittest.TestCase):
         release = {"tag_name": "v1.2.3-preview", "name": "AutoMsg 1.2.3",
                    "prerelease": True, "draft": False,
                    "assets": [{"name": "AutoMsg-Lite-1.2.3-" + name, "size": 1, "state": "uploaded"}
-                              for name in ("mac-arm64.zip", "win-x64.zip", "hot.json")]}
+                              for name in ("linux-arm64.tar.gz", "hot.json")]}
         self.assertTrue(cleanup.complete(release))
         self.assertEqual(cleanup.release_plan([release], release["tag_name"]), ([], []))
         release["assets"][1]["size"] = 0
@@ -123,7 +123,7 @@ class CleanupTests(unittest.TestCase):
     def test_incomplete_history_preserved_and_not_counted_as_fallback(self):
         def release(n, preview=False, valid=True):
             v = f"1.2.{n}"
-            names = ["mac-arm64.zip", "win-x64.zip", "hot.json"]
+            names = ["linux-arm64.tar.gz", "hot.json"]
             return {"tag_name": f"v{v}" + ("-preview" if preview else ""),
                     "name": f"AutoMsg Lite {v}", "prerelease": preview, "draft": False,
                     "assets": [{"name": f"AutoMsg-Lite-{v}-{name}", "size": 1, "state": "uploaded"}
@@ -142,7 +142,7 @@ class CleanupTests(unittest.TestCase):
     def test_artifact_cleanup_only_completed_owned_old_builds(self):
         from datetime import datetime, timezone
         now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
-        a = {"id": 1, "name": "mac-lite-build", "expired": False,
+        a = {"id": 1, "name": "linux-lite-build", "expired": False,
              "created_at": "2026-12-11T00:00:00Z",
              "workflow_run": {"id": 2, "repository_id": 7, "head_repository_id": 7, "head_sha": "old"}}
         run = {"id": 2, "head_sha": "old", "repository": {"id": 7},

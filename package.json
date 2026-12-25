@@ -12,7 +12,6 @@
     "start": "node scripts/lite-host.cjs",
     "test": "node scripts/check-syntax.cjs && node --test test/*.test.cjs",
     "benchmark": "node scripts/benchmark.cjs",
-    "build:mac": "bash scripts/build-lite-mac.sh",
     "build:linux": "bash scripts/build-lite-linux.sh"
   },
   "dependencies": {
