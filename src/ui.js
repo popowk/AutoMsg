@@ -877,7 +877,7 @@ async function readInbox(flight){
   const fingerprint=JSON.stringify([current,archivedAccount,query.selected,visible]);
   if(inboxFingerprint!==fingerprint){inboxFingerprint=fingerprint;const list=$('contacts'),focused=document.activeElement?.closest?.('.contact-button')?.dataset.phone,scroll=list.scrollTop;const previousRows=new Map([...list.children].map(row=>[row.querySelector('.contact-button')?.dataset.phone,row]));const nextRows=[];
   for(const c of visible){
-   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread,c.pending_manual,c.pending_since,c.level]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
+   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread,c.pending_manual,c.pending_since,c.level,c.assignees]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
    const row=document.createElement('div');row.className='entry';row.contactKey=key;
    const b=document.createElement('button');b.className='contact-button';b.dataset.phone=c.phone;b.setAttribute('aria-current',String(c.phone===selectedCustomer));const avatarKey=JSON.stringify([current,c.phone,c.name,c.number]);const savedAvatar=previous?.avatarKey===avatarKey?previous.querySelector('.customer-avatar'):null;row.avatarKey=avatarKey;const heading=element('span','','contact-name-row');
    heading.append(element('span',c.display_name||c.name||'未命名客户','contact-name'));
@@ -886,6 +886,11 @@ async function readInbox(flight){
    b.append(savedAvatar||avatarElement(c,current),heading);
    const number=element('span','','contact-number-row'),numberText=element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number');numberText.title=numberText.textContent;number.append(numberText);
    if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');number.append(ad);}else if(c.source==='post'){const post=element('span','POST','contact-source');post.title='帖子来源';number.append(post);}
+   if(Array.isArray(c.assignees)){
+    const names=c.assignees.join('、')||'未分配',badge=element('span',names,'contact-owner');
+    badge.title='分配给：'+names;badge.setAttribute('aria-label',badge.title);
+    number.insertBefore(badge,numberText.nextSibling);
+   }
    b.append(number);
    const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.pending_manual?'待人工':c.paused?'人工接管':'','contact-control-state');
    for(const field of [country,intent,control])field.title=field.textContent;if(c.pending_manual){control.title='人工接管 · 尚未人工回复'+(c.pending_since?' · 最早待回复 '+beijingTime(c.pending_since):'');control.classList.add('pending-manual');}
@@ -999,6 +1004,15 @@ async function loadConversation(older=false){
  const position=$('history-position');if(position)position.textContent=(next.q?'搜索结果 · ':'')+(next.index?'历史第 '+(next.index+1)+' 页':'最近消息');
  for(const b of $('contacts').querySelectorAll('.contact-button')){b.setAttribute('aria-current',String(b.dataset.phone===phone));if(b.dataset.phone===phone&&$('contacts').selectedPhone!==phone){b.scrollIntoView?.({block:'nearest',inline:'nearest'});$('contacts').selectedPhone=phone;}}
  $('conversation').hidden=false;$('conversation').inert=false;$('inbox-workspace').classList.add('has-conversation');$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('recent-pagination').hidden=true;if($('messages').childElementCount)$('messages').replaceChildren();$('conversation-title').textContent=(data.customer.display_name||data.customer.name||'未命名客户')+' · '+(data.customer.number||(phone.startsWith('lid:')?'暂未获取号码': '+'+phone));const attribution=$('customer-attribution');attribution.textContent=[data.customer.country||'国家未知',originLabel(data.customer),data.customer.ad?.headline].filter(Boolean).join(' · ');attribution.title=[attribution.textContent,data.customer.ad?.sourceApp,data.customer.ad?.sourceId?'ID '+data.customer.ad.sourceId:''].filter(Boolean).join(' · ');const takeover=$('conversation-takeover');takeover.textContent=data.customer.opted_out?'已退订':data.customer.paused?'恢复自动回复':'人工接管';takeover.disabled=!!data.customer.opted_out||archivedAccount;takeover.onclick=action(async()=>{takeover.disabled=true;try{await api('pause',{phone,paused:!data.customer.paused},{},current);if(current===account&&phone===selectedCustomer)await loadInbox();}finally{if(current===account&&phone===selectedCustomer)takeover.disabled=!!data.customer.opted_out||archivedAccount;}});
+ const assignment=$('assign-customer');
+ if(assignment){
+  assignment.hidden=!Array.isArray(data.assignees);
+  if(!assignment.hidden){
+   assignment.disabled=archivedAccount;
+   assignment.textContent=data.assignees.length?'重新分配':'分配客户';
+   assignment.title=data.assignees.join('、')||'未分配';
+  }
+ }
  if(Array.isArray(data.categoryOptions)){
   const category=$('conversation-category'),label=data.customer.intent||'未分类',selected=data.customer.intent_manual?'manual:'+(data.customer.intent||''):'auto';
   const options=[...new Set([...data.categoryOptions,data.customer.intent].filter(Boolean))],key=JSON.stringify([current,phone,label,selected,options]);
@@ -2109,3 +2123,42 @@ fitMobileInbox();
 window.visualViewport?.addEventListener('resize',fitMobileChat);
 window.visualViewport?.addEventListener('scroll',fitMobileChat);
 fitMobileChat();
+
+$('assign-customer').onclick=action(async()=>{
+ const scope=snapshot(),phone=selectedCustomer,dialog=$('assignment-dialog');
+ const current=()=>signedUser?.role==='admin'&&!archivedAccount&&isCurrent(scope)&&selectedCustomer===phone;
+ if(!phone||!current()||dialog.open)return;
+ const {operators,ids}=await api('customer-assignment',undefined,{phone},scope.account);
+ if(!current()||dialog.open)return;
+ const select=$('transfer-operator'),submit=$('transfer-submit'),cancel=$('transfer-cancel'),error=$('transfer-error');
+ const names=operators.filter(u=>ids.includes(u.id)).map(u=>u.username);
+ $('assignment-title').textContent=ids.length?'重新分配客户':'分配客户';
+ $('transfer-customer').textContent=$('conversation-title').textContent;
+ $('transfer-current').textContent='当前分配：'+(names.join('、')||'未分配');
+ $('transfer-note').textContent=!operators.length?'请先在用户管理中添加普通用户。':ids.length?'确认后，仅所选普通用户保留此客户的访问权限，聊天记录不变。':'所选用户将获得此客户的聊天权限，并占用一次自动分配名额。';
+ select.replaceChildren(new Option(operators.length?'请选择普通用户':'暂无普通用户',''),...operators.map(u=>new Option(u.username,u.id)));
+ select.disabled=!operators.length;
+ error.textContent='';submit.textContent=ids.length?'确认转交':'确认分配';
+ select.onchange=()=>{submit.disabled=!select.value||(ids.length===1&&ids[0]===select.value);};
+ select.onchange();
+ let saving=false;
+ cancel.onclick=()=>dialog.close();
+ dialog.oncancel=e=>{if(saving)e.preventDefault();};
+ $('transfer-form').onsubmit=async e=>{
+  e.preventDefault();
+  if(saving||submit.disabled)return;
+  if(!current()){error.textContent='当前会话已变更，请重新打开分配窗口';return;}
+  saving=submit.disabled=cancel.disabled=select.disabled=true;
+  try{
+   await api('customer-assignment',{phone,id:select.value,expected:ids},{},scope.account);
+   dialog.close();
+  }catch(err){error.textContent=err.message;return;}
+  finally{saving=cancel.disabled=select.disabled=false;select.onchange();}
+  if(current()){
+   inboxFingerprint='';
+   $('error').textContent='客户已分配给 '+select.selectedOptions[0].textContent;
+   try{await loadInbox();}catch(err){$('error').textContent='分配成功，刷新失败：'+err.message;}
+  }
+ };
+ dialog.showModal();
+});

@@ -496,3 +496,11 @@ body.operator :is([data-tab="users"],[data-tab="rules"],[data-tab="accounts"],[d
 #self-error{color:var(--danger,#bc3030)}
 #self-error:empty{display:none}
 #self-dialog .actions{display:flex;justify-content:flex-end;gap:8px}
+
+body.operator #assign-customer,body.operator .contact-owner{display:none!important}
+.contact-number-row .contact-owner{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;padding:1px 5px;font-size:11px;font-weight:500;background:var(--selected);color:var(--accent)}
+#assign-customer{flex:none;font-size:12px;padding:5px 8px;color:var(--accent);min-height:34px}
+#assignment-dialog{width:min(400px,92vw);overflow-wrap:anywhere}
+#transfer-operator{display:block;width:100%;margin-top:6px}
+#transfer-error{color:var(--danger)}
+#transfer-error:empty{display:none}
