@@ -224,7 +224,7 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         if(!admin&&!access.allowed(user.id,row.account,row.phone)){
           const issued=link?notificationLinks.issuedAt(token,origin,local,row):null;
           if(issued===null||!access.assign(user.id,row.account,row.phone,true,true))return json(res,403,{error:'权限已分配，请管理员重新分配'});
-          assigned=true;events.permissions(user.id,sid);
+          assigned=true;events.permissions(user.id,sid);events.emit(row.account);
         }
         return json(res,200,{ok:true,account:row.account,phone:row.phone,...(assigned?{assigned:true,user:access.describe(user)}:{})});
       }
@@ -264,6 +264,22 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
           if(!account||!access.session(sid)||!canSee(checkedInput?.phone))return deny();
         }else if(method!=='GET'||!operatorReads.has(endpoint))return deny();
       }
+      if(route==='/api/customer-assignment'){
+        if(!admin)return deny();
+        const input=method==='POST'?await body(req):null;
+        if(!currentAdmin())return deny();
+        const phone=method==='GET'?url.searchParams.get('phone'):input?.phone;
+        if(typeof phone!=='string'||!phone||!accountId||!liveNotificationTarget({account:accountId,phone}))return json(res,404,{error:'客户不存在或账号已停用'});
+        if(method==='GET')return json(res,200,{operators:access.operators(),ids:access.ownerIds(accountId,phone)});
+        if(method!=='POST')return deny();
+        let changed;
+        try{changed=access.transfer(accountId,phone,input.id,input.expected);}
+        catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'分配失败，请重试'});}
+        if(!changed)return json(res,409,{error:'客户分配已变更，请重新打开分配窗口'});
+        for(const uid of changed)events.permissions(uid);
+        events.emit(accountId);
+        return json(res,200,{ok:true});
+      }
       if(admin&&['/api/users','/api/assignments','/api/session-days','/api/web-origin'].includes(route)){
         const state=()=>route==='/api/web-origin'?{origin:config.webOrigin||'',detected:proxy}:access.list();
         if(method==='GET')return json(res,200,state());
@@ -276,7 +292,7 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
           if(route==='/api/assignments'){
             if(input.enabled&&!liveNotificationTarget(input))throw Error('客户不存在或账号已停用');
             access.assign(input.id,input.account,input.phone,input.enabled);
-            events.permissions(input.id);
+            events.permissions(input.id);events.emit(input.account);
           }
           if(route==='/api/web-origin'){
             const value=input.origin;
@@ -328,7 +344,15 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
           if(!admin&&endpoint==='account-view')return ok({rules:[],media:account?service().media.list():[],quick:account?service().utilities.quick():[]});
           if(endpoint==='account-view')return ok({rules:currentRules,rulesVersion:ruleVersion(currentRules),whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
           const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'',allowed);
-          if(endpoint==='inbox-view'){if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1,allowed);return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(allowed),selectedContact:selected&&canSee(selected)&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null,counts:service().inboxCounts(allowed),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount(allowed)});}
+          if(endpoint==='inbox-view'){
+            if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});
+            const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1,allowed);
+            const pinned=selected&&canSee(selected)&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null;
+            // Never annotate cached contact objects shared with operator requests.
+            const names=admin?access.owners(accountId,rows.map(row=>row.phone).concat(pinned?[selected]:[])):null;
+            const decorate=row=>names&&row?{...row,assignees:names.get(row.phone)||[]}:row;
+            return ok({contacts:rows.map(decorate),hasMore:candidates.length>50,categories:service().categories(allowed),selectedContact:decorate(pinned),counts:service().inboxCounts(allowed),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount(allowed)});
+          }
           const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(allowed),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
           if(Object.hasOwn(reads,endpoint))return ok(account?reads[endpoint]():empty[endpoint]);
@@ -561,6 +585,10 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         const ids=pending.length<=2111?pending.split(',').filter(Boolean):[];
         const timeline=url.searchParams.get('timeline')==='1'?{cursor:url.searchParams.get('cursor')||'',q:url.searchParams.get('q')||''}:null;
         const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids,url.searchParams.get('limit')||200,timeline):null;
+        if(data&&admin){
+          const phone=url.searchParams.get('phone');
+          data.assignees=access.owners(accountId,[phone]).get(phone)||[];
+        }
         if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories(allowed).map(r=>r.intent)].filter(Boolean))].slice(0,500);
         return json(res,data?200:404,data||{error:'客户不存在'});
       }

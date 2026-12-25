@@ -24,6 +24,7 @@ function createAccess(file,config,save,hashPassword){
    account TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(account,phone)) WITHOUT ROWID;
    INSERT OR IGNORE INTO assigned_customers SELECT account,phone FROM assignments;`));
  }
+ db.exec('CREATE INDEX IF NOT EXISTS customer_assignments ON assignments(account,phone,uid) WHERE active=1');
  const sql=query=>statement(db,query);
  // Preserve the installed password, including on installations using the OS vault.
  const users=()=>config().password?[{id:'primary',username:config().adminName||'admin',role:'admin',password:config().password},...(config().users||[])]:[];
@@ -70,6 +71,33 @@ function createAccess(file,config,save,hashPassword){
    return true;
   });
  }
+ const operators=()=>users().filter(u=>u.role==='operator').map(({id,username})=>({id,username}));
+ function owners(account,phones){
+  const result=new Map();
+  if(!phones.length)return result;
+  const staff=new Map(operators().map(u=>[u.id,u.username]));
+  const rows=sql('SELECT phone,uid FROM assignments WHERE active=1 AND account=? AND phone IN (SELECT value FROM json_each(?)) ORDER BY phone,uid').all(account,JSON.stringify(phones));
+  for(const {phone,uid} of rows){
+   if(!staff.has(uid))continue;
+   if(!result.has(phone))result.set(phone,[]);
+   result.get(phone).push(staff.get(uid));
+  }
+  return result;
+ }
+ const ownerIds=(account,phone)=>sql('SELECT uid FROM assignments WHERE account=? AND phone=? AND active=1 ORDER BY uid').all(account,phone).map(r=>r.uid);
+ function transfer(account,phone,id,expected){
+  if(!Array.isArray(expected)||!expected.every(uid=>typeof uid==='string')||byId(id)?.role!=='operator')throw Error('请选择有效的普通用户');
+  return transaction(db,()=>{
+   const ids=ownerIds(account,phone);
+   if(ids.length!==expected.length||ids.some((uid,i)=>uid!==expected[i]))return null;
+   if(ids.length===1&&ids[0]===id)return [];
+   const changed=Date.now();
+   sql('INSERT OR IGNORE INTO assigned_customers VALUES(?,?)').run(account,phone);
+   sql('UPDATE assignments SET active=0,changed=? WHERE active=1 AND account=? AND phone=? AND uid<>?').run(changed,account,phone,id);
+   sql('INSERT OR REPLACE INTO assignments VALUES(?,?,?,?,?)').run(id,account,phone,1,changed);
+   return [...new Set([...ids,id])];
+  });
+ }
  const list=()=>({days:days(),users:users().map(u=>({...identity(u),customers:assignments(u.id)}))});
  async function changePassword(token,user,password){
   const salt=crypto.randomBytes(32).toString('hex');
@@ -110,7 +138,7 @@ function createAccess(file,config,save,hashPassword){
    if(old.role!==role)sql('DELETE FROM assignments WHERE uid=?').run(id);
   }
  }
- return {list,edit,changePassword,describe,byName,byId,session,login,logout,active,days,setDays,revoke,assign,phones,
+ return {list,operators,owners,ownerIds,transfer,edit,changePassword,describe,byName,byId,session,login,logout,active,days,setDays,revoke,assign,phones,
   allowed:(id,account,phone)=>typeof phone==='string'&&!!grant(id,account,phone)?.active,
   clearAccount:account=>transaction(db,()=>{
    sql('DELETE FROM assignments WHERE account=?').run(account);
