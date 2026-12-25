@@ -51,7 +51,7 @@ function createXrayRuntime(root,{platform=process.platform,arch=process.arch,fet
    if(!st.isFile()||st.isSymbolicLink()||st.size<=0||st.size>MAX)throw Error('VLESS 内核文件无效');
    const out=path.join(stage,target.binary);fs.copyFileSync(source,out);
    fs.chmodSync(out,0o700);
-   const result=await run(out,['version'],{timeout:10000,windowsHide:true});
+   const result=await run(out,['version'],{timeout:10000});
    if(!/Xray/i.test(String(result.stdout)))throw Error('VLESS 内核启动验证失败');
    for(const name of ['LICENSE','LICENSE.txt','README.md']){const p=path.join(unpack,name);if(fs.existsSync(p)&&fs.lstatSync(p).isFile())fs.copyFileSync(p,path.join(stage,'xray-'+name));}
    fs.writeFileSync(path.join(stage,'verified.json'),JSON.stringify({archive:target.sha,binary:sha(fs.readFileSync(out))}),{mode:0o600});

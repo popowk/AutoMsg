@@ -6,7 +6,6 @@ function liteManifest(pkg,lock){
  const root=lock.packages[''],deps=pkg.dependencies||{};
  const same=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
  for(const key of ['dependencies','optionalDependencies','devDependencies','peerDependencies','engines'])if(!same(pkg[key],root[key]))throw Error('Lockfile does not match package.json: '+key);
- if(Object.hasOwn(deps,'electron-updater'))throw Error('Legacy Electron dependency is not supported');
  const manifest={name:'automsg-lite',version:pkg.version,private:true};
  for(const key of ['dependencies','optionalDependencies','devDependencies','peerDependencies','peerDependenciesMeta','overrides','engines','os','cpu','libc'])if(pkg[key]!==undefined)manifest[key]=pkg[key];
  return {manifest,lock:{...lock,name:manifest.name,version:manifest.version,packages:{...lock.packages,'':{...root,name:manifest.name,version:manifest.version}}}};

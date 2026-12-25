@@ -73,3 +73,10 @@ test('quantity preserves the selected product and does not skip the configured a
  const kept=advance(withMedia,start(withMedia,1000,'12345').state,'NVR 4 pcs',2000);
  assert.equal(kept.state.index,1);assert.equal(kept.mediaId,withMedia.steps[1].mediaId);
 });
+
+test('multi-turn attachments follow branches',()=>{
+ const crypto=require('node:crypto'),{simulate}=require('../src/reception-tools.cjs');
+ const id=crypto.randomUUID(),other=crypto.randomUUID();
+ const rules=validateRules([{id:'r',intent:'buy',mode:'contains',keywords:['buy'],priority:1,reply:'Hello',steps:[{field:'product',type:'choice',question:'Product?',choices:['A','B']},{field:'quantity',type:'number',question:'Quantity?',mediaId:id}],completion:'Done',completionMediaId:other}]);
+ const turns=simulate(rules,['buy','1','10']);assert.equal(turns[1].mediaId,id);assert.equal(turns[2].mediaId,other);
+});

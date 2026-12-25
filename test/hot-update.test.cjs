@@ -54,14 +54,14 @@ test('activated runtime startup rejection restores packaged runtime without redo
 
 test('Lite accepts only its own release artifact and target even with matching ABI',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lite-hot-'));
- const lite=pack('0.1.2'),electron=Buffer.from(JSON.stringify({...JSON.parse(lite),target:'electron'}));
+ const lite=pack('0.1.2'),foreign=Buffer.from(JSON.stringify({...JSON.parse(lite),target:'foreign'}));
  const liteTrust={abi:'abi',target:'lite'};
- assert.throws(()=>verify(electron,liteTrust,digest(electron)),/Incompatible/);
- assert.throws(()=>verify(lite,{abi:'abi',target:'electron'},digest(lite)),/Incompatible/);assert.throws(()=>createHot({root,trust:{abi:'abi',target:'electron'},installed:'0.1.1'}),/Invalid update target/);
+ assert.throws(()=>verify(foreign,liteTrust,digest(foreign)),/Incompatible/);
+ assert.throws(()=>verify(lite,{abi:'abi',target:'foreign'},digest(lite)),/Incompatible/);assert.throws(()=>createHot({root,trust:{abi:'abi',target:'foreign'},installed:'0.1.1'}),/Invalid update target/);
  assert.equal(verify(lite,liteTrust,digest(lite)).target,'lite');
- const records=[['AutoMsg-0.1.2-hot.json',electron],['AutoMsg-Lite-0.1.2-hot.json',lite]].map(([name,data])=>({name,state:'uploaded',size:data.length,digest:digest(data)}));
+ const records=[['AutoMsg-0.1.2-hot.json',foreign],['AutoMsg-Lite-0.1.2-hot.json',lite]].map(([name,data])=>({name,state:'uploaded',size:data.length,digest:digest(data)}));
  let urls=[],offerLite=false;
- const fetchImpl=async url=>{urls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:offerLite?records:records.slice(0,1)}]));return new Response(url.includes('AutoMsg-Lite-')?lite:electron);};
+ const fetchImpl=async url=>{urls.push(url);if(url.includes('api.github.com'))return new Response(JSON.stringify([{tag_name:'v0.1.2-preview',prerelease:true,assets:offerLite?records:records.slice(0,1)}]));return new Response(url.includes('AutoMsg-Lite-')?lite:foreign);};
  try{
   const h=createHot({root,trust:liteTrust,installed:'0.1.1',fetchImpl});
   assert.equal((await h.check('0.1.1','preview')).state,'full_required');
@@ -197,4 +197,14 @@ test('a newer incompatible base blocks the older cached hot update instead of in
  const r=await h.check('0.1.1','preview');assert.deepEqual(r,{state:'full_required',version:'0.1.3',cachedVersion:'0.1.2'});assert.equal(h.approvePending('0.1.2','preview'),false);
  h=createHot(options);offline=true;assert.deepEqual(await h.check('0.1.1','preview'),r);assert.equal(h.approvePending('0.1.2','preview'),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('release channels select complete compatible assets',()=>{
+ const {selectRelease}=require('../src/releases.cjs');
+ const make=(v,preview)=>({tag_name:'v'+v+(preview?'-preview':''),prerelease:preview,draft:false,assets:[{name:'AutoMsg-Lite-'+v+'-linux-arm64.tar.gz',state:'uploaded',size:1}]});
+ const rows=[make('0.1.20',true),make('0.1.15',false),make('0.1.9',true)];
+ assert.equal(selectRelease(rows,'0.1.13','stable','linux','arm64').version,'0.1.15');assert.equal(selectRelease(rows,'0.1.13','preview','linux','arm64').version,'0.1.20');assert.equal(selectRelease(rows,'0.1.20','preview','linux','arm64').state,'current');
+ assert.equal(selectRelease(rows,'0.1.13','stable','linux','x64').state,'unsupported');
+ assert.equal(selectRelease(rows,'0.1.13','stable','linux','arm64','other').state,'unsupported');
+ assert.equal(selectRelease([], '0.1.13','stable','linux','arm64').state,'no_release');
 });

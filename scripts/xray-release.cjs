@@ -7,7 +7,7 @@ async function install(dest){
  const {configuration,startXray}=require('../src/xray-client.cjs');
  const base='vless://00000000-0000-4000-8000-000000000001@127.0.0.1:443';
  for(const link of [base+'?type=ws&security=tls&sni=example.com&path=%2Fws',base+'?type=tcp&security=reality&flow=xtls-rprx-vision&sni=example.com&pbk='+Buffer.alloc(32,7).toString('base64url')+'&sid=0123',base+'?type=grpc&security=tls&serviceName=test',base+'?type=xhttp&security=tls&path=%2Ftest']){
-  execFileSync(target,['run','-test','-config','stdin:'],{input:JSON.stringify(configuration(link,8765,'test','test-password')),stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:10000});
+  execFileSync(target,['run','-test','-config','stdin:'],{input:JSON.stringify(configuration(link,8765,'test','test-password')),stdio:['pipe','pipe','pipe'],timeout:10000});
  }
  const bridge=await startXray(base+'?type=ws&security=tls&sni=example.com',{binary:target});
  bridge.close();console.log('Optional Xray download and local startup self-test passed');
