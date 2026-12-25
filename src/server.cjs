@@ -348,10 +348,7 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
             if(!account)return ok({contacts:[],categories:[],selectedContact:null,counts:[],messages:[],hasMore:false,recentHasMore:false,unread:{messages:0,customers:0}});
             const candidates=contacts(true),rows=candidates.slice(0,50),selected=q('selected'),recent=selected?[]:service().recentPreviews(q('recentPage')||1,allowed);
             const pinned=selected&&canSee(selected)&&!rows.some(row=>row.phone===selected)?service().contactRow(selected):null;
-            // Never annotate cached contact objects shared with operator requests.
-            const names=admin?access.owners(accountId,rows.map(row=>row.phone).concat(pinned?[selected]:[])):null;
-            const decorate=row=>names&&row?{...row,assignees:names.get(row.phone)||[]}:row;
-            return ok({contacts:rows.map(decorate),hasMore:candidates.length>50,categories:service().categories(allowed),selectedContact:decorate(pinned),counts:service().inboxCounts(allowed),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount(allowed)});
+            return ok({contacts:rows,hasMore:candidates.length>50,categories:service().categories(allowed),selectedContact:pinned,counts:service().inboxCounts(allowed),messages:recent.slice(0,30),recentHasMore:recent.length>30,unread:service().unreadCount(allowed)});
           }
           const reads={backups:()=>({items:service().backups.list()}),stats:()=>service().stats(),customers:()=>({contacts:contacts()}),unread:()=>service().unreadCount(allowed),quick:()=>({items:service().utilities.quick()}),'log-settings':()=>({days:service().utilities.retention()}),diagnostics:()=>({rows:service().diagnostics(),tasks:service().utilities.tasks(),notificationFailures:service().notificationFailures(),corrections:service().utilities.corrections()}),'export-customers':()=>({customers:service().exportCustomers(),limit:10000}),media:()=>({items:service().media.list()}),inbox:()=>service().summary()};
           const empty={backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}};
@@ -587,7 +584,7 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         const data=account?service().conversation(url.searchParams.get('phone')||'',url.searchParams.get('compact')==='1',ids,url.searchParams.get('limit')||200,timeline):null;
         if(data&&admin){
           const phone=url.searchParams.get('phone');
-          data.assignees=access.owners(accountId,[phone]).get(phone)||[];
+          data.assignees=access.owners(accountId,phone);
         }
         if(data)data.categoryOptions=[...new Set([...currentRules.filter(r=>!['welcome','fallback'].includes(r.mode)).map(r=>r.intent),...service().categories(allowed).map(r=>r.intent)].filter(Boolean))].slice(0,500);
         return json(res,data?200:404,data||{error:'客户不存在'});

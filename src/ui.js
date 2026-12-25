@@ -877,7 +877,7 @@ async function readInbox(flight){
   const fingerprint=JSON.stringify([current,archivedAccount,query.selected,visible]);
   if(inboxFingerprint!==fingerprint){inboxFingerprint=fingerprint;const list=$('contacts'),focused=document.activeElement?.closest?.('.contact-button')?.dataset.phone,scroll=list.scrollTop;const previousRows=new Map([...list.children].map(row=>[row.querySelector('.contact-button')?.dataset.phone,row]));const nextRows=[];
   for(const c of visible){
-   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread,c.pending_manual,c.pending_since,c.level,c.assignees]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
+   const key=JSON.stringify([current,c.phone,c.name,c.display_name,c.number,c.country,c.source,originLabel(c),c.intent,c.paused,c.opted_out,c.unread,c.pending_manual,c.pending_since,c.level]);const previous=previousRows.get(c.phone);if(previous?.contactKey===key){previous.querySelector('.contact-button').setAttribute('aria-current',String(c.phone===selectedCustomer));previous.classList.toggle('pinned-contact',data.selectedContact?.phone===c.phone);nextRows.push(previous);continue;}
    const row=document.createElement('div');row.className='entry';row.contactKey=key;
    const b=document.createElement('button');b.className='contact-button';b.dataset.phone=c.phone;b.setAttribute('aria-current',String(c.phone===selectedCustomer));const avatarKey=JSON.stringify([current,c.phone,c.name,c.number]);const savedAvatar=previous?.avatarKey===avatarKey?previous.querySelector('.customer-avatar'):null;row.avatarKey=avatarKey;const heading=element('span','','contact-name-row');
    heading.append(element('span',c.display_name||c.name||'未命名客户','contact-name'));
@@ -886,11 +886,6 @@ async function readInbox(flight){
    b.append(savedAvatar||avatarElement(c,current),heading);
    const number=element('span','','contact-number-row'),numberText=element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number');numberText.title=numberText.textContent;number.append(numberText);
    if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');number.append(ad);}else if(c.source==='post'){const post=element('span','POST','contact-source');post.title='帖子来源';number.append(post);}
-   if(Array.isArray(c.assignees)){
-    const names=c.assignees.join('、')||'未分配',badge=element('span',names,'contact-owner');
-    badge.title='分配给：'+names;badge.setAttribute('aria-label',badge.title);
-    number.insertBefore(badge,numberText.nextSibling);
-   }
    b.append(number);
    const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.pending_manual?'待人工':c.paused?'人工接管':'','contact-control-state');
    for(const field of [country,intent,control])field.title=field.textContent;if(c.pending_manual){control.title='人工接管 · 尚未人工回复'+(c.pending_since?' · 最早待回复 '+beijingTime(c.pending_since):'');control.classList.add('pending-manual');}
@@ -1009,8 +1004,10 @@ async function loadConversation(older=false){
   assignment.hidden=!Array.isArray(data.assignees);
   if(!assignment.hidden){
    assignment.disabled=archivedAccount;
-   assignment.textContent=data.assignees.length?'重新分配':'分配客户';
-   assignment.title=data.assignees.join('、')||'未分配';
+   const names=data.assignees.join('、')||'未分配';
+   assignment.textContent=names;
+   assignment.title=names+' · '+(data.assignees.length?'重新分配':'分配客户');
+   assignment.setAttribute('aria-label',assignment.title);
   }
  }
  if(Array.isArray(data.categoryOptions)){
@@ -2155,9 +2152,8 @@ $('assign-customer').onclick=action(async()=>{
   }catch(err){error.textContent=err.message;return;}
   finally{saving=cancel.disabled=select.disabled=false;select.onchange();}
   if(current()){
-   inboxFingerprint='';
    $('error').textContent='客户已分配给 '+select.selectedOptions[0].textContent;
-   try{await loadInbox();}catch(err){$('error').textContent='分配成功，刷新失败：'+err.message;}
+   try{await loadConversation('refresh');}catch(err){$('error').textContent='分配成功，刷新失败：'+err.message;}
   }
  };
  dialog.showModal();

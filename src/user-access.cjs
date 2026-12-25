@@ -72,17 +72,9 @@ function createAccess(file,config,save,hashPassword){
   });
  }
  const operators=()=>users().filter(u=>u.role==='operator').map(({id,username})=>({id,username}));
- function owners(account,phones){
-  const result=new Map();
-  if(!phones.length)return result;
-  const staff=new Map(operators().map(u=>[u.id,u.username]));
-  const rows=sql('SELECT phone,uid FROM assignments WHERE active=1 AND account=? AND phone IN (SELECT value FROM json_each(?)) ORDER BY phone,uid').all(account,JSON.stringify(phones));
-  for(const {phone,uid} of rows){
-   if(!staff.has(uid))continue;
-   if(!result.has(phone))result.set(phone,[]);
-   result.get(phone).push(staff.get(uid));
-  }
-  return result;
+ function owners(account,phone){
+  const ids=new Set(ownerIds(account,phone));
+  return ids.size?operators().filter(u=>ids.has(u.id)).map(u=>u.username):[];
  }
  const ownerIds=(account,phone)=>sql('SELECT uid FROM assignments WHERE account=? AND phone=? AND active=1 ORDER BY uid').all(account,phone).map(r=>r.uid);
  function transfer(account,phone,id,expected){
