@@ -137,3 +137,40 @@ test('operators can only rotate their own password, invalidating all their sessi
  const {user}=await (await api('auth',fresh)).json();
  assert.equal(user.id,id);assert.equal(user.role,'operator');assert.equal(user.username,actor.username);
 });
+
+test('automatic customer assignment persists across links, restart, revocation and operator deletion',async t=>{
+ const {createAccess}=require('../src/user-access.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-once-')),file=path.join(dir,'access.sqlite');
+ const staff=id=>({id,username:id,password:{hash:id},role:'operator'});
+ let config={password:{hash:'admin'},users:[staff('a'),staff('b')]};
+ const open=()=>createAccess(file,()=>config,c=>{config=c;});
+ let a=open();
+ t.after(()=>{a.close();fs.rmSync(dir,{recursive:true,force:true});});
+ assert.ok(a.assign('a',account,phone,true,true));
+ a.close();a=open();
+ assert.equal(a.assign('b',account,phone,true,true),false);
+ assert.ok(a.assign('b','54321',phone,true,true));
+ a.assign('a',account,phone,false);
+ assert.equal(a.assign('a',account,phone,true,true),false);
+ await a.edit(a.byId('primary'),{id:'a',remove:true},()=>true);
+ assert.equal(a.assign('b',account,phone,true,true),false);
+ assert.ok(a.assign('b',account,phone,true));
+ assert.ok(a.allowed('b',account,phone));
+});
+
+test('upgrade protects existing grants and revoked customers without granting new access',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-assignment-upgrade-')),file=path.join(dir,'access.sqlite');
+ const db=new DatabaseSync(file);
+ db.exec('CREATE TABLE assignments(uid TEXT, account TEXT, phone TEXT, active INTEGER, changed INTEGER, PRIMARY KEY(uid,account,phone)) WITHOUT ROWID');
+ const insert=db.prepare('INSERT INTO assignments VALUES(?,?,?,?,?)');
+ insert.run('a',account,phone,1,100);
+ insert.run('a',account,other,0,200);
+ db.close();
+ const users=['a','b'].map(id=>({id,username:id,role:'operator',password:{hash:id}}));
+ const access=require('../src/user-access.cjs').createAccess(file,()=>({password:{},users}));
+ t.after(()=>{access.close();fs.rmSync(dir,{recursive:true,force:true});});
+ assert.ok(access.allowed('a',account,phone));
+ assert.ok(!access.allowed('a',account,other));
+ for(const customer of [phone,other])assert.equal(access.assign('b',account,customer,true,true),false);
+ assert.deepEqual(access.phones('b',account),[]);
+});

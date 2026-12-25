@@ -62,13 +62,13 @@ test('webhook short links never create a session and only valid tokens assign th
   const login=await post('login',{password:'fixture'}),cookie=login.headers.get('set-cookie').split(';')[0];
   const account='12345',phone='123456789',secret='test-secret';
   assert.equal((await post('whatsapp',{kind:'cloud',phone:account,version:'v25.0',token:'test',secret,verifyToken:'verify',enabled:false},cookie)).status,200);
-  assert.equal((await post('notification',{enabled:true,loginLink:true,loginLinkMinutes:30,format:'json',url:'https://example.invalid/notification'},cookie)).status,200);
+  assert.equal((await post('notification',{enabled:true,loginLink:true,loginLinkMinutes:1440,format:'json',url:'https://example.invalid/notification'},cookie)).status,200);
   const messages=[{id:'fixture',from:phone,type:'text',timestamp:String(Math.floor(Date.now()/1000)),text:{body:'Please quote a camera'}}];
   const raw=JSON.stringify({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages}}]}]});
   const signature='sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex');
   assert.equal((await send(base+'/webhook/whatsapp',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':signature},body:raw})).status,200);
   for(let i=0;i<100&&!notifications.length;i++)await new Promise(r=>setTimeout(r,30));
-  assert.equal(notifications.length,1);assert.equal(notifications[0].chat_link_valid_minutes,30);
+  assert.equal(notifications.length,1);assert.equal(notifications[0].chat_link_valid_minutes,10080);
   const token=new URL(notifications[0].chat_url).hash.slice(1),target=shortLocator(token);
   assert.equal(token.length,22);assert.ok(target);
   assert.equal((await post('notification-login',{token,target})).status,401);
@@ -85,12 +85,27 @@ test('webhook short links never create a session and only valid tokens assign th
   const operator=(await post('login',actor)).headers.get('set-cookie').split(';')[0];
   assert.equal((await post('notification-target',{target},operator)).status,403);
   assert.equal((await post('notification-login',{token,target},operator)).status,403);
-  const assigned=await (await post('notification-login',{token},operator)).json();
+  const other={...actor,username:'second'};
+  const created=await (await post('users',other,cookie)).json();
+  const secondId=created.users.find(u=>u.username===other.username).id;
+  const secondCookie=(await post('login',other)).headers.get('set-cookie').split(';')[0];
+  const sessions=[operator,secondCookie],ids=[id,secondId];
+  const result=await Promise.all(sessions.map(s=>post('notification-login',{token},s)));
+  const winner=result.findIndex(r=>r.status===200),loser=1-winner;
+  assert.deepEqual(result.map(r=>r.status).sort(),[200,403]);
+  const assigned=await result[winner].json();
   assert.equal(assigned.assigned,true);assert.equal(assigned.phone,phone);assert.equal(assigned.account,account);
-  assert.equal((await post('notification-target',{target},operator)).status,200);
-  assert.equal((await post('assignments',{id,account,phone,enabled:false},cookie)).status,200);
-  assert.equal((await post('notification-login',{token},operator)).status,403);
-  assert.equal((await post('notification-target',{target},operator)).status,403);
+  const denied={error:'权限已分配，请管理员重新分配'};
+  assert.deepEqual(await result[loser].json(),denied);
+  for(const s of [sessions[winner],cookie]){
+   assert.deepEqual(await (await post('notification-login',{token},s)).json(),{ok:true,account,phone});
+   assert.equal((await post('notification-target',{target},s)).status,200);
+  }
+  assert.equal((await post('assignments',{id:ids[winner],account,phone,enabled:false},cookie)).status,200);
+  for(const s of sessions)assert.deepEqual(await (await post('notification-login',{token},s)).json(),denied);
+  assert.equal((await post('assignments',{id:ids[loser],account,phone,enabled:true},cookie)).status,200);
+  assert.deepEqual(await (await post('notification-login',{token},sessions[loser])).json(),{ok:true,account,phone});
+  assert.equal((await post('notification-target',{target},sessions[winner])).status,403);
   assert.equal((await post('notification-login',{token:target})).status,401);
   assert.deepEqual(await (await post('notification-target',{target},cookie)).json(),{ok:true,account,phone});
   const domain='https://chat.example.test:8443';
@@ -101,4 +116,21 @@ test('webhook short links never create a session and only valid tokens assign th
   for(let i=0;i<100&&notifications.length<2;i++)await new Promise(r=>setTimeout(r,30));
   assert.equal(new URL(notifications[1].chat_url).origin,domain);
  }finally{await new Promise(resolve=>service.server.close(resolve));}
+});
+
+test('seven-day automatic assignment expires independently from the persistent chat destination',t=>{
+ let clock=1000;
+ const targetFile=path.join(scratch(t),'links.sqlite'),row={account:'12345',phone:'987654321'};
+ const settings={enabled:true,loginLink:true,loginLinkMinutes:1440};
+ const make=()=>createNotificationLinks({targetFile,getConfig:()=>({password:{},notification:settings}),getOrigin:()=>origin,activeAccount:()=>true,getTargetKey:()=>Buffer.alloc(32,12),now:()=>clock});
+ let links=make();
+ const token=new URL(links.issue(row.account,row.phone)).hash.slice(1);
+ links.close();links=make();
+ try{
+  clock+=7*86400000-1;
+  assert.equal(links.issuedAt(token,origin,true,row),1000);
+  clock++;
+  assert.equal(links.issuedAt(token,origin,true,row),null);
+  assert.deepEqual(links.resolve(shortLocator(token)),row);
+ }finally{links.close();}
 });

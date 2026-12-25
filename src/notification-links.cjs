@@ -45,6 +45,7 @@ function createNotificationLinks({getConfig,getOrigin,activeAccount,getTargetKey
     try{
       index.exec('CREATE TABLE IF NOT EXISTS targets(id BLOB PRIMARY KEY, destination TEXT NOT NULL) WITHOUT ROWID');
       index.exec('CREATE TABLE IF NOT EXISTS claims(id BLOB PRIMARY KEY, issued INTEGER, expires INTEGER, slot TEXT, origin TEXT) WITHOUT ROWID');
+      index.exec('CREATE INDEX IF NOT EXISTS claims_expiry ON claims(expires)');
       insert=index.prepare('INSERT INTO targets(id,destination) VALUES(?,?)');
       lookup=index.prepare('SELECT destination FROM targets WHERE id=?');
       db=index;

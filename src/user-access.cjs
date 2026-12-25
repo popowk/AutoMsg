@@ -17,6 +17,13 @@ function createAccess(file,config,save,hashPassword){
  CREATE TABLE IF NOT EXISTS assignments(
   uid TEXT NOT NULL, account TEXT NOT NULL, phone TEXT NOT NULL, active INTEGER NOT NULL, changed INTEGER NOT NULL,
   PRIMARY KEY(uid,account,phone)) WITHOUT ROWID;`);
+ // Remember the customer independently of the assignee. User deletion, role
+ // changes and revocation must never reopen automatic assignment.
+ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assigned_customers'").get()){
+  transaction(db,()=>db.exec(`CREATE TABLE IF NOT EXISTS assigned_customers(
+   account TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(account,phone)) WITHOUT ROWID;
+   INSERT OR IGNORE INTO assigned_customers SELECT account,phone FROM assignments;`));
+ }
  const sql=query=>statement(db,query);
  // Preserve the installed password, including on installations using the OS vault.
  const users=()=>config().password?[{id:'primary',username:config().adminName||'admin',role:'admin',password:config().password},...(config().users||[])]:[];
@@ -54,12 +61,14 @@ function createAccess(file,config,save,hashPassword){
  const assignments=id=>sql('SELECT account,phone FROM assignments WHERE uid=? AND active=1 ORDER BY account,phone').all(id);
  const phones=(id,account)=>sql('SELECT phone FROM assignments WHERE uid=? AND account=? AND active=1').all(id,account).map(r=>r.phone);
  const grant=(id,account,phone)=>sql('SELECT active,changed FROM assignments WHERE uid=? AND account=? AND phone=?').get(id,account,phone);
- function assign(id,account,phone,enabled,issued){
+ function assign(id,account,phone,enabled,automatic=false){
   if(byId(id)?.role!=='operator'||!account||!phone||typeof enabled!=='boolean')throw Error('请选择普通用户和客户');
-  const old=grant(id,account,phone);
-  if(issued!==undefined&&old&&!old.active&&old.changed>=issued)return false;
-  sql('INSERT OR REPLACE INTO assignments VALUES(?,?,?,?,?)').run(id,account,phone,Number(enabled),Date.now());
-  return true;
+  return transaction(db,()=>{
+   const first=sql('INSERT OR IGNORE INTO assigned_customers VALUES(?,?)').run(account,phone).changes;
+   if(automatic&&!first)return false;
+   sql('INSERT OR REPLACE INTO assignments VALUES(?,?,?,?,?)').run(id,account,phone,Number(enabled),Date.now());
+   return true;
+  });
  }
  const list=()=>({days:days(),users:users().map(u=>({...identity(u),customers:assignments(u.id)}))});
  async function changePassword(token,user,password){
@@ -103,6 +112,9 @@ function createAccess(file,config,save,hashPassword){
  }
  return {list,edit,changePassword,describe,byName,byId,session,login,logout,active,days,setDays,revoke,assign,phones,
   allowed:(id,account,phone)=>typeof phone==='string'&&!!grant(id,account,phone)?.active,
-  clearAccount:account=>sql('DELETE FROM assignments WHERE account=?').run(account),close:()=>db.close()};
+  clearAccount:account=>transaction(db,()=>{
+   sql('DELETE FROM assignments WHERE account=?').run(account);
+   sql('DELETE FROM assigned_customers WHERE account=?').run(account);
+  }),close:()=>db.close()};
 }
 module.exports={createAccess,domainOrigin};
