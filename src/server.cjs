@@ -223,7 +223,7 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         let assigned=false;
         if(!admin&&!access.allowed(user.id,row.account,row.phone)){
           const issued=link?notificationLinks.issuedAt(token,origin,local,row):null;
-          if(issued===null||!access.assign(user.id,row.account,row.phone,true,issued))return json(res,403,{error:'自动分配已过期或权限已移除，请联系管理员'});
+          if(issued===null||!access.assign(user.id,row.account,row.phone,true,true))return json(res,403,{error:'权限已分配，请管理员重新分配'});
           assigned=true;events.permissions(user.id,sid);
         }
         return json(res,200,{ok:true,account:row.account,phone:row.phone,...(assigned?{assigned:true,user:access.describe(user)}:{})});

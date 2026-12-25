@@ -108,7 +108,7 @@ test('notification API persists separate TTLs and rejects invalid edits atomical
   if(first)assert.equal((await post('setup',{password:'test'})).status,200);
   cookie=(await post('login',{password:'test'})).headers.get('set-cookie').split(';')[0];
   if(first){
-   assert.equal((await get()).loginLinkMinutes,10);
+   assert.equal((await get()).loginLinkMinutes,10080);
    const settings={enabled:true,loginLink:true,format:'json',url:'https://example.test/a',loginLinkMinutes:5,secondary:{enabled:true,loginLink:true,format:'json',url:'https://example.test/b',loginLinkMinutes:120}};
    assert.equal((await post('notification',settings)).status,200);
    assert.equal((await post('notification',{...settings,loginLinkMinutes:60,secondary:{...settings.secondary,loginLinkMinutes:-1}})).status,400);

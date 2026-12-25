@@ -228,6 +228,9 @@ test('notification login link is opt-in and appended without exposing password',
  assert.equal(validateNotification({enabled:false,format:'json',clear:true},enabled).loginLink,false);
  const message={id:'test-link',phone:'123456789',name:'Customer',body:'Hello',received:1800000000000,chatUrl:link};
  assert.equal(payload(message,'json').chat_url,link);
+ assert.equal(payload(message,'json').chat_link_valid_minutes,10080);
+ assert.ok(payload(message,'dingtalk').text.content.includes('打开聊天（7 天内自动分配一次，需登录）'));
+ assert.ok(payload(message,'feishu').content.text.includes('打开聊天（7 天内自动分配一次，需登录）'));
  assert.ok(payload(message,'dingtalk').text.content.endsWith(link));
  assert.ok(payload(message,'feishu').content.text.endsWith(link));
  assert.equal(payload({...message,chatUrl:''},'json').chat_url,undefined);
@@ -245,7 +248,7 @@ test('notification capabilities are local, account-specific, one-use and expire'
  assert.equal(token.length,64);assert.match(token,/^[a-f0-9]{64}$/);
  assert.equal(consume(token,'http://localhost:9876',true),null);assert.equal(consume(token,origin,false),null);
  const row=consume(token,origin,true);assert.equal(row.account,'active');assert.equal(row.phone,'123456789');assert.equal(consume(token,origin,true),null);
- const expired=issue('active','123456789').split('#chat=')[1];clock+=600000;assert.equal(consume(expired,origin,true),null);
+ const expired=issue('active','123456789').split('#chat=')[1];clock+=7*86400000;assert.equal(consume(expired,origin,true),null);
  const revoked=issue('active','123456789').split('#chat=')[1];config.notification.loginLink=false;assert.equal(consume(revoked,origin,true),null);assert.equal(issue('active','123456789'),'');
 });
 
@@ -300,16 +303,16 @@ test('link settings round-trip independently and invalid durations cannot extend
  const saved=validateNotificationSet({...base,loginLinkMinutes:30,secondary:{...base,url:'https://example.test/b',loginLinkMinutes:720}});
  const pub=publicNotificationSet(validateNotificationSet(base,saved));
  assert.equal(pub.loginLinkMinutes,30);assert.equal(pub.secondary.loginLinkMinutes,720);
- assert.equal(publicNotificationSet().loginLinkMinutes,10);
- assert.equal(publicNotificationSet({loginLinkMinutes:99999}).loginLinkMinutes,10);
- assert.equal(validateNotification({clear:true,format:'json'},saved).loginLinkMinutes,10);
+ assert.equal(publicNotificationSet().loginLinkMinutes,10080);
+ assert.equal(publicNotificationSet({loginLinkMinutes:99999}).loginLinkMinutes,10080);
+ assert.equal(validateNotification({clear:true,format:'json'},saved).loginLinkMinutes,10080);
  for(const value of [null,'10',true,{},[],0,-1,3.5,1441,Infinity,NaN])assert.throws(()=>validateNotification({...base,loginLinkMinutes:value}),/有效期/);
  const html=require('node:fs').readFileSync(require.resolve('../src/index.html'),'utf8');
  for(const id of ['notify-login-link-minutes','notify-secondary-link-minutes']){
   const select=html.split('id="'+id+'"')[1].split('</select>')[0];
-  assert.match(select,/value="10" selected/);
+  assert.match(select,/value="10080" selected/);
   const values=[...select.matchAll(/option value="(\d+)"/g)].map(m=>Number(m[1]));
-  assert.deepEqual(values,[5,10,30,60,120,360,720,1440]);
+  assert.deepEqual(values,[5,10,30,60,120,360,720,10080]);
   for(const value of values)assert.equal(validateNotification({...base,loginLinkMinutes:value}).loginLinkMinutes,value);
  }
 });
@@ -326,7 +329,7 @@ test('primary and secondary links expire independently at the exact millisecond 
  time=300000-1;assert.ok(consume(early));assert.equal(consume(early),null);
  time++;links.sweep();assert.equal(links.size(),2);assert.equal(consume(short),null);
  settings.secondary.loginLink=false;assert.equal(issue('secondary'),undefined);
- time=86400000-1;assert.ok(consume(long));time++;assert.equal(consume(late),null);
+ time=7*86400000-1;assert.ok(consume(long));time++;assert.equal(consume(late),null);
  settings.secondary.loginLink=true;const revoked=issue('secondary');settings.secondary.loginLink=false;
  assert.equal(consume(revoked),null);assert.equal(links.size(),0);
  const old=issue('primary');links.clear();assert.equal(consume(old),null);
@@ -343,7 +346,7 @@ test('72 simulated hours of mixed TTL traffic stay bounded and idle sweep frees 
   assert.ok(links.size()<=4096);
   if(h===18)assert.equal(links.consume(oldest,origin,true),null);
  }
- time+=86400000;links.sweep();assert.equal(links.size(),0);
+ time+=7*86400000;links.sweep();assert.equal(links.size(),0);
 });
 
 test('both queued destinations receive their own login link, duration and provider label',async()=>{
@@ -362,7 +365,7 @@ test('both queued destinations receive their own login link, duration and provid
    assert.equal(data.chat_link_valid_minutes,target.loginLinkMinutes);assert.ok(data.chat_url.endsWith('#chat='+slot));
    const msg={phone:'123456789',body:'Hello',received:clock,chatUrl:data.chat_url,chatLinkMinutes:target.loginLinkMinutes};
    for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
-    assert.ok(text.includes(slot==='primary'?'30 分钟内可自动分配，需登录':'6 小时内可自动分配，需登录'));assert.ok(text.endsWith(data.chat_url));
+    assert.ok(text.includes(slot==='primary'?'30 分钟内自动分配一次，需登录':'6 小时内自动分配一次，需登录'));assert.ok(text.endsWith(data.chat_url));
    }
    assert.equal(payload({...msg,chatUrl:''},'json').chat_link_valid_minutes,undefined);
   }
@@ -389,7 +392,7 @@ test('the opaque destination survives single-use, expiry, revocation and restart
  assert.deepEqual(a.consume(one.chat,origin,true,target),target);
  assert.equal(a.consume(one.chat,origin,true,target),null);
  assert.deepEqual(a.resolve(one.target),target);
- now+=86400000;a.sweep();assert.equal(a.consume(two.chat,origin,true,a.resolve(two.target)),null);
+ now+=7*86400000;a.sweep();assert.equal(a.consume(two.chat,origin,true,a.resolve(two.target)),null);
  config.notification.loginLink=false;a.clear();
  assert.deepEqual(make().resolve(two.target),{account:'account-2',phone:'12345678'});
  assert.equal(make().consume(two.chat,origin,true),null);
