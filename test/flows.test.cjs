@@ -14,7 +14,7 @@ test('flow validation, choices, number, expiry and modification',()=>{
 });
 test('flow reception collects answers and pauses after completion',async()=>{
  const clock=1800000000000, replies=[];
- const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{replies.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+replies.length}]})};}});
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{replies.push(text);return {ok:true,id:'out'+replies.length};}}),getRules:()=>rules});
  for(const [i,text] of ['buy','1','100'].entries()){
    service.enqueue([{id:'m'+i,from:'123456789',name:'Customer',text,timestamp:clock}]);await new Promise(r=>setImmediate(r));
  }

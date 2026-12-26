@@ -9,8 +9,10 @@ const {supportFollowupPlan}=require('./support-followup.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
-function simulate(rules,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now(),phone='',presentation=null}={}){
- rules=validateRules(rules);const matcher=compileRules(rules,presentation);
+function simulate(rules,messages,options={}){
+ return runConversation(compileRules(validateRules(rules),options.presentation),messages,options);
+}
+function runConversation(matcher,messages,{advertisement=false,semantic=null,preferSemantic=false,clock=Date.now(),phone=''}={}){
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
@@ -50,20 +52,32 @@ function simulate(rules,messages,{advertisement=false,semantic=null,preferSemant
  }
  return result;
 }
-async function previewIntent(rules,message,settings,{fetchImpl=globalThis.fetch,cloudGuard,clock=Date.now(),presentation=null}={}){
- const [local]=simulate(rules,[message],{clock,presentation}),matcher=compileRules(validateRules(rules));
+// Reuse the same validated draft and clock for the local and model-assisted
+// runs. The simulated phone and subsequent messages stay local.
+async function simulateConversation(rules,messages,settings,{advertisement=false,phone='',compareAI=false,clock=Date.now(),presentation=null,cloudGuard,fetchImpl=globalThis.fetch}={}){
+ const matcher=compileRules(validateRules(rules),presentation),options={clock,phone,advertisement};
+ const turns=runConversation(matcher,messages,options);
+ if(!compareAI)return {turns};
+ const local=turns[0],message=messages[0];
+ const keepLocal=(semanticState,semantic)=>({turns,comparison:{local,semanticState,semantic}});
+ if(advertisement)return keepLocal('advertisement');
  const preferSemantic=settings?.priority==='ai';
  const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
- // An explicit click on Smart recognition can compare the model with
- // a protected project route. Production never waits on that comparison.
- const compare=preferSemantic&&settings.enabled&&settings.key&&local.reason?.kind==='project';
- if(!eligible&&!compare)return {turn:local,semanticState:'local'};
- if(!settings?.enabled)return {turn:local,semanticState:'disabled'};
- const semantic=await classify(settings,message,fetchImpl,{cloudGuard,mixed:!!compare||eligible==='mixed'});
- if(!semantic)return {turn:local,semanticState:'unresolved'};
- if(compare)return {turn:local,semantic,semanticState:semantic.intent==='purchase'?'confirmed':'protected'};
- const [turn]=simulate(rules,[message],{semantic,preferSemantic,clock,presentation});
- return {turn,semantic:{intent:semantic.intent,score:semantic.score,margin:semantic.margin},semanticState:turn.reason?.kind==='cloud_intent'?'matched':'no_rule'};
+ // A project inquiry can be compared on request, but the protected route wins.
+ const protectedProject=preferSemantic&&settings.enabled&&settings.key&&local.reason?.kind==='project';
+ if(!eligible&&!protectedProject)return keepLocal('local');
+ if(!settings?.enabled)return keepLocal('disabled');
+ const result=await classify(settings,message,fetchImpl,{cloudGuard,mixed:!!protectedProject||eligible==='mixed'});
+ if(!result)return keepLocal('unresolved');
+ const {intent,score,margin}=result,semantic={intent,score,margin};
+ if(protectedProject)return keepLocal(intent==='purchase'?'confirmed':'protected',semantic);
+ const assisted=runConversation(matcher,messages,{...options,semantic,preferSemantic});
+ if(assisted[0].reason?.kind!=='cloud_intent')return keepLocal('no_rule',semantic);
+ return {turns:assisted,comparison:{local,semantic,semanticState:'matched'}};
+}
+async function previewIntent(rules,message,settings,options={}){
+ const {turns,comparison}=await simulateConversation(rules,[message],settings,{...options,compareAI:true});
+ return {turn:turns[0],semanticState:comparison.semanticState,semantic:comparison.semantic};
 }
 // A bounded static audit reports possible conflicts, not a guarantee that
 // arbitrary future natural-language messages will match a given rule.
@@ -165,4 +179,4 @@ function createUtilities(db,now=Date.now){
  clean();
  return {retention,setRetention,clean,quick,setQuick,task,recordCorrection,corrections,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
-module.exports={simulate,previewIntent,createUtilities,auditRules};
+module.exports={simulate,simulateConversation,previewIntent,createUtilities,auditRules};

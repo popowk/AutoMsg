@@ -9,8 +9,8 @@ const actor={username:'Sales',password:'operator-password',role:'operator'};
 const account='12345',phone='123456789',other='987654321';
 async function fixture(t){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-users-')),send=globalThis.fetch;
- let server,base;
- const boot=async()=>{server=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});base='http://127.0.0.1:'+await server.listen();};
+ const device=require('./scan-fixture.cjs').device();let server,base;
+ const boot=async()=>{server=createServer({nativeLoader:device.nativeLoader,dataDir:dir,port:0,bindHost:'127.0.0.1'});base='http://127.0.0.1:'+await server.listen();};
  const close=async()=>{server.stopEvents();await new Promise(r=>server.server.close(r));};
  t.after(async()=>{if(server.server.listening)await close();fs.rmSync(dir,{recursive:true,force:true});});
  const api=(route,cookie='',data)=>send(base+'/api/'+route,{method:data?'POST':'GET',headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -21,7 +21,7 @@ async function fixture(t){
  assert.equal(data.days,1);assert.equal(data.users.length,2);
  assert.doesNotMatch(JSON.stringify(data),/hash|password|salt/);
  const id=data.users[1].id,op=await login(actor);
- return {api,admin,id,op,login,dir,boot,close,base};
+ return {api,admin,id,op,login,dir,boot,close,base,device};
 }
 test('sessions persist across restarts, have bounded lifetime and are invalidated per user',async t=>{
  const {api,admin,id,op,login,dir,boot,close}=await fixture(t);
@@ -54,17 +54,17 @@ test('sessions persist across restarts, have bounded lifetime and are invalidate
  assert.equal((await api('users',primary)).status,401);
 });
 test('operators only read and act on assigned customers, including counts, timeline, attachments and sender',async t=>{
- let {api,admin,id,op,dir,boot,close,login}=await fixture(t);
- t.mock.method(globalThis,'fetch',async()=>Response.json({messages:[{id:'fixture'}]}));
- for(const number of [account,'54321'])assert.equal((await api('whatsapp',admin,{kind:'cloud',phone:number,version:'v25.0',token:'private-token',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
+ let {api,admin,id,op,dir,boot,close,login,device}=await fixture(t);
+ const {createScan}=require('./scan-fixture.cjs'),add=(r,v)=>api(r,admin,v);
+ const account=await createScan(add),otherAccount=await createScan(add,'Other');
  await close();
  const file=path.join(dir,'messages-'+account+'.sqlite');
  const reception=createReception({file,getSettings:()=>({enabled:false}),getRules:()=>[]});
  reception.enqueue([phone,other].map((from,i)=>({id:'customer'+i,from,name:'Name'+i,text:i?'private words':'public words',timestamp:Date.now()-5000,history:true})));
  reception.close();
- const db=new DatabaseSync(file);db.exec("UPDATE messages SET unread=1;UPDATE contacts SET intent='Purchase' WHERE phone='123456789';UPDATE contacts SET intent='Support' WHERE phone='987654321';");db.close();
+ const db=new DatabaseSync(file);db.exec("UPDATE messages SET unread=1,state='paused';UPDATE contacts SET paused=1;UPDATE contacts SET intent='Purchase' WHERE phone='123456789';UPDATE contacts SET intent='Support' WHERE phone='987654321';");db.close();
  await boot();
- for(const route of ['users','session-days','web-origin','notification','status','system-diagnostics','rules','overview','followup-overview','export-customers','inbox','whatsapp','backups','stats','diagnostics','account-view?account=54321'])assert.equal((await api(route,op)).status,403,route);
+ for(const route of ['users','session-days','web-origin','notification','status','system-diagnostics','rules','overview','followup-overview','export-customers','inbox','whatsapp','backups','stats','diagnostics','account-view?account='+otherAccount])assert.equal((await api(route,op)).status,403,route);
  assert.deepEqual(await (await api('accounts',op)).json(),{accounts:[]});
  const grant={id,account,phone,enabled:true};
  assert.equal((await api('assignments',op,grant)).status,403);
@@ -83,16 +83,23 @@ test('operators only read and act on assigned customers, including counts, timel
  assert.deepEqual((await value('inbox-view')).messages.map(m=>m.phone),[phone]);
  assert.deepEqual((await value('customers','&scope=messages&q=private')).contacts,[]);
  const overview=await value('overview-view');
+ assert.equal(overview.dashboard.pending,1);
+ assert.equal((await value('overview-view','',admin)).dashboard.pending,2);
+ assert.deepEqual((await value('customers','&pending=1')).contacts.map(c=>c.phone),[phone]);
  assert.equal(overview.summary.unread,1);assert.equal(overview.stats.all.messages,1);
  assert.equal(overview.intentDistribution.purchase,1);assert.equal(overview.intentDistribution.support,0);
  assert.equal(overview.dashboard.trend.reduce((n,r)=>n+r.messages,0),1);
  assert.doesNotMatch(JSON.stringify(await value('account-view')),/private-token|proxies|backups/);
  for(const route of ['avatar','conversation','conversation-original','attachment'])assert.equal((await query(route,'&phone='+other+'&id=customer1')).status,403,route);
  for(const route of ['pause','profile','reply','read','customer-category','translation-message','speech-retry','media-delete','users'])assert.equal((await api(route+'?account='+account,op,{phone:other})).status,403,route);
+ assert.equal((await api('gateway-action?account='+account,admin,{command:'start'})).status,200);
+ device.open();
  const reply=await api('reply?account='+account,op,{phone,text:'Test',id:'abcde0123456789abcde',takeover:true,sender:'admin'});
  assert.equal(reply.status,200);assert.equal((await reply.json()).sender,'Sales');
  const chat=await value('conversation','&phone='+phone+'&timeline=1&compact=1',admin);
  assert.equal(chat.outgoing[0].sender,'Sales');
+ assert.equal((await value('overview-view')).dashboard.pending,0);
+ assert.equal((await value('overview-view','',admin)).dashboard.pending,1);
  assert.equal((await api('assignments',admin,{...grant,enabled:false})).status,200);
  assert.equal((await query('conversation','&phone='+phone)).status,403);
  assert.equal((await query('inbox-view')).status,403);
@@ -176,15 +183,15 @@ test('upgrade protects existing grants and revoked customers without granting ne
 });
 
 test('admin can transfer one customer from chat with stale-write protection and private assignee labels',async t=>{
- let {api,admin,id,op,dir,boot,close,login}=await fixture(t);
- t.mock.method(globalThis,'fetch',async()=>Response.json({messages:[{id:'fixture'}]}));
- for(const number of [account,'54321'])assert.equal((await api('whatsapp',admin,{kind:'cloud',phone:number,version:'v25.0',token:'private-token',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
+ let {api,admin,id,op,dir,boot,close,login,device}=await fixture(t);
+ const {createScan}=require('./scan-fixture.cjs'),add=(r,v)=>api(r,admin,v);
+ const account=await createScan(add),otherAccount=await createScan(add,'Other');
  await close();
  const file=path.join(dir,'messages-'+account+'.sqlite');
  const reception=createReception({file,getSettings:()=>({enabled:false}),getRules:()=>[]});
  reception.enqueue([phone,other].map((from,i)=>({id:'customer'+i,from,name:'Name'+i,text:i?'private words':'public words',timestamp:Date.now()-5000,history:true})));
  reception.close();
- const db=new DatabaseSync(file);db.exec("UPDATE messages SET unread=1;UPDATE contacts SET intent='Purchase' WHERE phone='123456789';UPDATE contacts SET intent='Support' WHERE phone='987654321';");db.close();
+ const db=new DatabaseSync(file);db.exec("UPDATE messages SET unread=1,state='paused';UPDATE contacts SET paused=1;UPDATE contacts SET intent='Purchase' WHERE phone='123456789';UPDATE contacts SET intent='Support' WHERE phone='987654321';");db.close();
  await boot();
  const route='customer-assignment?account='+account,query=route+'&phone='+phone,chat='conversation?account='+account+'&phone='+phone;
  const inbox='inbox-view?account='+account;
@@ -208,7 +215,7 @@ test('admin can transfer one customer from chat with stale-write protection and 
  assert.equal((await set(next,[id])).status,200);
  assert.equal((await api(chat,op)).status,403);
  assert.equal((await api(chat,otherSession)).status,200);
- assert.equal((await api(chat.replace(phone,other),op)).status,200);
+ assert.equal((await api(chat.replace('&phone='+phone,'&phone='+other),op)).status,200);
  assert.equal((await api('assignments',admin,{account,phone,id,enabled:true})).status,200);
  assert.deepEqual((await read(chat)).assignees.sort(),['Next','Sales']);
  assert.equal((await set(next,(await read(query)).ids)).status,200);

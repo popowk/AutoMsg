@@ -40,15 +40,20 @@ test('overview has a single shell title and starts with the KPI region',()=>{
  assert.match(body,/id="stats-account-label" class="sr-only"/);
 });
 
-test('overview selects actual account name and state without confusing a different connected account',()=>{
+test('dashboard pending card opens the dedicated pending filter',async()=>{
  const js=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
- const code=js.slice(js.indexOf('function renderOverviewAccount('),js.indexOf('function renderInboundTrend('));
+ const code=js.slice(js.indexOf('function renderPendingCard('),js.indexOf('function renderInboundTrend('));
+ const selected={},actions=[];
  const node=(tag,text='')=>({tag,text,children:[],attrs:{},append(...items){this.children.push(...items);},setAttribute(key,value){this.attrs[key]=value;}});
- const render=new Function('element','button','action','connectionState',code+';return renderOverviewAccount;')(node,()=>node('button'),fn=>fn,s=>s==='connected'?'在线':'未连接');
- const selected=render([{phone:'other',state:'offline',label:'Other'},{phone:'current',state:'connected',label:'海外销售'}],'current','Fallback');
- assert.deepEqual(selected.children.map(x=>x.text),['当前账号','海外销售','在线']);
- assert.match(selected.attrs['aria-label'],/海外销售/);
- assert.deepEqual(render([{phone:'other',state:'connected',label:'Other'}],'current','Actual label').children.map(x=>x.text),['当前账号','Actual label','状态未同步']);
+ const render=new Function('element','action','selected','actions',`
+  const button=(_,onclick)=>Object.assign(element('button'),{onclick}),$=()=>selected;
+  const canLeaveConversation=()=>true,resetConversation=()=>{},setInboxView=()=>{},searchTimer=null;
+  const resetCustomerFilters=()=>actions.push('reset'),tab=name=>actions.push(name),loadInbox=()=>actions.push('load');
+  ${code};return renderPendingCard;
+ `)(node,fn=>fn,selected,actions);
+ const card=render(12);await card.onclick();
+ assert.deepEqual(card.children.map(x=>x.text),['待人工回复','12']);
+ assert.equal(selected.checked,true);assert.deepEqual(actions,['reset','inbox','load']);
  assert.match(js,/runtime\.hidden=summary\.accounts\.length<2/);
 });
 

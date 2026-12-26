@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {country,phoneFromJid,referral,nativeReferral}=require('../src/customer-attribution.cjs');
-const {parse}=require('../src/native.cjs'),{createReception,extract}=require('../src/whatsapp.cjs');
+const {parse}=require('../src/native.cjs'),{createReception}=require('../src/whatsapp.cjs');
 test('calling code identifies numbering region without treating LID as a phone',()=>{
  assert.equal(country('8613800138000').country,'中国');
  assert.equal(country('60123456789').country,'马来西亚');
@@ -22,8 +22,6 @@ test('explicit referral fields distinguish ads, posts and unknown sources',()=>{
  assert.equal(nativeReferral({extendedTextMessage:{contextInfo:{ctwaPayload:'opaque'}}}).type,'ad');
  const row=parse({key:{id:'m1',fromMe:false,remoteJid:'123456789012345@lid',remoteJidAlt:'60123456789@s.whatsapp.net'},messageTimestamp:1800000000,message:{extendedTextMessage:{text:'Hi',contextInfo:{externalAdReply:{sourceType:'ad',sourceId:'123'}}}}},{});
  assert.equal(row.from,'lid:123456789012345');assert.equal(row.phoneNumber,'60123456789');assert.equal(row.referral.type,'ad');
- const payload={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'12345'},messages:[{id:'m',from:'60123456789',type:'text',text:{body:'hi'},timestamp:'1800000000',referral:{source_type:'ad',source_id:'123'}}]}}]}]};
- assert.equal(extract(payload,'12345')[0].referral.sourceId,'123');
 });
 test('contact retains first confirmed ad attribution and later known phone without changing routing ID',()=>{
  const clock=1800000000000,phone='lid:123456789012345';

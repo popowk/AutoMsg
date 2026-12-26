@@ -55,18 +55,15 @@ test('webhook short links never create a session and only valid tokens assign th
   if(String(url)!=='https://example.invalid/notification')throw Error('unexpected external request');
   notifications.push(JSON.parse(opts.body));return Response.json({ok:true});
  });
- const service=createServer({dataDir,port:0,bindHost:'127.0.0.1'}),base='http://localhost:'+await service.listen();
+ const dev=require('./scan-fixture.cjs').device(); const service=createServer({nativeLoader:dev.nativeLoader,dataDir,port:0,bindHost:'127.0.0.1'}),base='http://localhost:'+await service.listen();
  const post=(route,value,cookie='')=>send(base+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Cookie:cookie},body:JSON.stringify(value)});
  try{
   await post('setup',{password:'fixture'});
   const login=await post('login',{password:'fixture'}),cookie=login.headers.get('set-cookie').split(';')[0];
-  const account='12345',phone='123456789',secret='test-secret';
-  assert.equal((await post('whatsapp',{kind:'cloud',phone:account,version:'v25.0',token:'test',secret,verifyToken:'verify',enabled:false},cookie)).status,200);
+  const account=await require('./scan-fixture.cjs').createScan((r,v)=>post(r,v,cookie)),phone='123456789';
   assert.equal((await post('notification',{enabled:true,loginLink:true,loginLinkMinutes:1440,format:'json',url:'https://example.invalid/notification'},cookie)).status,200);
-  const messages=[{id:'fixture',from:phone,type:'text',timestamp:String(Math.floor(Date.now()/1000)),text:{body:'Please quote a camera'}}];
-  const raw=JSON.stringify({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages}}]}]});
-  const signature='sha256='+crypto.createHmac('sha256',secret).update(raw).digest('hex');
-  assert.equal((await send(base+'/webhook/whatsapp',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':signature},body:raw})).status,200);
+  assert.equal((await post('gateway-action?account='+account,{command:'start'},cookie)).status,200);
+  dev.open();dev.receive('fixture',phone,'Please quote a camera');
   for(let i=0;i<100&&!notifications.length;i++)await new Promise(r=>setTimeout(r,30));
   assert.equal(notifications.length,1);assert.equal(notifications[0].chat_link_valid_minutes,10080);
   const token=new URL(notifications[0].chat_url).hash.slice(1),target=shortLocator(token);
@@ -110,9 +107,7 @@ test('webhook short links never create a session and only valid tokens assign th
   assert.deepEqual(await (await post('notification-target',{target},cookie)).json(),{ok:true,account,phone});
   const domain='https://chat.example.test:8443';
   assert.equal((await post('web-origin',{origin:domain},cookie)).status,200);
-  const second=raw.replace('fixture','next-contact').replace(phone,'987654321');
-  const hmac='sha256='+crypto.createHmac('sha256',secret).update(second).digest('hex');
-  assert.equal((await send(base+'/webhook/whatsapp',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Signature-256':hmac},body:second})).status,200);
+  dev.receive('next-contact','987654321','Please quote a camera');
   for(let i=0;i<100&&notifications.length<2;i++)await new Promise(r=>setTimeout(r,30));
   assert.equal(new URL(notifications[1].chat_url).origin,domain);
  }finally{await new Promise(resolve=>service.server.close(resolve));}

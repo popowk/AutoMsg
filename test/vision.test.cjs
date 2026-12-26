@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {validateVision,publicVision,imageAsset,classifyImage,testVision}=require('../src/vision.cjs');
 const {compileRules}=require('../src/rules.cjs');
 const {routeImage,routeIntent}=require('../src/intent-menu.cjs');
-const {createReception,extract}=require('../src/whatsapp.cjs');
+const {createReception}=require('../src/whatsapp.cjs');
 const clock=Date.parse('2026-12-12T08:00:00Z'),account='12345';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=','base64');
 const config={enabled:true,url:'https://vision.example/v1/chat/completions',model:'vision-test',key:'test-key'};
@@ -40,9 +40,9 @@ test('image routing uses actual captions, confirms visual hints, preserves an ex
  const started=routeIntent(flow,'price',options),next=routeImage(flow,'',{state:started.plan.state,clock,account},'product');
  assert.equal(next.rule.id,'price');assert.equal(next.plan.invalid,true);assert.deepEqual(next.plan.fields,[]);
 });
-test('Cloud image captions are extracted unchanged',()=>{
- const p={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages:[{id:'i',from:'123456789',timestamp:String(clock/1000),type:'image',image:{id:'123',mime_type:'image/png',caption:'How much?'}}]}}]}]};
- const [m]=extract(p,account);assert.equal(m.text,'How much?');assert.equal(m.attachment.kind,'image');
+test('linked device image captions are extracted unchanged',()=>{
+ const m=require('../src/native.cjs').parse({key:{fromMe:false,id:'i',remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:clock/1000,message:{imageMessage:{mimetype:'image/png',caption:'How much?'}}},{});
+ assert.equal(m.text,'How much?');
 });
 test('default image reception does not download or call a model and captions use existing rules',async()=>{
  const calls=[];let downloads=0;

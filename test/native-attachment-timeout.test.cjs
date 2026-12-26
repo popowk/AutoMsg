@@ -37,9 +37,3 @@ test('recognition-specific media limit rejects a large stream and leaves manual 
  assert.equal(stream.destroyed,true);
  assert.equal((await readAttachment(Readable.from([large]),'image/png','photo',MAX)).data.length,large.length);
 });
-test('cloud download stops after metadata when media exceeds recognition limit',async()=>{
- const {download}=require('../src/inbound-media.cjs');let requests=0;
- const fetchImpl=async()=>{requests++;return Response.json({url:'https://lookaside.fbsbx.com/test',file_size:6*1024*1024,mime_type:'image/png'});};
- await assert.rejects(download({token:'test',version:'v25.0',phone:'12345'},{id:'1',mime:'image/png',name:'photo'},fetchImpl,5*1024*1024),/识别大小限制/);
- assert.equal(requests,1);
-});

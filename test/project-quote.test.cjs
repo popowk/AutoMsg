@@ -58,9 +58,9 @@ test('standard sales accepts a project brief but purchase exclusions and disable
 test('live queue records a sales project once and respects the subsequent handoff',async()=>{
  const calls=[],phone='123456789',clock=1800000000000;
  const local=rules.map(rule=>({...rule,completionMediaId:''}));
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:opts.account,token:'test'}),getRules:()=>local,fetchImpl:async(url,opt)=>{
-  calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};
- }});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:opts.account,nativeSend:async(to,text)=>{
+  calls.push(text);return {ok:true,id:'out'+calls.length};
+ }}),getRules:()=>local});
  const send=async id=>{
   s.enqueue([{id,from:phone,name:'Customer',text:brief,timestamp:clock}]);
   for(let i=0;i<60&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));

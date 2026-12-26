@@ -123,9 +123,9 @@ prepare_node() {
   tar -xJf "$work/node.tar.xz" --no-same-owner --strip-components=1 -C "$work/runtime"
 }
 select_release() {
-  jq -er '[.[] | select(.draft==false) | .tag_name as $t |
-    select($t|test("^v[0-9]+[.][0-9]+[.][0-9]+(-preview)?$")) |
-    ($t|ltrimstr("v")|rtrimstr("-preview")) as $v |
+  jq -er '[.[] | select(.draft==false and .prerelease==false) | .tag_name as $t |
+    select($t|test("^v[0-9]+[.][0-9]+[.][0-9]+$")) |
+    ($t|ltrimstr("v")) as $v |
     .assets[] | select(.name==("AutoMsg-Lite-"+$v+"-linux-arm64.tar.gz") and .state=="uploaded" and .size>0) |
     {v:$v,t:$t,sha:.digest,key:($v|split(".")|map(tonumber))}]
     | sort_by(.key) | last | if . == null then "none" else [.v,.t,(.sha // "missing")] | @tsv end' "$1"

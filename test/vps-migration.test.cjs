@@ -30,7 +30,7 @@ test('desktop to VPS keeps settings, grants, messages, media and unread while is
  const id=(await (await req('users',user,admin)).json()).users[1].id;
  const operator=await login(req,user.username,user.password);
  await req('session-days',{days:23},admin);
- await req('whatsapp',{kind:'cloud',phone:account,version:'v25.0',secret:'secret',token:'test-private-cloud-token',verifyToken:'test',enabled:false},admin);
+ const account=await require('./scan-fixture.cjs').createScan((r,v)=>req(r,v,admin),'test-private-label');
  await req('whatsapp',{kind:'native',label:'Pending scan',enabled:false},admin);
  await req('notification',{enabled:false,format:'json',url:'https://example.invalid/hook'},admin);
  await host.close();
@@ -59,7 +59,7 @@ test('desktop to VPS keeps settings, grants, messages, media and unread while is
  const response=await req('vps-migration',{current,password},admin);
  const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));
  const bytes=fs.readFileSync(result.file);
- assert.ok(!bytes.includes('test-private-cloud-token'));assert.ok(!bytes.includes('fixture message'));
+ assert.ok(!bytes.includes('test-private-label'));assert.ok(!bytes.includes('fixture message'));
  assert.equal(result.report.cache,1);assert.equal(result.report.held,1);
  assert.equal(result.report.media,1);assert.equal(result.report.outgoing,1);
  assert.equal(result.report.unread,1);assert.equal(result.report.messages,1);
@@ -71,17 +71,17 @@ test('desktop to VPS keeps settings, grants, messages, media and unread while is
  await assert.rejects(restore(bad,dest,password),/损坏/);
  assert.equal(fs.existsSync(dest),false);
  const stats=await restore(result.file,dest,password);
- assert.equal(stats.contacts,1);assert.equal(stats.users,2);assert.equal(stats.native,1);
+ assert.equal(stats.contacts,1);assert.equal(stats.users,2);assert.equal(stats.native,2);
  await assert.rejects(restore(result.file,dest,password),{code:'EEXIST'});
  const target=path.join(dest,'data'),keyFile=path.join(dest,'vault.key');
  assert.throws(()=>claim(target),/空目录/);
  const settings=fs.readFileSync(path.join(target,'settings.json'),'utf8');
- assert.ok(!settings.includes('test-private-cloud-token'));
+ assert.ok(!settings.includes('test-private-label'));
  const nextKey=fs.readFileSync(keyFile);assert.notDeepEqual(nextKey,key);
  const config=readConfig(JSON.parse(settings),keyVault(nextKey));
- assert.equal(config.accounts[0].token,'test-private-cloud-token');assert.equal(config.sessionDays,23);
+ assert.equal(config.accounts[0].label,'test-private-label');assert.equal(config.sessionDays,23);
  assert.equal(config.notification.url,'https://example.invalid/hook');
- assert.equal(config.lan.enabled,false);assert.equal(config.accounts[1].nativeRunning,false);
+ assert.equal(config.lan,undefined);assert.equal(config.accounts[1].nativeRunning,false);
  assert.throws(()=>activate(dest,'http://unsafe.test'),/HTTPS/);
  activate(dest,'https://chat.example.test');
  assert.throws(()=>activate(dest,'https://chat.example.test'),/待切换/);
@@ -153,7 +153,7 @@ test('empty VPS setup pins HTTPS origin, disables LAN and keeps browser sessions
  const opts={root:path.join(dest,'data'),keyFile:path.join(dest,'vault.key'),vps:true,port:0};
  host=await start(opts);
  const cookie=await login(api(host.url));
- assert.equal((await api(host.url)('lan-settings',{enabled:true},cookie)).status,403);
+ assert.equal((await api(host.url)('lan-settings',{enabled:true},cookie)).status,404);
  await host.close();host=await start(opts);
  assert.equal((await (await api(host.url)('auth',null,cookie)).json()).authenticated,true);
 });

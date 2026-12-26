@@ -312,7 +312,7 @@ test('link settings round-trip independently and invalid durations cannot extend
   const select=html.split('id="'+id+'"')[1].split('</select>')[0];
   assert.match(select,/value="10080" selected/);
   const values=[...select.matchAll(/option value="(\d+)"/g)].map(m=>Number(m[1]));
-  assert.deepEqual(values,[5,10,30,60,120,360,720,10080]);
+  assert.deepEqual(values,id==='notify-login-link-minutes'?[60,720,10080]:[5,10,30,60,120,360,720,10080]);
   for(const value of values)assert.equal(validateNotification({...base,loginLinkMinutes:value}).loginLinkMinutes,value);
  }
 });

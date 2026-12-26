@@ -18,7 +18,7 @@ function harness(){
   before(bar){this.bar=bar;},get text(){return [this.textContent,...this.children.map(child=>child.text)].join(' ');}
  });
  const root=node('div'),form={},input={value:' Hello \r\n\n My draft '},phone={value:' +123456789 '},ad={checked:false};
- const controls={'simulate-form':form,'simulation-input':input,'simulation-phone':phone,'simulation-ad':ad,'simulation-result':root};
+ const controls={'simulate-form':form,'simulation-input':input,'simulation-phone':phone,'simulation-ad':ad,'simulation-single':{},'simulation-ai':{},'simulation-result':root};
  const api=(name,data,query,scope)=>new Promise((resolve,reject)=>{
   assert.equal(name,'simulate');assert.equal(scope,'test');assert.equal(data.rules,rules);
   calls.push({data,reject,finish:()=>resolve({turns:simulate(data.rules,data.messages,data)})});
@@ -26,7 +26,7 @@ function harness(){
  const mount=new Function('document','$','api','rules',[
   "let revision=0;const action=fn=>fn,snapshot=()=>({account:'test',revision}),isCurrent=s=>s.revision===revision;",
   part('function element(','function labeled('),part('function entry(','function splitWords('),
-  part('const replyLanguages=','const modeNames='),part('function intentReason(',"$('preview-form').onsubmit="),
+  part('const replyLanguages=','const modeNames='),part('function intentReason(',"$('rule-audit').onclick="),
   part("$('simulate-form').onsubmit=",'let heartbeatTimer=null;'),
   'return ()=>{revision++;};'
  ].join('\n'));
