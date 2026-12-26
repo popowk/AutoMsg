@@ -2,7 +2,6 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const crypto = require('node:crypto');
 const {promisify} = require('node:util');
 const {compileRules,validateRules,mediaIds} = require('./rules.cjs');
@@ -12,10 +11,9 @@ const {validatePresentation}=require('./reception-presentation.cjs');
 const {specialDefaults}=require('./special-requests.cjs');
 const {publicDelay}=require('./reply-delay.cjs');
 const {MAX}=require('./media.cjs');
-const {simulate,previewIntent,auditRules}=require('./reception-tools.cjs');
+const {simulateConversation,previewIntent,auditRules}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
-const {createLan,interfaces,readInterfaces}=require('./lan.cjs');
 const {checkRelease}=require('./releases.cjs');
 const {proxyURL}=require('./proxy.cjs');
 const {publicProxy}=require('./network-proxy.cjs');
@@ -25,7 +23,6 @@ const {createNotificationLinks,validNotificationToken,shortLocator}=require('./n
 const {createLoginGuard}=require('./login-guard.cjs');
 const {migrate,createAccounts}=require('./accounts.cjs');
 const {migrateSalesConfig}=require('./sales-templates.js');
-const {publicSettings}=require('./whatsapp.cjs');
 const {validateNotification,publicNotificationSet,validateNotificationSet,sendNotification}=require('./notifications.cjs');
 const {validateSpeech,publicSpeech,testSpeech}=require('./speech.cjs');
 const {validateIntent,publicIntent,testIntent}=require('./cloud-intent.cjs');
@@ -44,9 +41,6 @@ const ruleVersions=new WeakMap();
 function ruleVersion(rules){
   if(!ruleVersions.has(rules))ruleVersions.set(rules,crypto.createHash('sha256').update(JSON.stringify(rules)).digest('hex'));
   return ruleVersions.get(rules);
-}
-function addresses(source=os.networkInterfaces) {
-  return ['127.0.0.1', ...Object.values(readInterfaces(source)).flat().filter(x => x && x.family === 'IPv4' && !x.internal).map(x => x.address)];
 }
 async function hashPassword(password,salt) { return (await scrypt(password,salt,64)).toString('hex'); }
 function writeAtomic(file,obj) {
@@ -84,15 +78,20 @@ function createRequestTracker(now=Date.now){
  }
  return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
 }
-function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,onDesktop=()=>{},defaultChannel='stable',bindHost='0.0.0.0',updateTarget='lite',readReleaseRows,networkInterfaces=os.networkInterfaces,lanPort=8765}) {
-  if(!['127.0.0.1','0.0.0.0'].includes(bindHost))throw Error('无效监听地址');
-  const reachableAddresses=()=>bindHost==='127.0.0.1'?['127.0.0.1']:addresses(networkInterfaces);
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,bindHost='127.0.0.1',updateTarget='lite',readReleaseRows}) {
+  if(bindHost!=='127.0.0.1')throw Error('仅允许本机反向代理');
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const cloudGuard=createCloudGuard({ledger:createCloudUsage(path.join(dataDir,'cloud-usage.json'))});
   const file = path.join(dataDir,'settings.json');
   const stored=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{password:null,rules:[]};
   const originalConfig=migrate(readConfig(stored,vault));
   let config=migrateSalesConfig(originalConfig);
+  // Old launchers can still pass a preview default. Pin both update checks and
+  // persisted settings to stable without changing the installed hot ABI.
+  if(config.updateChannel!=='stable'||Object.hasOwn(config,'lan')||['desktop','silent'].some(k=>Object.hasOwn(config.notification||{},k)||Object.hasOwn(config.notification?.secondary||{},k))){
+    config={...config,updateChannel:'stable'};delete config.lan;
+    for(const n of [config.notification,config.notification?.secondary])if(n){delete n.desktop;delete n.silent;}
+  }
   if(config.intentRecognition?.enabled&&!config.intentRecognition.priority)config={...config,intentRecognition:{...config.intentRecognition,priority:'ai'}};
   if (!Array.isArray(config.rules)) throw Error('配置损坏');
   const loginGuard=createLoginGuard();
@@ -121,14 +120,13 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
       if(!config.notificationTargetKey&&create)save({...config,notificationTargetKey:crypto.randomBytes(32).toString('hex')});
       return /^[a-f0-9]{64}$/.test(config.notificationTargetKey||'')?Buffer.from(config.notificationTargetKey,'hex'):null;
     },
-    getOrigin:()=>config.webOrigin||lan?.url()||(server.listening?'http://localhost:'+server.address().port:''),
+    getOrigin:()=>config.webOrigin||(server.listening?'http://localhost:'+server.address().port:''),
     activeAccount:id=>{const a=accounts.find(id);return !!a&&!a.archived;}
   });
-  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit,onInbound:(phone,count)=>{if(config.notification?.desktop){const a=accounts.find(phone);if(a&&!a.archived)onDesktop({label:a.label,count,silent:config.notification.silent!==false});}}});
+  const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit});
   const liveNotificationTarget=row=>{const a=row&&accounts.find(row.account);return !!a&&!a.archived&&!!accounts.service(row.account).contactRow(row.phone);};
   const manualRecovery=createManualRecovery(dataDir);
   const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
-  let lan;
   const handle=async (req,res) => {
     const isStream=req.method==='GET'&&/^\/api\/events(?:\?|$)/.test(req.url||'');
     const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');
@@ -143,32 +141,10 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
       const onHost=loopback(req.socket.localAddress)&&loopback(req.socket.remoteAddress);
       const local=onHost&&!['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip'].some(h=>req.headers[h]!==undefined);
-      const lanRequest=bindHost==='127.0.0.1'&&!loopback(req.socket.localAddress);
-      // Use the incoming Host, never an arbitrary forwarded URL. The LAN
-      // listener still requires an enabled, current adapter and private peer.
-      const proxy=(onHost||lanRequest)&&req.headers['x-forwarded-proto']==='https'?domainOrigin(req.headers.host):'';
-      if(lanRequest&&(!lan?.allows(req,!!proxy)||req.url.startsWith('/webhook/')))return json(res,403,{error:'局域网访问不可用'});
-      if(req.url==='/webhook/gateway'){
-        if(req.method!=='POST')return json(res,405,{error:'仅 POST'});
-        const raw=await rawBody(req);
-        if(!accounts.receiveGateway(raw,req.headers['x-webhook-hmac'],req.headers['x-webhook-hmac-algorithm']))return json(res,403,{error:'签名无效'});
-        return json(res,200,{ok:true});
-      }
-      // Public callback is deliberately separate from password-authenticated management.
-      if(req.url==='/webhook/whatsapp'||req.url.startsWith('/webhook/whatsapp?')){
-        if(!accounts.list().length)return json(res,404,{error:'未配置'});
-        const callback=new URL(req.url,'http://localhost');
-        if(req.method==='GET'&&callback.searchParams.get('hub.mode')==='subscribe'&&accounts.challenge(callback.searchParams.get('hub.verify_token'))){
-          res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});return res.end(callback.searchParams.get('hub.challenge')||'');
-        }
-        if(req.method!=='POST')return json(res,403,{error:'验证失败'});
-        const raw=await rawBody(req);
-        if(!accounts.receive(raw,req.headers['x-hub-signature-256']))return json(res,403,{error:'签名无效'});
-        return json(res,200,{ok:true});
-      }
+      const proxy=onHost&&req.headers['x-forwarded-proto']==='https'?domainOrigin(req.headers.host):'';
       const actualPort = req.socket.localPort;
       const host = req.headers.host || '';
-      const validHosts = (lanRequest?[req.socket.localAddress]:['localhost',...reachableAddresses()]).map(x=>x+':'+actualPort);
+      const validHosts=['localhost','127.0.0.1'].map(x=>x+':'+actualPort);
       // Pin an origin after a successful administrator login, never from a GET.
       if(proxy?config.webOrigin&&proxy!==config.webOrigin:!validHosts.includes(host))return json(res,403,{error:'无效访问地址'});
       const origin=proxy||'http://'+host;
@@ -323,24 +299,13 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         catch(e){return json(res,400,{error:e.code==='ENOSPC'?'本机磁盘空间不足':/^[一-龥]/.test(e.message)?e.message:'无法生成迁移包，请检查本机磁盘空间和目录权限'});}
         finally{portableBusy=false;}
       }
-      if(route==='/api/lan-settings'&&bindHost==='127.0.0.1'){
-        if(vps)return method==='GET'?json(res,200,{enabled:false,editable:false,state:'VPS 仅允许本机反向代理',port:8765}):deny();
-        if(method==='GET'){const value=lan.status();return json(res,200,local?{...value,editable:true}:{enabled:value.enabled,state:value.state,url:value.url,port:value.port,editable:false,interfaces:[]});}
-        if(method==='POST'){
-          if(!local)return json(res,403,{error:'请在本机管理页修改局域网设置'});
-          const {enabled,name,address}=await body(req);
-          if(typeof enabled!=='boolean'||(enabled&&!interfaces(networkInterfaces).some(x=>x.name===name&&x.address===address)))return json(res,400,{error:'请选择当前可用的局域网网卡'});
-          save({...config,lan:enabled?{enabled,name,address}:{enabled:false}});
-          await lan.reconcile();return json(res,200,{...lan.status(),editable:true});
-        }
-      }
       if(accountId&&!account)return json(res,404,{error:'账号不存在'});
       const currentRules=account?.rules||config.rules,presentation=accountId?account?.presentation||null:config.presentation||null;
       const service=()=>accounts.service(accountId),ok=value=>json(res,200,value),q=key=>url.searchParams.get(key);
-      const accountSettings=()=>({...publicSettings(account),replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account?.kind||'cloud',port:account?.gateway?.port||3000,session:account?.gateway?.session||'default',autoReconnect:account?.gateway?.autoReconnect===true,archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
+      const accountSettings=()=>({phone:account?.phone||'',enabled:!!account?.enabled,configured:account?.kind==='native',replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account&&account.kind!=='native'?'history':'native',archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
       if(route.startsWith('/api/')){
         if(method==='GET'){
-          if(endpoint==='overview-view')return ok({summary:accounts.overview(scopedPhones),stats:account?service().stats(allowed):{},intentDistribution:account?service().intentDistribution(q('intentPeriod')||'all',allowed):null,dashboard:account?{trend:service().dashboardTrend(allowed),unread:service().unreadCount(allowed).messages}:null});
+          if(endpoint==='overview-view')return ok({summary:accounts.overview(scopedPhones),stats:account?service().stats(allowed):{},intentDistribution:account?service().intentDistribution(q('intentPeriod')||'all',allowed):null,dashboard:account?{trend:service().dashboardTrend(allowed),unread:service().unreadCount(allowed).messages,pending:service().pendingCount(allowed)}:null});
           if(!admin&&endpoint==='account-view')return ok({rules:[],media:account?service().media.list():[],quick:account?service().utilities.quick():[]});
           if(endpoint==='account-view')return ok({rules:currentRules,rulesVersion:ruleVersion(currentRules),whatsapp:accountSettings(),media:account?service().media.list():[],quick:account?service().utilities.quick():[],proxies:accounts.proxyList(),backups:account?service().backups.list():[]});
           const contacts=(lookahead=false)=>service().search(q('q'),q('stage')||'',q('level')||'',q('page')||1,q('unread')==='1',q('category')||'',lookahead,q('pending')==='1',q('sort')||'',q('scope')||'',allowed);
@@ -373,18 +338,23 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         }
       }
       if(method==='GET'&&route==='/api/events')return events.subscribe(req,res,sid,accountId,admin&&url.searchParams.get('overview')==='1',user.id);
-      if(method==='GET'&&route==='/api/update-settings')return ok({channel:config.updateChannel||defaultChannel,secureStorage:!!vault?.available(),proxy:config.updateProxy||'',automatic:autoUpdate()});
-      if(method==='POST'&&route==='/api/update-settings'){const {channel,proxy,automatic}=await body(req);if(automatic!==undefined&&typeof automatic!=='boolean')return json(res,400,{error:'无效自动更新设置'});if(!['stable','preview'].includes(channel))return json(res,400,{error:'无效更新渠道'});const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);save({...config,updateChannel:channel,updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});}
+      if(method==='GET'&&route==='/api/update-settings')return ok({channel:'stable',secureStorage:!!vault?.available(),proxy:config.updateProxy||'',automatic:autoUpdate()});
+      if(method==='POST'&&route==='/api/update-settings'){
+        const {channel,proxy,automatic}=await body(req);
+        if(automatic!==undefined&&typeof automatic!=='boolean')return json(res,400,{error:'无效自动更新设置'});
+        if(channel!==undefined&&channel!=='stable')return json(res,400,{error:'仅支持正式版'});
+        const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);
+        save({...config,updateChannel:'stable',updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});
+      }
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
-      if(method==='POST'&&route==='/api/update-check'){const channel=config.updateChannel||defaultChannel;void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}
-      if(method==='GET' && route==='/api/status') return ok({version,addresses:[...reachableAddresses().map(x=>'http://'+x+':'+server.address().port),...(lan?.url()?[lan.url()]:[])],update:getUpdate(),whatsapp:accounts.list().length?'configured':'not_connected'});
+      if(method==='POST'&&route==='/api/update-check'){const channel='stable';void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}
+      if(method==='GET' && route==='/api/status') return ok({version,addresses:['http://127.0.0.1:'+server.address().port],update:getUpdate(),whatsapp:accounts.list().some(a=>a.configured&&!a.archived)?'configured':'not_connected'});
       if(method==='GET'&&route==='/api/system-diagnostics'){
         const memory=process.memoryUsage(),cpu=process.cpuUsage();let freeDiskBytes=null;
         try{const stat=fs.statfsSync(dataDir);const bytes=stat.bavail*stat.bsize;if(Number.isSafeInteger(bytes)&&bytes>=0)freeDiskBytes=bytes;}catch{}
-        return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:config.updateChannel||defaultChannel,proxyConfigured:!!config.updateProxy,checkedAt:Date.now(),runtime:{uptimeSeconds:Math.floor(process.uptime()),rssBytes:memory.rss,heapUsedBytes:memory.heapUsed,heapTotalBytes:memory.heapTotal,externalBytes:memory.external,cpuSeconds:Math.round((cpu.user+cpu.system)/1e4)/100,freeDiskBytes,draining},reception:accounts.runtimeHealth(),cloud:{speech:cloudGuard.summary('speech',config.speech),translation:cloudGuard.summary('translation',config.translation),intent:cloudGuard.summary('intent',config.intentRecognition)}});
+        return ok({version,platform:process.platform,arch:process.arch,node:process.versions.node,port:actualPort,secureStorage:!!vault?.available(),nativeAvailable:!!nativeLoader,accountCount:accounts.list().length,update:getUpdate(),channel:'stable',proxyConfigured:!!config.updateProxy,checkedAt:Date.now(),runtime:{uptimeSeconds:Math.floor(process.uptime()),rssBytes:memory.rss,heapUsedBytes:memory.heapUsed,heapTotalBytes:memory.heapTotal,externalBytes:memory.external,cpuSeconds:Math.round((cpu.user+cpu.system)/1e4)/100,freeDiskBytes,draining},reception:accounts.runtimeHealth(),cloud:{speech:cloudGuard.summary('speech',config.speech),translation:cloudGuard.summary('translation',config.translation),intent:cloudGuard.summary('intent',config.intentRecognition)}});
       }
       if(method==='GET'&&route==='/api/overview')return ok(accounts.overview());
-      if(method==='GET'&&route==='/api/followup-overview')return ok(accounts.followupOverview());
       if(method==='GET'&&route==='/api/accounts')return ok({accounts:admin?accounts.list():accounts.list().filter(a=>!a.archived&&scopedPhones(a.phone).length).map(({phone,label,kind})=>({phone,label,kind}))});
       if(method==='GET'&&route==='/api/whatsapp')return ok(accountSettings());
       if(method==='POST'&&route==='/api/whatsapp'){
@@ -510,21 +480,15 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
         const input=await body(req),previous=config.notification||{};
         const notification=input.clearSecondary===true?validateNotificationSet({...previous,format:previous.format||'dingtalk',secondary:{clear:true,enabled:false,format:previous.secondary?.format||'dingtalk'}},previous):validateNotificationSet(input,previous);save({...config,notification});notificationLinks.clear();return ok({ok:true});
       }
-      if(method==='GET'&&route==='/api/gateway-monitor')return ok(['native','gateway'].includes(account?.kind)?accounts.gatewayMonitor(accountId):{state:'unknown'});
-      if(method==='GET'&&route==='/api/gateway-compose'){
-        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
-        return ok(accounts.gatewayCompose(accountId));
-      }
+      if(method==='GET'&&route==='/api/gateway-monitor')return ok(accounts.gatewayMonitor(accountId));
       if(method==='POST'&&route==='/api/gateway-action'){
-        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
+        if(account?.kind!=='native')return json(res,400,{error:'请先保存扫码账号'});
         const {command}=await body(req);
-        // WAHA in Docker reaches the host via host.docker.internal (Docker Desktop).
-        const callback='http://host.docker.internal:'+actualPort+'/webhook/gateway';
-        if(!['create','start','restart','stop','logout'].includes(command))return json(res,400,{error:'操作无效'});
-        return ok(await accounts.gatewayAction(accountId,command,callback));
+        if(!['start','restart','stop','logout'].includes(command))return json(res,400,{error:'操作无效'});
+        return ok(await accounts.gatewayAction(accountId,command));
       }
       if(method==='GET'&&route==='/api/gateway-qr'){
-        if(!['native','gateway'].includes(account?.kind))return json(res,400,{error:'请先保存扫码账号'});
+        if(account?.kind!=='native'||account.archived)return json(res,400,{error:'请先保存并启用扫码账号'});
         try{const bytes=await accounts.gatewayQR(accountId);res.writeHead(200,{'Content-Type':'image/png','Content-Length':bytes.length});return res.end(bytes);}catch{return json(res,404,{error:'二维码暂不可用'});}
       }
       if(method==='GET'&&route==='/api/proxies')return ok({items:accounts.proxyList()});
@@ -552,7 +516,11 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
       }
       if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
       if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard,presentation}));}
-      if(method==='POST'&&route==='/api/simulate'){const {rules,messages,advertisement,phone}=await body(req);return ok({turns:simulate(rules??currentRules,messages,{advertisement:advertisement===true,phone:phone??'',presentation})});}
+      if(method==='POST'&&route==='/api/simulate'){
+        const {rules,messages,advertisement,phone,compareAI}=await body(req);
+        if(!currentAdmin())return deny();
+        return ok(await simulateConversation(rules??currentRules,messages,config.intentRecognition,{advertisement:advertisement===true,phone:phone??'',compareAI:compareAI===true,presentation,cloudGuard}));
+      }
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});
         try{const result=await service().customerAvatar(q('phone')||'');res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.data.length,'Cache-Control':'private, no-store'});return res.end(result.data);}catch{return json(res,404,{error:'头像不可用'});}
@@ -665,17 +633,15 @@ function createServer({dataDir,port=8765,vps=false,version='dev',getUpdate=()=>(
     } finally {done();}
   };
   const server=http.createServer(handle);
-  if(bindHost==='127.0.0.1'&&!vps)lan=createLan({handler:handle,getConfig:()=>config.password?config.lan:null,source:networkInterfaces,port:lanPort});
   server.requestTimeout=30000;
   const cleanup=()=>{if(!draining&&requests.active()===0)accounts.cleanup();};
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{notificationLinks.sweep();void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
-  const lanTimer=lan?setInterval(()=>{void lan.reconcile().catch(()=>{});},5000):null;lanTimer?.unref();
-  server.on('close',()=>{access.close();notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);clearInterval(lanTimer);lan?.close();events.close();accounts.close();});
+  server.on('close',()=>{access.close();notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
   function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
-  return {server,health,overview:accounts.overview,stopEvents:()=>{lan?.close();events.close();},getChannel:()=>config.updateChannel||defaultChannel,getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
+  return {server,health,overview:accounts.overview,stopEvents:()=>{events.close();},getChannel:()=>'stable',getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
-    server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();void lan?.reconcile().catch(()=>{});resolve(server.address().port);});
+    server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
   })};
 }
-module.exports={createServer,addresses,createRequestTracker,hashPassword};
+module.exports={createServer,createRequestTracker,hashPassword};

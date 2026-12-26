@@ -10,7 +10,7 @@ export fixture
 cp "$1" "$fixture/package"
 version=$(tar -xOzf "$fixture/package" ./package.json | jq -er .version)
 sha=$(sha256sum "$fixture/package" | cut -d' ' -f1)
-printf '[{"tag_name":"v%s-preview","draft":false,"assets":[{"name":"AutoMsg-Lite-%s-linux-arm64.tar.gz","digest":"sha256:%s","state":"uploaded","size":1}]}]' "$version" "$version" "$sha" > "$fixture/releases"
+printf '[{"tag_name":"v%s","draft":false,"prerelease":false,"assets":[{"name":"AutoMsg-Lite-%s-linux-arm64.tar.gz","digest":"sha256:%s","state":"uploaded","size":1}]}]' "$version" "$version" "$sha" > "$fixture/releases"
 # Substitute only the unpublished release URLs. Use real Node acquisition, systemd and data directories.
 sed '$d' install.sh > "$fixture/install"
 cat >> "$fixture/install" <<'CHECK'

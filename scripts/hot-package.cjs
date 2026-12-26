@@ -19,7 +19,7 @@ const trust={abi,target};
 if(mode==='prepare'){
  fs.writeFileSync('src/lite-hot-abi.json',JSON.stringify(trust));console.log('Hot-update compatibility embedded: '+target);
 }else if(mode==='bundle'){
- const channel=process.argv[3];if(!['stable','preview'].includes(channel))throw Error('Invalid channel');
+ const channel=process.argv[3];if(channel!=='stable')throw Error('Invalid channel');
  const files=fs.readdirSync('src').filter(allowed).sort().map(name=>({name,data:fs.readFileSync(path.join('src',name)).toString('base64')}));
  const bytes=Buffer.from(JSON.stringify({format:2,...trust,version:pkg.version,channel,files}));
  if(bytes.length>MAX)throw Error('Hot package too large');verify(bytes,trust,digest(bytes));

@@ -1,10 +1,11 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
 const {createServer}=require('../src/server.cjs');const {matchIntent,validateRules}=require('../src/rules.cjs');
+const {createScan}=require('./scan-fixture.cjs');
 const rules=[{id:'one',intent:'产品',keywords:['camera'],priority:1,mode:'contains',reply:'Hello',enabled:true},{id:'two',intent:'询价',keywords:['price'],priority:10,mode:'contains',reply:'Quantity?',enabled:true}];
 test('rules use priority, case normalization and no AI',()=>{assert.equal(matchIntent('CAMERA PRICE',rules).id,'two');assert.equal(matchIntent('other',rules),null);assert.equal(validateRules(rules).length,2);assert.throws(()=>validateRules([rules[0],rules[0]]));});
 test('setup, password-only access, origin protection and persisted rules',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-'));const service=createServer({dataDir:dir,port:0});const port=await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-'));const service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0});const port=await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  const base='http://127.0.0.1:'+port;
  const post=(route,value,cookie='',origin=base)=>fetch(base+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie},body:JSON.stringify(value)});
  assert.equal((await fetch(base+'/api/status')).status,401);
@@ -29,7 +30,7 @@ test('setup, password-only access, origin protection and persisted rules',async 
 });
 
 test('shared account routes preserve unauthenticated, unselected and selected behavior',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-routes-')),service=createServer({dataDir:dir,port:0});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-routes-')),service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0});
  const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';
  const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
@@ -37,8 +38,7 @@ test('shared account routes preserve unauthenticated, unselected and selected be
  await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
  for(const [route,value] of Object.entries({backups:{items:[]},stats:{},customers:{contacts:[]},unread:{messages:0,customers:0},quick:{items:[]},'log-settings':{days:7},diagnostics:{rows:[],tasks:[]},'export-customers':{customers:[],limit:10000},media:{items:[]},inbox:{contacts:[],messages:[],counts:[]}}))assert.deepEqual(await (await request(route)).json(),value,route);
  for(const route of ['read','profile','quick','log-settings','log-clear','backup-delete','backup-restore','backup'])assert.equal((await request(route,{})).status,400,route);
- const created=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});
- assert.equal(created.status,200);const q='?account=12345';
+ const q='?account='+await createScan(request);
  assert.equal((await request('log-settings'+q,{days:14})).status,200);assert.deepEqual(await (await request('log-settings'+q)).json(),{days:14});
  assert.equal((await request('quick'+q,{items:[{id:'q1',title:'Test',body:'Hello'}]})).status,200);
  assert.equal((await (await request('quick'+q)).json()).items[0].body,'Hello');
@@ -48,13 +48,13 @@ test('shared account routes preserve unauthenticated, unselected and selected be
 });
 
 test('account bootstrap preserves existing read contracts without exposing credentials',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-bootstrap-')),service=createServer({dataDir:dir,port:0});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-bootstrap-')),service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0});
  const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  assert.equal((await request('account-view')).status,401);
  await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
- const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'private-token',secret:'private-secret',verifyToken:'private-verify',enabled:false});assert.equal(create.status,200);
- for(const scope of ['', '?account=12345']){
+ const id=await createScan(request);
+ for(const scope of ['', '?account='+id]){
   const response=await request('account-view'+scope);assert.equal(response.status,200);const view=await response.json();
   for(const [route,key] of [['rules','rules'],['media','media'],['quick','quick'],['proxies','proxies'],['backups','backups'],['whatsapp','whatsapp']]){
    const value=await(await request(route+scope)).json();assert.deepEqual(view[key],route==='whatsapp'?value:route==='rules'?value.rules:value.items);
@@ -65,18 +65,18 @@ test('account bootstrap preserves existing read contracts without exposing crede
 });
 
 test('combined overview requires authentication and preserves existing read contracts',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-overview-')),service=createServer({dataDir:dir,port:0});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-overview-')),service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0});
  const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  assert.equal((await request('overview-view')).status,401);await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
- const create=await request('whatsapp',{kind:'cloud',phone:'12345',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false});assert.equal(create.status,200);
- for(const scope of ['', '?account=12345']){const r=await request('overview-view'+scope);assert.equal(r.status,200);const data=await r.json();assert.deepEqual(data.summary,await(await request('overview'+scope)).json());assert.deepEqual(data.stats,await(await request('stats'+scope)).json());}
- const scoped=await(await request('overview-view?account=12345')).json();
+ const id=await createScan(request);
+ for(const scope of ['', '?account='+id]){const r=await request('overview-view'+scope);assert.equal(r.status,200);const data=await r.json();assert.deepEqual(data.summary,await(await request('overview'+scope)).json());assert.deepEqual(data.stats,await(await request('stats'+scope)).json());}
+ const scoped=await(await request('overview-view?account='+id)).json();assert.equal(scoped.dashboard.pending,0);
  assert.deepEqual(scoped.intentDistribution,{purchase:0,distributor:0,oem:0,support:0});assert.equal('reception' in scoped,false);
 });
 
 test('combined recognition configuration validates atomically and never exposes keys',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-recognition-')),service=createServer({dataDir:dir,port:0});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-recognition-')),service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0});
  const base='http://127.0.0.1:'+await service.listen();t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';
  const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
@@ -100,7 +100,7 @@ test('notification API persists separate TTLs and rejects invalid edits atomical
  let service;
  t.after(async()=>{if(service?.server.listening)await new Promise(resolve=>service.server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});});
  for(const first of [true,false]){
-  service=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+  service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0,bindHost:'127.0.0.1'});
   const base='http://127.0.0.1:'+await service.listen();
   let cookie='';
   const post=(path,value)=>fetch(base+'/api/'+path,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(value)});
@@ -121,7 +121,7 @@ test('notification API persists separate TTLs and rejects invalid edits atomical
 
 test('rules-state and optimistic writes distinguish the latest active account rules from a stale browser draft',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-rules-sync-'));
- const service=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+ const service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0,bindHost:'127.0.0.1'});
  const base='http://127.0.0.1:'+await service.listen();
  t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';
@@ -129,8 +129,7 @@ test('rules-state and optimistic writes distinguish the latest active account ru
  assert.equal((await request('rules-state')).status,401);
  await request('setup',{password:'pw'});
  cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
- for(const phone of ['12345','67890'])assert.equal((await request('whatsapp',{kind:'cloud',phone,version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
- const scope='?account=12345',other='?account=67890';
+ const scope='?account='+await createScan(request),other='?account='+await createScan(request,'Other');
  const before=await (await request('rules-state'+scope)).json(),otherBefore=await (await request('rules-state'+other)).json();
  assert.match(before.version,/^[a-f0-9]{64}$/);
  assert.equal((await (await request('account-view'+scope)).json()).rulesVersion,before.version);
@@ -154,15 +153,14 @@ test('expired notification links require normal login and then resolve the exact
  const close=async()=>{if(srv?.server.listening)await new Promise(resolve=>srv.server.close(resolve));};
  t.after(async()=>{await close();fs.rmSync(dir,{recursive:true,force:true});});
  const boot=async()=>{
-  srv=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+  srv=createServer({nativeLoader:async()=>{},dataDir:dir,port:0,bindHost:'127.0.0.1'});
   const base='http://localhost:'+await srv.listen();
   return (route,value,cookie='',origin=base)=>fetch(base+'/api/'+route,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie},body:JSON.stringify(value)});
  };
  let post=await boot();
  await post('setup',{password:'original'});
  let sid=(await post('login',{password:'original'})).headers.get('set-cookie').split(';')[0];
- const account='12345',phone='123456789';
- assert.equal((await post('whatsapp',{kind:'cloud',phone:account,version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false},sid)).status,200);
+ const account=await createScan((r,v)=>post(r,v,sid)),phone='123456789';
  await close();
  const file=path.join(dir,'settings.json'),config=JSON.parse(fs.readFileSync(file,'utf8')),key=Buffer.alloc(32,23);
  config.notificationTargetKey=key.toString('hex');fs.writeFileSync(file,JSON.stringify(config));
@@ -190,15 +188,14 @@ test('expired notification links require normal login and then resolve the exact
 
 test('reception presentation settings are versioned, account-specific and used by both simulation paths',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-reception-copy-'));
- const service=createServer({dataDir:dir,port:0,bindHost:'127.0.0.1'});
+ const service=createServer({nativeLoader:async()=>{},dataDir:dir,port:0,bindHost:'127.0.0.1'});
  const base='http://127.0.0.1:'+await service.listen();
  t.after(async()=>{await new Promise(r=>service.server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
  let cookie='';
  const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  assert.equal((await request('reception-presentation')).status,401);
  await request('setup',{password:'pw'});cookie=(await request('login',{password:'pw'})).headers.get('set-cookie').split(';')[0];
- for(const phone of ['12345','67890'])assert.equal((await request('whatsapp',{kind:'cloud',phone,version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
- const a='?account=12345',b='?account=67890';
+ const a='?account='+await createScan(request),b='?account='+await createScan(request,'Other');
  assert.equal((await request('rules'+a,{rules})).status,200);
  const initial=await (await request('reception-presentation'+a)).json();
  const settings={order:['one','two'],locales:{en:{welcome:'Welcome from account A.',email:'Business email reply'}}};
@@ -209,8 +206,11 @@ test('reception presentation settings are versioned, account-specific and used b
  const simple=await (await request('simulate'+a,{messages:['Hello','Email']})).json();
  assert.match(simple.turns[0].reply,/Welcome from account A\./);
  assert.equal(simple.turns[1].reply,'Business email reply');
+ const combined=await (await request('simulate'+a,{messages:['Hello','Email'],compareAI:true})).json();
+ assert.deepEqual(combined.turns,simple.turns);
+ assert.deepEqual(combined.comparison.local,simple.turns[0]);
  const smart=await (await request('intent-preview'+a,{message:'Email'})).json();
  assert.equal(smart.turn.reply,'Business email reply');assert.equal(smart.semanticState,'local');
- assert.equal((await request('whatsapp'+a,{kind:'cloud',phone:'12345',label:'Renamed',version:'v25.0',token:'test',secret:'secret',verifyToken:'verify',enabled:false})).status,200);
+ assert.equal((await request('whatsapp'+a,{kind:'native',label:'Renamed',enabled:false})).status,200);
  assert.deepEqual((await (await request('reception-presentation'+a)).json()).settings,settings);
 });

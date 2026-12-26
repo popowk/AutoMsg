@@ -1,15 +1,9 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
-const {verifySignature,extract,createReception}=require('../src/whatsapp.cjs');
-test('validates raw Meta signature and extracts only configured number',()=>{
- const raw=Buffer.from('{}'),sig='sha256='+crypto.createHmac('sha256','secret').update(raw).digest('hex');
- assert.equal(verifySignature(raw,sig,'secret'),true);assert.equal(verifySignature(Buffer.from('x'),sig,'secret'),false);
- const payload={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'12345'},contacts:[{wa_id:'123456789',profile:{name:'Customer'}}],messages:[{id:'m1',from:'123456789',timestamp:'1800000000',type:'text',text:{body:'Price'}}]}}]}]};
- assert.equal(extract(payload,'12345')[0].name,'Customer');assert.equal(extract(payload,'99999').length,0);
-});
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createReception}=require('../src/whatsapp.cjs');
 test('deduplication, reply cooldown and manual pause',async()=>{
  const clock=1800000000000,calls=[];
- const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'};}}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}]});
  const msg={id:'m1',from:'123456789',name:'Customer',text:'Price?',timestamp:clock};
  service.enqueue([msg,msg]);await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
  service.enqueue([{...msg,id:'m2'}]);await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
@@ -23,7 +17,7 @@ test('equal-timestamp messages preserve receipt order and welcome the first arri
   {id:'welcome',intent:'welcome',priority:1,mode:'welcome',keywords:[],reply:'Welcome'},
   {id:'fallback',intent:'fallback',priority:1,mode:'fallback',keywords:[],reply:'Follow-up'}
  ];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  try{
   const msg={from:phone,name:'Customer',text:'Hi',timestamp:clock};
   s.enqueue([{...msg,id:'z-first'},{...msg,id:'a-second'}]);
@@ -74,7 +68,7 @@ test('pending opt-out filter matches JavaScript trim semantics',()=>{
 
 test('first-contact burst prioritizes an explicit follow-up while retaining separate message rows',async()=>{
  const clock=Date.now(),calls=[],rules=[{id:'p',intent:'询价',mode:'contains',keywords:['price'],priority:1,reply:'Quantity?'}];
- const service=createReception({file:':memory:',now:()=>clock,burstDelayMs:30,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const service=createReception({file:':memory:',now:()=>clock,burstDelayMs:30,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  const msg={from:'123456789',name:'Customer',timestamp:clock};
  try{
   service.enqueue([{...msg,id:'a',text:'Hello'}]);
@@ -92,7 +86,7 @@ test('first-contact burst prioritizes an explicit follow-up while retaining sepa
 
 test('history sync is idempotent and never triggers old automatic replies or webhook notifications',async()=>{
  const clock=1800000000000,phone='123456789',calls=[];let inbound=0;
- const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],onInbound:n=>inbound+=n,fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async()=>{calls.push(1);return {ok:true,id:'out'};}}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],onInbound:n=>inbound+=n});
  try{const msg={id:'old',from:phone,name:'Customer',text:'Price?',timestamp:clock-1000,history:true};service.enqueue([msg,msg]);await new Promise(r=>setImmediate(r));assert.equal(service.conversation(phone).inbound.length,1);assert.equal(service.conversation(phone).inbound[0].state,'history');assert.equal(service.conversation(phone).inbound[0].unread,0);assert.equal(calls.length,0);assert.equal(inbound,0);
  service.enqueue([{...msg,id:'new',history:false,timestamp:clock}]);for(let i=0;i<20&&!service.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);assert.equal(inbound,1);
  }finally{service.close();}
@@ -100,7 +94,7 @@ test('history sync is idempotent and never triggers old automatic replies or web
 
 test('external live messages pause reception, history does not, and remote echo is deduplicated',async()=>{
  const clock=1800000000000,phone='123456789',calls=[];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}],fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'auto-id'}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async()=>{calls.push(1);return {ok:true,id:'auto-id'};}}),getRules:()=>[{id:'r',intent:'price',priority:1,mode:'contains',keywords:['price'],reply:'Quantity?'}]});
  const msg={from:phone,name:'Customer',text:'Price?',timestamp:clock};
  try{s.enqueue([{...msg,id:'in'}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
  s.enqueue([{...msg,id:'auto-id',outgoing:true},{...msg,id:'old-device',outgoing:true,history:true}]);assert.equal(s.contactRow(phone).paused,0);assert.equal(s.conversation(phone).outgoing.length,1);
@@ -138,7 +132,7 @@ test('offline desktop read survives restart and forwards only the matching inbou
 test('recent recovered human reply interrupts an existing flow but never overrides later explicit resume',async()=>{
  let clock=1800000000000;const phone='123456789',calls=[];
  const rule={id:'r',intent:'Purchase',priority:1,mode:'contains',keywords:['buy'],reply:'Hello',steps:[{field:'Product',question:'Which product?',type:'text'},{field:'Quantity',question:'How many?',type:'number'}],completion:'Thank you',handoff:true};
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[rule],fetchImpl:async()=>{calls.push(1);return {ok:true,json:async()=>({messages:[{id:'auto-'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async()=>{calls.push(1);return {ok:true,id:'auto-'+calls.length};}}),getRules:()=>[rule]});
  const tick=async()=>{for(let i=0;i<30&&!s.idle();i++)await new Promise(r=>setImmediate(r));};
  const msg={from:phone,name:'Customer',text:'buy',timestamp:clock};
  try{s.enqueue([{...msg,id:'in'}]);await tick();assert.equal(calls.length,1);assert.equal(s.contactRow(phone).paused,0);
@@ -276,7 +270,7 @@ test('cloud intent never overrides local purchases or manual takeover and safely
 
 test('a paused support follow-up keeps handoff and records a localized draft without sending',async()=>{
  const clock=1800000000000,phone='123456789',calls=[];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>[{id:'support',intent:'Support',priority:1,mode:'contains',keywords:['warranty'],reply:'Please contact technical support.'}],fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'};}}),getRules:()=>[{id:'support',intent:'Support',priority:1,mode:'contains',keywords:['warranty'],reply:'Please contact technical support.'}]});
  try{
   const send=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<20&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());};
   await send('m1','Need help with warranty');assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.intent,'Support');
@@ -304,7 +298,7 @@ test('a paused support follow-up keeps handoff and records a localized draft wit
 test('a configured Support follow-up sends once even under manual takeover without releasing it',async()=>{
  let clock=1800000000000;const phone='123456789',calls=[];
  const rules=[{id:'support',intent:'Support',priority:1,mode:'contains',receptionMode:'quick',handoff:true,keywords:['warranty'],reply:'Please contact technical support.',locales:{bn:{supportFollowupReply:'বাংলা সহায়তা বার্তা'}}}];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  try{
   const send=async(id,text)=>{clock+=1000;s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<30&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());return s.conversation(phone).inbound.find(m=>m.id===id);};
   await send('m1','Need help with warranty');
@@ -324,7 +318,7 @@ test('a configured Support follow-up sends once even under manual takeover witho
 test('next-day password complaint sends the time-zone follow-up once without releasing handoff',async()=>{
  let clock=1800000000000;const phone='123456789',calls=[];
  const rules=[{id:'support',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',handoff:true,keywords:['password'],reply:'Technical support number'}];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,version:'v25.0',phone:'12345',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body).text.body);return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  const send=async(id,text)=>{s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<60&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());return s.conversation(phone).inbound.find(m=>m.id===id);};
  try{
   await send('first','Hello, I have forgotten my recorder password. Can you help?');

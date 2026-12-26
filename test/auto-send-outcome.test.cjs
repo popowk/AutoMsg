@@ -13,7 +13,11 @@ test('chat shows only confirmed automatic messages and distinguishes wait, dupli
  assert.match(result({state:'uncertain'}),/结果未知/);
  assert.match(result({state:'unmatched',decision_trace:'{"kind":"ad_wait"}'}),/等待客户/);
  assert.equal(result({state:'sent',auto_delay_ms:null,auto_queue_ms:null}),'');
- assert.equal(result({state:'sent',auto_delay_ms:1000,auto_queue_ms:1200}),'计划延迟 1 秒 · 本地排队 1.2 秒');
+ const timed={state:'sent',auto_delay_ms:1000,auto_queue_ms:1200};
+ assert.equal(result(timed),'');
+ const details=new Function('element',code+';return chatDeliveryDetail;')((tag,text)=>({tag,text,append(...nodes){this.nodes=nodes;}}));
+ assert.equal(details({}),null);assert.equal(details(timed).tag,'details');
+ assert.equal(details(timed).nodes[0].text,'消息详情');assert.equal(details(timed).nodes[1].text,'计划延迟 1 秒 · 本地排队 1.2 秒');
  assert.match(script,/if\(showConfirmedAutoReply\(m\)\)items.push/);
 });
 test('delayed auto-reply stores requested wait and observed queue time independently of confirmation',async()=>{

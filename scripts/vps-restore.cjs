@@ -117,7 +117,7 @@ async function restore(file,destination,password){
   fs.mkdirSync(root,{mode:0o700});
   const {config,report}=await extract(file,password,root,keyVault(key));
   const result=verify(root,config,report,keyVault(key));
-  config.lan={enabled:false};
+  delete config.lan;
   for(const account of config.accounts)if(account.kind==='native')account.nativeRunning=false;
   fs.writeFileSync(path.join(destination,'vault.key'),key,privateFile);
   fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify(writeConfig(config,keyVault(key))),privateFile);
@@ -151,7 +151,7 @@ async function init(destination,origin,password){
  try{
   fs.mkdirSync(root,{mode:0o700});
   fs.writeFileSync(path.join(destination,'vault.key'),key,privateFile);
-  const config={password:{salt,hash},rules:[],accounts:[],lan:{enabled:false},webOrigin:origin};
+  const config={password:{salt,hash},rules:[],accounts:[],webOrigin:origin};
   fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify(writeConfig(config,keyVault(key))),privateFile);
   fs.writeFileSync(path.join(root,marker),'AutoMsg Lite\n',privateFile);
  }catch(e){fs.rmSync(destination,{recursive:true,force:true});throw e;}

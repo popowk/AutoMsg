@@ -94,7 +94,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
    data=structuredClone(compactRows());
   }else data=readConversation(phone,false,limit);
   if(!data)return null;
-  data.manualWindowRequired=getSettings()?.kind!=='native';
+  data.manualWindowRequired=false;
   const {customer,inbound,outgoing}=data;
   // Drafts are generated at read time: older paused messages can use the
   // current wording without rewriting history or sending anything.
@@ -171,6 +171,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  // after a write, a different search, or an uncommitted transaction.
  function unreadCount(allowed){
   return allowed?statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1 AND phone IN (SELECT value FROM json_each(?))').get(JSON.stringify(allowed)):allUnread();
+ }
+ const pendingSql='SELECT COUNT(*) AS n FROM contacts c WHERE '+pendingManual;
+ const allPending=cachedQuery(db,()=>statement(db,pendingSql).get().n);
+ function pendingCount(allowed){
+  return allowed?statement(db,pendingSql+' AND c.phone IN (SELECT value FROM json_each(?))').get(JSON.stringify(allowed)).n:allPending();
  }
  let searchKey='',searchRows=null;
  function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope='',allowed=null){
@@ -294,19 +299,11 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
   if(prior){const storedText=prior.media_id?(prior.body.includes('\n')?prior.body.slice(prior.body.indexOf('\n')+1):''):prior.body;if(prior.phone!==phone||prior.media_id!==mediaId||storedText!==text)throw Error('请求 ID 重复');return prior;}
   const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
-  if(!c||(!s?.token&&!['gateway','native'].includes(s?.kind)))throw Error('客户或账号不存在');
+  if(!c||s?.kind!=='native')throw Error('客户或账号不存在');
   if(c.opted_out||pendingStop(db,phone))throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');if(s.kind==='native'&&s.nativeReady&&!s.nativeReady())throw Error('扫码账号未连接');
   if(!c.paused&&takeover!==true)throw Error('请先人工接管');
-  // The 24-hour customer service window is a Business Platform rule.
-  // A linked-device account may manually follow up with an existing customer.
-  // Keep the API/gateway guard and all opt-out, archive and in-flight checks.
-  if(s.kind!=='native'){
-   const last=statement(db,"SELECT MAX(received) AS last FROM messages WHERE phone=? AND (body<>'' OR attachment<>'') AND "+notCall).get(phone).last;
-   if(!last||last>now()+60000||now()-last>=86400000)throw Error('超过 24 小时服务窗口');
-  }
   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
-  if(phone.startsWith('lid:')&&!['gateway','native'].includes(s.kind))throw Error('无效客户地址');
   const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   transaction(db,()=>{
@@ -326,6 +323,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,conversationOriginal,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,active:()=>active};
+ return {conversation,conversationOriginal,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,pendingCount,active:()=>active};
 }
 module.exports={periods,createWorkbench};

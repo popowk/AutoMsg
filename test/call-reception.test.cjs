@@ -2,7 +2,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{EventEmitter}=require('node:events');
 const {callRecord,callAsset}=require('../src/call-events.cjs');
 const {createNative}=require('../src/native.cjs');
-const {extract}=require('../src/gateway.cjs');
 const {createReception}=require('../src/whatsapp.cjs');
 const {payload}=require('../src/notifications.cjs');
 const {compileRules}=require('../src/rules.cjs'),{routeMedia,routeIntent,callReply}=require('../src/intent-menu.cjs');
@@ -14,8 +13,6 @@ test('call adapters distinguish voice and video, deduplicate IDs, reject group a
  assert.equal(callRecord({...offer,from:'123456789@lid',chatId:'123456789@lid'},'s.whatsapp.net',clock).id,voice.id);
  assert.equal(callRecord({...offer,id:'b',isVideo:true},'s.whatsapp.net',clock).attachment.kind,'video_call');
  for(const o of [{...offer,isGroup:true},{...offer,chatId:'123@g.us'},{...offer,fromMe:true},{...offer,offline:true},{...offer,date:new Date(clock-301000)}])assert.equal(callRecord(o,'s.whatsapp.net',clock),null);
- const event={event:'call.received',session:'sales',payload:{id:'a',from:phone+'@c.us',timestamp:Math.floor(clock/1000),isVideo:true,isGroup:false}};
- assert.equal(extract(event,'sales')[0].attachment.kind,'video_call');assert.deepEqual(extract(event,'other'),[]);assert.deepEqual(extract({...event,event:'call.accepted'},'sales'),[]);
  assert.equal(payload({...voice,phone:voice.from,body:'',received:clock},'json').message_type,'voice_call');
  assert.match(payload({...voice,phone:voice.from,body:'',received:clock},'dingtalk').text.content,/语音来电/);
 });
@@ -73,13 +70,10 @@ test('video captions enter normal rules and uncaptioned videos request text with
  }finally{s.close();}
 });
 
-test('Cloud video caption is retained for intent matching and notification text',()=>{
- const {extract:cloudExtract}=require('../src/whatsapp.cjs');
- const p={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:account},messages:[{id:'video',from:phone,timestamp:String(clock/1000),type:'video',video:{id:'123',mime_type:'video/mp4',caption:'Need a price'}}]}}]}]};
- const [m]=cloudExtract(p,account);assert.equal(m.text,'Need a price');assert.equal(m.attachment.kind,'video');
- assert.equal(payload({...m,phone:m.from,body:m.text,received:clock},'json').message,'Need a price');
+test('linked device keeps video captions for intent matching and notification text',()=>{
+ const m=require('../src/native.cjs').parse({key:{fromMe:false,id:'video',remoteJid:phone+'@s.whatsapp.net'},messageTimestamp:clock/1000,message:{videoMessage:{mimetype:'video/mp4',caption:'Need a price'}}},{});
+ assert.equal(m.text,'Need a price');assert.equal(payload({...m,phone:m.from,body:m.text,received:clock},'json').message,'Need a price');
 });
-
 test('attachment-only video captions reach local rules and notifications before any media download',async()=>{
  const sent=[],notifications=[],rules=[{id:'p',intent:'Price',priority:1,mode:'contains',keywords:['price'],reply:'Which model?'}];
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeDownload:async()=>{throw Error('unexpected media download');},nativeSend:async(to,text)=>{sent.push({to,text});return {ok:true,id:'out'+sent.length};}}),getRules:()=>rules,getNotification:()=>({enabled:true,url:'https://notify.example/hook',format:'json'}),fetchImpl:async(url,opt)=>{notifications.push(JSON.parse(opt.body));return {ok:true};}});

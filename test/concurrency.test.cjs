@@ -3,10 +3,10 @@ const test=require('node:test'),assert=require('node:assert/strict'),{createRece
 const tick=()=>new Promise(r=>setImmediate(r)),clock=1800000000000;
 function setup(){
  const calls=[],waiting=new Map(),rules=['a','b'].map(word=>({id:word,intent:word,mode:'exact',keywords:[word],priority:1,reply:'reply '+word}));
- const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{
-  const payload=JSON.parse(opt.body),key=payload.to+':'+payload.text.body;calls.push(key);
-  return new Promise(resolve=>waiting.set(key,()=>{waiting.delete(key);resolve({ok:true,json:async()=>({messages:[{id:'out-'+key}]})});}));
- }});
+ const service=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:'12345',nativeSend:async(to,text)=>{
+  const key=to+':'+text;calls.push(key);
+  return new Promise(resolve=>waiting.set(key,()=>{waiting.delete(key);resolve({ok:true,id:'out-'+key});}));
+ }}),getRules:()=>rules});
  const message=(id,phone,text)=>({id,from:phone,name:'Customer',text,timestamp:clock});
  return {service,calls,waiting,message,release:key=>waiting.get(key)?.()};
 }

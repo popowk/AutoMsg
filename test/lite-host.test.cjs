@@ -46,8 +46,8 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
  const parts=installed.split('.').map(Number),next=parts.slice(0,2).concat(parts[2]+1).join('.'),broken=parts.slice(0,2).concat(parts[2]+2).join('.');
  const src=path.join(__dirname,'../src');let offered=next,host,resolveRestart;
  const restarted=new Promise(r=>{resolveRestart=r;});
- function pack(v){return Buffer.from(JSON.stringify({format:2,...trust,version:v,channel:'preview',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:(v===broken&&name==='server.cjs'?Buffer.from('throw Error("broken runtime")'):fs.readFileSync(path.join(src,name))).toString('base64')}))}));}
- const fetchImpl=async url=>{const data=pack(offered);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+offered+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:data.length,digest:digest(data)}]}])):new Response(data);};
+ function pack(v){return Buffer.from(JSON.stringify({format:2,...trust,version:v,channel:'stable',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:(v===broken&&name==='server.cjs'?Buffer.from('throw Error("broken runtime")'):fs.readFileSync(path.join(src,name))).toString('base64')}))}));}
+ const fetchImpl=async url=>{const data=pack(offered);return url.includes('api.github.com')?new Response(JSON.stringify([{tag_name:'v'+offered,prerelease:false,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:data.length,digest:digest(data)}]}])):new Response(data);};
  try{
   host=await start({root,key,port:0,trust,fetchImpl,onRestart:resolveRestart});
   assert.equal(host.version,installed);
@@ -69,7 +69,7 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   await host.close();host=null;offered=broken;
   const hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl});
-  assert.equal((await hot.check(next,'preview')).state,'staged');assert.equal(hot.approvePending(broken,'preview'),true);
+  assert.equal((await hot.check(next,'stable')).state,'staged');assert.equal(hot.approvePending(broken,'stable'),true);
   host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
   assert.match((await host.check()).state,/最新版/);
@@ -86,12 +86,13 @@ test('automatic update policy defaults on, preserves authenticated browser work 
   let login=await req('/api/login',{password:'test-pass'}),cookie=login.headers.get('set-cookie').split(';')[0];
   assert.equal(host.service.canAutoRestart(),false);
   const settings=await fetch(host.url+'/api/update-settings',{headers:{Cookie:cookie}}).then(r=>r.json());assert.equal(settings.automatic,true);
-  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:false},cookie)).status,200);
+  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:false},cookie)).status,400);
+  assert.equal((await req('/api/update-settings',{automatic:false},cookie)).status,200);
   assert.equal(host.service.autoUpdate(),false);
   await req('/api/logout',{},cookie);assert.equal(host.service.canAutoRestart(),false);
   login=await req('/api/login',{password:'test-pass'});cookie=login.headers.get('set-cookie').split(';')[0];
-  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:true},cookie)).status,200);
-  assert.equal((await req('/api/update-settings',{channel:'preview',automatic:'true'},cookie)).status,400);
+  assert.equal((await req('/api/update-settings',{channel:'stable',automatic:true},cookie)).status,200);
+  assert.equal((await req('/api/update-settings',{channel:'stable',automatic:'true'},cookie)).status,400);
   assert.equal(host.service.canAutoRestart(),false);
   await req('/api/logout',{},cookie);
   await new Promise(r=>setTimeout(r,1600));assert.equal(host.service.canAutoRestart(),true);
@@ -130,13 +131,13 @@ test('trial startup verifies the engine and rolls back if it cannot load',async(
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-lazy-trial-')),key=crypto.randomBytes(32);
  const trust={abi:'lazy-test',target:'lite'},installed=require('../package.json').version;
  const parts=installed.split('.').map(Number),next=parts.slice(0,2).concat(parts[2]+1).join('.'),src=path.join(__dirname,'../src');
- const bytes=Buffer.from(JSON.stringify({format:2,...trust,version:next,channel:'preview',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(src,name)).toString('base64')}))}));
- const fetchImpl=async url=>url.includes('api.github.com')?Response.json([{tag_name:'v'+next+'-preview',prerelease:true,assets:[{name:'AutoMsg-Lite-'+next+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]):new Response(bytes);
+ const bytes=Buffer.from(JSON.stringify({format:2,...trust,version:next,channel:'stable',files:fs.readdirSync(src).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(src,name)).toString('base64')}))}));
+ const fetchImpl=async url=>url.includes('api.github.com')?Response.json([{tag_name:'v'+next,prerelease:false,assets:[{name:'AutoMsg-Lite-'+next+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]):new Response(bytes);
  let host,loads=0;
  try{
   host=await start({root,key,port:0,trust,fetchImpl});await host.close();host=null;
   const hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true});
-  assert.equal((await hot.check(installed,'preview')).state,'staged');assert.equal(hot.approvePending(next,'preview'),true);
+  assert.equal((await hot.check(installed,'stable')).state,'staged');assert.equal(hot.approvePending(next,'stable'),true);
   host=await start({root,key,port:0,trust,fetchImpl,loadNative:async()=>{loads++;throw Error('engine unavailable');}});
   assert.equal(loads,1);assert.equal(host.version,installed);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
@@ -164,8 +165,8 @@ test('full-package ABI migration discards legacy staged code, preserves encrypte
  const installed=require('../package.json').version,parts=installed.split('.').map(Number),v=n=>parts.slice(0,2).concat(parts[2]+n).join('.');
  const oldTrust={abi:'previous-host',target:'lite'},newTrust={abi:'current-host',target:'lite'},source=path.join(__dirname,'../src');
  let host,offered=v(1),abi=oldTrust.abi,downloads=0;
- const pack=()=>Buffer.from(JSON.stringify({format:2,target:'lite',abi,version:offered,channel:'preview',files:fs.readdirSync(source).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(source,name)).toString('base64')}))}));
- const fetchImpl=async url=>{const bytes=pack();if(url.includes('api.github.com'))return Response.json([{tag_name:'v'+offered+'-preview',prerelease:true,draft:false,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]);downloads++;return new Response(bytes);};
+ const pack=()=>Buffer.from(JSON.stringify({format:2,target:'lite',abi,version:offered,channel:'stable',files:fs.readdirSync(source).filter(allowed).map(name=>({name,data:fs.readFileSync(path.join(source,name)).toString('base64')}))}));
+ const fetchImpl=async url=>{const bytes=pack();if(url.includes('api.github.com'))return Response.json([{tag_name:'v'+offered,prerelease:false,draft:false,assets:[{name:'AutoMsg-Lite-'+offered+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}]);downloads++;return new Response(bytes);};
  try{
   host=await start({root,key,port:0,trust:oldTrust,fetchImpl});
   const req=(route,data)=>fetch(host.url+route,{method:'POST',headers:{Origin:host.url,'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -174,7 +175,7 @@ test('full-package ABI migration discards legacy staged code, preserves encrypte
   await host.close();host=null;
   const config=fs.readFileSync(path.join(root,'settings.json'));
   const hotRoot=path.join(root,'hot-runtime'),legacy=createHot({root:hotRoot,trust:oldTrust,installed,fetchImpl,manual:true});
-  assert.equal(legacy.approvePending(v(1),'preview'),true);
+  assert.equal(legacy.approvePending(v(1),'stable'),true);
   assert.equal(fs.existsSync(path.join(hotRoot,v(1)+'.bundle')),true);
   // The complete installer has changed the ABI; even approved legacy code
   // must not run on the replacement host.
@@ -187,7 +188,7 @@ test('full-package ABI migration discards legacy staged code, preserves encrypte
   const next=await host.check();assert.equal(next.version,v(2));assert.equal(next.canApply,true);
   await host.close();host=null;
   const hot=createHot({root:hotRoot,trust:newTrust,installed,fetchImpl,manual:true});
-  assert.equal(hot.approvePending(v(2),'preview'),true);
+  assert.equal(hot.approvePending(v(2),'stable'),true);
   host=await start({root,key,port:0,trust:newTrust,fetchImpl});
   assert.equal(host.version,v(2));assert.equal((await req('/api/login',{password:'migration-test-pass'})).status,200);
   assert.equal(downloads,3);

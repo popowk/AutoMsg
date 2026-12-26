@@ -19,7 +19,7 @@ test('opt-in stays opted in after restart; pending messages recover without repl
  const {DatabaseSync}=require('node:sqlite');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-recovery-')),file=path.join(root,'db.sqlite'),phone='123456789',clock=1800000000000;
  let calls=0;
- const make=()=>createReception({file,now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[{id:'r',intent:'hi',mode:'contains',keywords:['hi'],priority:1,reply:'hello'}],fetchImpl:async()=>{calls++;return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const make=()=>createReception({file,now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async()=>{calls++;return {ok:true,id:'out'};}}),getRules:()=>[{id:'r',intent:'hi',mode:'contains',keywords:['hi'],priority:1,reply:'hello'}]});
  let s=make();
  try{
   s.enqueue([{id:'stop',from:phone,name:'A',text:'STOP',timestamp:clock-10}]);s.enqueue([{id:'start',from:phone,name:'A',text:'START',timestamp:clock-10}]);

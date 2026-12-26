@@ -57,9 +57,8 @@ function check(db){
  if(db.prepare('PRAGMA quick_check(1)').get().quick_check!=='ok')throw Error('数据库完整性检查失败');
 }
 function totals(root,config){
- const result={accounts:config.accounts.length,users:1+(config.users||[]).length,assignments:0,contacts:0,messages:0,outgoing:0,unread:0,media:0,cache:0,bytes:0,native:0,gateway:0};
+ const result={accounts:config.accounts.length,users:1+(config.users||[]).length,assignments:0,contacts:0,messages:0,outgoing:0,unread:0,media:0,cache:0,bytes:0,native:0};
  result.native=config.accounts.filter(a=>a.kind==='native').length;
- result.gateway=config.accounts.filter(a=>a.kind==='gateway').length;
  result.vless=config.accounts.filter(a=>a.networkProxy?.startsWith('vless://')).length;
  for(const name of [...accountFiles(config),...shared]){
   const file=path.join(root,name),st=regular(file);

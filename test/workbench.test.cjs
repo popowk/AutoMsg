@@ -9,7 +9,7 @@ test('branch forward or end; reject backward',()=>{
 });
 test('manual reply requires pause and deduplicates; stats and customer search',async()=>{
  const clock=1800000000000,calls=[],phone='123456789',id='0123456789abcdef';
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async(url,opt)=>{calls.push(opt);return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'};}}),getRules:()=>[]});
  s.enqueue([{id:'m1',from:phone,name:'Customer',text:'Hi',timestamp:clock}]);
  await assert.rejects(s.manualReply(phone,'Hello',id),/人工接管/);s.pause(phone,true);
  assert.equal((await s.manualReply(phone,'Hello',id)).state,'sent');assert.equal((await s.manualReply(phone,'Hello',id)).state,'sent');assert.equal(calls.length,1);
@@ -110,7 +110,7 @@ test('compact conversation cache avoids repeat SQL reads and invalidates after w
 
 test('direct manual send takes over atomically and duplicate recovery never pauses a resumed customer',async()=>{
  const clock=1800000000000,phone='123456789',calls=[],id='1234567890abcdef',rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['buy'],priority:1,reply:'Which model?'}];
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  try{
   s.enqueue([{id:'m1',from:phone,name:'Customer',text:'hello',timestamp:clock}]);
   for(let i=0;i<40&&!s.idle();i++)await new Promise(r=>setImmediate(r));
@@ -186,9 +186,9 @@ test('manual statistics include deduplicated linked-device sends and their origi
  }finally{s.close();}
 });
 
-test('linked-device manual follow-up allows old conversations but retains opt-out and API service windows',async()=>{
+test('linked-device manual follow-up allows old conversations but retains opt-out',async()=>{
  let clock=1800000000000,kind='native',calls=0;
- const phone='123456789',s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind,enabled:false,phone:'12345',version:'v25.0',token:'test',nativeReady:()=>true,nativeSend:async()=>({ok:true,id:'native-'+(++calls)})}),getRules:()=>[],fetchImpl:async()=>{throw Error('unexpected API send');}});
+ const phone='123456789',s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({kind,enabled:false,phone:'12345',nativeReady:()=>true,nativeSend:async()=>({ok:true,id:'native-'+(++calls)})}),getRules:()=>[]});
  try{
   s.enqueue([{id:'old-in',from:phone,name:'Customer',text:'Hello',timestamp:clock}]);
   for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));
@@ -197,11 +197,7 @@ test('linked-device manual follow-up allows old conversations but retains opt-ou
   const first=await s.manualReply(phone,'Following up','0123456789abcdef','',true);assert.equal(first.state,'sent');assert.equal(calls,1);
   const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
   const second=await s.manualReply(phone,'', '0123456789abcde1',doc.id,true);assert.equal(second.state,'sent');assert.equal(calls,2);
-  for(const apiKind of ['cloud','gateway']){
-   kind=apiKind;assert.equal(s.conversation(phone).manualWindowRequired,true);
-   await assert.rejects(s.manualReply(phone,'Follow up','0123456789abcde2','',true),/24 小时/);
-  }
-  kind='native';s.enqueue([{id:'stop-in',from:phone,name:'Customer',text:'STOP',timestamp:clock}]);
+  s.enqueue([{id:'stop-in',from:phone,name:'Customer',text:'STOP',timestamp:clock}]);
   for(let i=0;i<80&&!s.idle();i++)await new Promise(r=>setImmediate(r));
   await assert.rejects(s.manualReply(phone,'Follow up','0123456789abcde3','',true),/已退订/);
   assert.equal(calls,2);
@@ -293,7 +289,7 @@ test('timeline cursor pages more than one thousand mixed records without gaps or
 test('first quick sales burst combines compatible details once and preserves original messages',async()=>{
  const clock=1800000000000,phone='123456789',calls=[];
  const rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['buy','price'],priority:1,reply:'Sales will contact you',receptionMode:'quick',handoff:true}];
- const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:10,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,fetchImpl:async(url,opt)=>{calls.push(JSON.parse(opt.body));return {ok:true,json:async()=>({messages:[{id:'out'+calls.length}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,burstDelayMs:10,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  try{
   s.enqueue([{id:'first-quick',from:phone,name:'Customer',text:'I want to buy',timestamp:clock},{id:'detail-quick',from:phone,name:'Customer',text:'50 PoE cameras',timestamp:clock}]);
   for(let i=0;i<100;i++){if(s.conversation(phone).inbound.every(m=>m.state!=='pending'&&m.state!=='sending'))break;await new Promise(r=>setTimeout(r,5));}
@@ -309,7 +305,7 @@ test('human takeover during AI classification suppresses automatic delivery and 
  const clock=1800000000000,phone='123456789',calls=[],cfg={enabled:true,key:'test',priority:'ai'};
  const rules=[{id:'r',intent:'Purchase',mode:'contains',keywords:['price'],priority:1,reply:'Sales',receptionMode:'quick',handoff:true}];
  let release,entered;const first=new Promise(resolve=>{entered=resolve;});
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>rules,getIntentRecognition:()=>cfg,intentFetchImpl:async()=>{entered();return new Promise(resolve=>{release=resolve;});},fetchImpl:async()=>{calls.push('sent');return {ok:true,json:async()=>({messages:[{id:'out'}]})};}});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async()=>{calls.push('sent');return {ok:true,id:'out'};}}),getRules:()=>rules,getIntentRecognition:()=>cfg,intentFetchImpl:async()=>{entered();return new Promise(resolve=>{release=resolve;});}});
  try{
   s.enqueue([{id:'ai-race',from:phone,name:'Customer',text:'What is the price for this arrangement?',timestamp:clock}]);
   await first;s.pause(phone,true);s.classifyCustomer(phone,'OEM/ODM');
@@ -322,7 +318,7 @@ test('human takeover during AI classification suppresses automatic delivery and 
 
 test('manual work is separate from unread; confirmed manual reply clears it and new inbound reopens it',async()=>{
  let clock=1800000000000;const phone='123456789';
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'manual-out'}]})})});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',kind:'native',nativeSend:async()=>({ok:true,id:'manual-out'})}),getRules:()=>[]});
  try{
   s.enqueue([{id:'ad-in',from:phone,name:'Customer',text:'Need cameras',timestamp:clock,referral:{type:'ad'}}]);s.pause(phone,true);
   s.markRead(phone,['ad-in']);assert.equal(s.search('', '', '',1,true).length,0);
@@ -377,7 +373,7 @@ test('reception statistics count confirmed same-period manual replies and distin
 
 test('oldest pending and lead-priority sorts distinguish live requests from historical imports and confirmed replies',async()=>{
  let clock=1800000000000;
- const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',version:'v25.0',token:'test'}),getRules:()=>[],fetchImpl:async()=>({ok:true,json:async()=>({messages:[{id:'reply'}]})})});
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:false,phone:'12345',kind:'native',nativeSend:async()=>({ok:true,id:'reply'})}),getRules:()=>[]});
  const add=(id,from,history=false)=>s.enqueue([{id,from,name:from,text:'inquiry',timestamp:clock,history}]);
  const search=sort=>s.search('','','',1,false,'',false,false,sort);
  try{

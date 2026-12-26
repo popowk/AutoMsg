@@ -35,19 +35,20 @@ test('conversation original endpoint needs login and explicit account; reads do 
  const {createServer}=require('../src/server.cjs');
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-conversation-copy-'));
- const host=createServer({dataDir:dir,bindHost:'127.0.0.1',port:0});
+ const host=createServer({nativeLoader:async()=>{},dataDir:dir,bindHost:'127.0.0.1',port:0});
  const base='http://127.0.0.1:'+await host.listen();
  let cookie='';
  const request=(route,data)=>fetch(base+'/api/'+route,{headers:{Cookie:cookie,...(data===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  try{
-  const endpoint='conversation-original?phone=789&account=12345';
+  let endpoint='conversation-original?phone=789&account=12345';
   assert.equal((await request(endpoint)).status,401);
   assert.equal((await request('setup',{password:'fixture'})).status,200);
   cookie=(await request('login',{password:'fixture'})).headers.get('set-cookie').split(';')[0];
-  for(const phone of ['12345','67890'])assert.equal((await request('whatsapp',{kind:'cloud',phone,version:'v25.0',token:'fixture',secret:'fixture',verifyToken:'fixture',enabled:false})).status,200);
-  for(const [account,message] of [['12345','Selected original'],['67890','Different account']]){
+  const {createScan}=require('./scan-fixture.cjs'),first=await createScan(request),second=await createScan(request,'Other');
+  endpoint='conversation-original?phone=789&account='+first;
+  for(const [account,message] of [[first,'Selected original'],[second,'Different account']]){
    assert.equal((await request('conversation-original?phone=789&account='+account)).status,404);
-   const file=fs.readdirSync(dir).find(f=>f==='messages-'+account+'.sqlite')||(account==='12345'?'messages.sqlite':'');
+   const file='messages-'+account+'.sqlite';
    const db=new DatabaseSync(path.join(dir,file));
    try{
     db.prepare("INSERT INTO contacts(phone,name,updated) VALUES('789','Test customer',1000)").run();
@@ -58,8 +59,8 @@ test('conversation original endpoint needs login and explicit account; reads do 
   assert.equal(response.status,200);
   assert.equal(response.headers.get('cache-control'),'no-store');
   assert.deepEqual(await response.json(),{count:1,text:'客户：Selected original'});
-  assert.deepEqual(await(await request('conversation-original?phone=789&account=67890')).json(),{count:1,text:'客户：Different account'});
+  assert.deepEqual(await(await request('conversation-original?phone=789&account='+second)).json(),{count:1,text:'客户：Different account'});
   assert.equal((await request('conversation-original?phone=789')).status,404);
-  assert.equal((await(await request('unread?account=12345')).json()).messages,1);
+  assert.equal((await(await request('unread?account='+first)).json()).messages,1);
  }finally{await new Promise(resolve=>host.server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 });

@@ -23,14 +23,16 @@ test('intent rules use selected editor and local draft simulation',()=>{
  assert.match(html,/id="rule-save-state"/);
  assert.match(js,/let selectedRuleId=/);
  assert.match(js,/const i=rules.findIndex\(r=>r.id===selectedRuleId\)/);
- assert.match(js,/api\('simulate',\{rules,messages:\[\$\('message'\).value\]\}\)/);
+ assert.match(js,/api\('simulate',\{rules,messages,advertisement,phone,compareAI/);
+ assert.match(html,/接待模拟器/);
+ assert.doesNotMatch(html,/id="(?:preview-form|lan-form|wa-kind|update-channel|password-form|gateway-compose)"|WAHA|Cloud API/);
  assert.match(css,/\.rules-workspace\{display:grid/);
  assert.match(css,/max-width:900px/);
 });
 
 test('all-page simplification retains reachable actions and responsive layout',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
- for(const id of ['conversation-takeover','media-search','media-count','gateway-controls','check-account','proxy-panel','backup-panel','apply-update','lan-form','rule-list','save','login'])assert.ok(html.includes('id="'+id+'"'),id);
+ for(const id of ['conversation-takeover','media-search','media-count','gateway-controls','check-account','proxy-panel','backup-panel','apply-update','backup-center','rule-list','save','login'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(js,/api\('rule-delete',\{id:r.id,version:rulesVersion\}/);
  assert.match(js,/function renderMediaList\(\)/);
  assert.match(js,/takeover.onclick=action/);
@@ -72,10 +74,10 @@ test('workflow steps can collapse and draft protection covers account changes an
 
 test('configuration workspaces mark unsaved settings and guard refresh and duplicate saves',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
- for(const id of ['account-save-state','lan-save-state','notify-save-state','update-save-state'])assert.ok(html.includes('id="'+id+'"'),id);
+ for(const id of ['account-save-state','notify-save-state','update-save-state'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(js,/const configDrafts=new Set\(\)/);
  assert.match(js,/function hasAccountUnsavedWork\(\)/);
- assert.match(js,/if\(configDrafts.has\('lan'\)&&!force\)return/);
+ assert.match(js,/if\(configDrafts.has\('update'\)\)return/);
  assert.match(js,/if\(form.inert\)return/);
  assert.match(js,/function connectionState\(s\)/);
  assert.match(css,/\.form-state\.is-dirty/);
@@ -225,7 +227,7 @@ test('inbox keeps recent messages accessible on narrow screens and independent p
 test('compact inbox exposes reset, page counts and jump-to-latest while keeping reply controls reachable',()=>{
  const html=read('index.html'),js=read('ui.js'),css=read('ui.css');
  for(const id of ['customer-page-count','recent-page-count','clear-customer-filters','jump-latest-chat','reply-composer'])assert.ok(html.includes('id="'+id+'"'),id);
- assert.ok(js.includes('function updateChatJump(history)'));assert.ok(js.includes("history.scrollTop=history.scrollHeight;updateChatJump(history)"));assert.ok(js.includes("clearTimeout(searchTimer);$('customer-search').value=''"));
+ assert.ok(js.includes('function updateChatJump(history)'));assert.ok(js.includes("history.scrollTop=history.scrollHeight;updateChatJump(history)"));assert.ok(js.includes("clearTimeout(searchTimer);resetCustomerFilters()"));
  assert.match(css,/\.recent-content\{display:grid;min-width:0/);assert.match(css,/\.chat-scroll-wrap\{flex:1;min-height:90px/);assert.match(css,/#reply-composer\{flex:none/);
 });
 
@@ -358,8 +360,8 @@ test('overview exposes intent periods, accessible counts and selectable trend da
 test('maintenance groups update, logs and diagnostics while retaining all controls',()=>{
  const html=read('index.html'),css=read('ui.css');
  const view=html.slice(html.indexOf('data-settings-page="maintenance"'),html.indexOf('</section><section data-panel=',html.indexOf('data-settings-page="maintenance"')));
- assert.equal((view.match(/<section class="settings-card/g)||[]).length,2);
- for(const id of ['installed-version','check-update','apply-update','update-channel','update-proxy','update-automatic','save-update-channel','refresh-logs','system-diagnostics','log-days','save-log-days','clear-logs','runtime-health-refresh','runtime-health','notification-failures','intent-corrections','task-diagnostics'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.equal((view.match(/<section class="settings-card/g)||[]).length,3);
+ for(const id of ['installed-version','check-update','apply-update','migration-import','vps-migration','update-proxy','update-automatic','save-update-settings','refresh-logs','system-diagnostics','log-days','save-log-days','clear-logs','runtime-health-refresh','runtime-health','notification-failures','intent-corrections','task-diagnostics'])assert.equal((view.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
  assert.match(view,/<summary>运行健康<\/summary>/);
  assert.match(view,/<summary>更多记录<\/summary>/);
  assert.match(view,/不含客户原文或密钥/);

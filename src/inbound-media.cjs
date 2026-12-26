@@ -60,22 +60,4 @@ async function readNativeAttachment(open,mime,name,timeoutMs=45000,maxBytes=MAX)
  try{return await Promise.race([operation,deadline]);}
  finally{clearTimeout(timer);}
 }
-function metadata(m){
- if(!kinds.has(m.type)||!/^\d{1,40}$/.test(String(m[m.type]?.id||'')))return null;
- const a=m[m.type];return {id:String(a.id),kind:m.type,mime:String(a.mime_type||'').slice(0,100),name:String(a.filename||m.type).slice(0,120),caption:String(a.caption||'').slice(0,4096)};
-}
-async function download(settings,asset,fetchImpl=globalThis.fetch,maxBytes=MAX){
- const limit=mediaLimit(maxBytes);
- if(!settings?.token||!asset||!/^\d{1,40}$/.test(asset.id))throw Error('附件不存在');
- const headers={Authorization:'Bearer '+settings.token};
- const info=await fetchImpl('https://graph.facebook.com/'+settings.version+'/'+asset.id+'?phone_number_id='+settings.phone,{headers,redirect:'error',signal:AbortSignal.timeout(10000)});
- if(!info.ok){await discardBody(info);throw Error('附件已失效或无法读取');}
- const meta=await info.json(),url=new URL(meta.url);
- if(url.protocol!=='https:'||url.hostname!=='lookaside.fbsbx.com'||url.username||url.password||url.port)throw Error('附件地址无效');
- if(Number(meta.file_size)>limit)throw Error(limit===MAX?'附件超过本程序 16 MB 下载限制':'附件超过识别大小限制');
- const response=await fetchImpl(url.href,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
- if(!response.ok||!response.body){await discardBody(response);throw Error('附件下载失败');}
- if(Number(response.headers.get('content-length'))>limit){await discardBody(response);throw Error('附件过大');}
- return readAttachment(response.body,meta.mime_type||asset.mime,asset.name,limit);
-}
-module.exports={MAX,mediaLimit,metadata,download,readAttachment,readNativeAttachment,discardBody,captionText,mediaKind,unwrapMessage};
+module.exports={MAX,mediaLimit,readAttachment,readNativeAttachment,discardBody,captionText,mediaKind,unwrapMessage};
