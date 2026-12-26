@@ -442,3 +442,34 @@ test('mobile inbox toggles filters without resetting selection and hides redunda
  assert.ok(css.includes('#inbox-workspace .single-page'));
  assert.ok(js.includes('page===1&&$(\'next-page\').disabled'));
 });
+
+test('workspace navigation keeps a single menu through collapse, mobile selection and desktop resize',()=>{
+ const js=read('ui.js');
+ const code=js.slice(js.indexOf('function setupWorkspaceNavigation(){'),js.indexOf('function applyTheme(value){'));
+ const classes=new Set(),store=new Map(),nodes={},narrow={matches:false,addEventListener(_,fn){this.sync=fn;}};
+ const body={classList:{contains:c=>classes.has(c),remove:c=>classes.delete(c),toggle(c,set){if(set)classes.add(c);else classes.delete(c);}}};
+ function control(id){
+  return nodes[id]={addEventListener(k,fn){this[k]=fn;},setAttribute(k,v){this[k]=v;},append(n){n.parentElement=this;},prepend(n){n.parentElement=this;}};
+ }
+ const dashboard=control('dashboard'),nav=control('nav'),drawer=control('nav-drawer'),toggle=control('nav-toggle');
+ control('nav-close');control('profile-menu');
+ dashboard.prepend(nav);
+ nav.querySelectorAll=()=>[];nav.querySelector=()=>null;
+ drawer.showModal=()=>{drawer.open=true;};
+ const events={};
+ drawer.addEventListener=(k,fn)=>{events[k]=fn;};
+ drawer.close=()=>{drawer.open=false;events.close();};
+ const window={matchMedia:()=>narrow,scrollTo(){}},document={body,addEventListener(){}};
+ const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+ new Function('$','document','window','localStorage',code)(id=>nodes[id],document,window,storage);
+ toggle.onclick();
+ assert.equal(toggle['aria-expanded'],'false');assert.ok(classes.has('compact-nav'));
+ assert.equal(store.get('automsg-compact-nav'),'1');
+ narrow.matches=true;narrow.sync();
+ assert.ok(!classes.has('compact-nav'));
+ toggle.onclick();assert.equal(nav.parentElement,drawer);assert.equal(toggle['aria-expanded'],'true');
+ nav.click({target:{closest:()=>true}});
+ assert.equal(nav.parentElement,dashboard);assert.equal(toggle['aria-expanded'],'false');
+ toggle.onclick();narrow.matches=false;narrow.sync();
+ assert.equal(drawer.open,false);assert.equal(nav.parentElement,dashboard);assert.ok(classes.has('compact-nav'));
+});

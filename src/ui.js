@@ -358,6 +358,7 @@ let signedUser=null,accessState=null,editingUser='',grantPage=1,grantRequest=0;
 function applyIdentity(user){
  signedUser=user||null;
  const limited=user?.role==='operator';
+ document.body.classList.toggle('workspace',!!user);
  document.body.classList.toggle('operator',limited);
  $('signed-user').textContent=user?.username||'';
  $('self-password').hidden=!limited;
@@ -477,7 +478,7 @@ let authRevision=0;
 async function init(){
   const revision=++authRevision;const auth=await api('auth');if(revision!==authRevision)return;setup=!auth.configured;applyIdentity(auth.user);$('vps-migration').hidden=!auth.canMigrate;bootIdentity=auth.bootId||bootIdentity;renderUpdate(auth.version,auth.update);
   $('login').hidden=auth.authenticated;$('dashboard').hidden=!auth.authenticated;$('logout').hidden=!auth.authenticated;$('header-account').hidden=!auth.authenticated;
-  $('auth-title').textContent=setup?'设置访问密码':'登录';$('auth-button').textContent=setup?'设置密码':'登录';
+  $('auth-title').textContent=setup?'设置访问密码':'登录 AutoMsg';$('auth-button').textContent=setup?'设置密码':'登录';
   $('password').autocomplete=setup?'new-password':'current-password';
   $('auth-form').hidden=setup&&!auth.canSetup;
   $('auth-hint').textContent=setup&&!auth.canSetup?'请先在运行 AutoMsg 的电脑上设置密码。':'';
@@ -722,7 +723,8 @@ async function readStats(currentAccount){
   const d=data[key]||{},row=element('tr');row.append(element('td',label));
   for(const value of [d.customers,d.adCustomers,d.messages,d.automatic,d.manual,d.errors])row.append(element('td',Number(value||0).toLocaleString('zh-CN')));
   body.append(row);
- }table.append(body);box.append(table);
+ }table.append(body);
+ const scroll=element('div','','period-scroll');scroll.tabIndex=0;scroll.append(table);box.append(scroll);
  box.renderKey=periodKey;
 }
 function renderOverviewAccount(accounts,selected,label){
@@ -753,7 +755,7 @@ function renderInboundTrend(points){
  const plot=svg('svg',{viewBox:'0 0 700 112',preserveAspectRatio:'none','aria-hidden':'true',class:'overview-trend-plot'});
  const coordinates=days.map((day,i)=>[(i+.5)*700/days.length,104-90*count(day.messages)/max]),line=coordinates.map(x=>x.join(',')).join(' ');
  const defs=svg('defs',{}),gradient=svg('linearGradient',{id:'overview-inbound-fill',x1:0,y1:0,x2:0,y2:1});
- gradient.append(svg('stop',{offset:0,'stop-color':'var(--accent)','stop-opacity':'.34'}),svg('stop',{offset:1,'stop-color':'var(--accent)','stop-opacity':'.02'}));
+ gradient.append(svg('stop',{offset:0,'stop-color':'var(--accent)','stop-opacity':'.16'}),svg('stop',{offset:1,'stop-color':'var(--accent)','stop-opacity':'.02'}));
  defs.append(gradient);plot.append(defs);
  for(const y of [14,44,74,104])plot.append(svg('line',{x1:0,y1:y,x2:700,y2:y,class:'overview-trend-baseline'}));
  plot.append(svg('polygon',{points:coordinates[0][0]+',104 '+line+' '+coordinates[coordinates.length-1][0]+',104',fill:'url(#overview-inbound-fill)'}));
@@ -836,6 +838,7 @@ function avatarVisible(box){
 function avatarRetryDelay(attempts){return attempts<=1?60000:attempts===2?330000:900000;}
 function avatarElement(customer,scope){
  const box=element('span',Array.from(String((customer.display_name==='未命名客户'?'':customer.display_name||customer.name)||customer.number||'?').trim())[0]||'?','customer-avatar');
+ box.classList.add('tone-'+(Array.from(String(customer.phone)).reduce((n,ch)=>(n*31+ch.charCodeAt(0))%5,0)));
  const url='/api/avatar?'+new URLSearchParams({account:scope,phone:customer.phone});let attempts=0;
  function load(){
   box.avatarRetryAt=0;attempts++;
@@ -1431,6 +1434,67 @@ function tab(name){
  armPoll(name==='accounts'||name==='settings');
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tab(b.dataset.tab);
+// Keep a single set of permission-filtered navigation controls at every size.
+function setupWorkspaceNavigation(){
+ const nav=$('nav'),toggle=$('nav-toggle'),drawer=$('nav-drawer'),menu=$('profile-menu');
+ const narrow=window.matchMedia('(max-width:760px)');
+ menu.ontoggle=()=>{
+  if(menu.open)menu.querySelector('.profile-identity').textContent=$('signed-user').textContent;
+ };
+ if(!drawer.showModal)document.body.classList.add('inline-nav');
+ let compact=false;
+ try{compact=localStorage.getItem('automsg-compact-nav')==='1';}catch{}
+ for(const item of nav.querySelectorAll('[data-tab]'))item.title=item.textContent.trim();
+ function restoreNav(){
+  if(nav.parentElement===drawer)$('dashboard').prepend(nav);
+ }
+ function syncNav(){
+  if(!narrow.matches&&drawer.open){drawer.close();restoreNav();}
+  const expanded=narrow.matches?(drawer.showModal?drawer.open:document.body.classList.contains('nav-open')):!compact;
+  document.body.classList.toggle('compact-nav',compact&&!narrow.matches);
+  toggle.setAttribute('aria-expanded',String(expanded));
+  toggle.title=expanded?'收起导航':'展开导航';
+  toggle.setAttribute('aria-label',toggle.title);
+ }
+ toggle.onclick=()=>{
+  if(narrow.matches&&!drawer.showModal)document.body.classList.toggle('nav-open');
+  else if(narrow.matches){
+   drawer.append(nav);
+   drawer.showModal();
+   nav.querySelector('[aria-pressed=true]')?.focus();
+  }else{
+   compact=!compact;
+   try{localStorage.setItem('automsg-compact-nav',compact?'1':'0');}catch{}
+  }
+  syncNav();
+ };
+ $('nav-close').onclick=()=>drawer.close();
+ drawer.addEventListener('close',()=>{if(!drawer.open){restoreNav();syncNav();}});
+ drawer.addEventListener('click',e=>{
+  if(e.target===drawer&&e.clientX>drawer.getBoundingClientRect().right)drawer.close();
+ });
+ nav.addEventListener('click',e=>{
+  if(!e.target.closest('[data-tab]'))return;
+  if(drawer.open)drawer.close();
+  else if(document.body.classList.contains('nav-open')){document.body.classList.remove('nav-open');syncNav();}
+  window.scrollTo(0,0);
+ });
+ document.addEventListener('click',e=>{
+  if(menu.open&&(!menu.contains(e.target)||e.target.closest('button')))menu.open=false;
+  const tools=document.querySelector('.rule-tools[open]');
+  if(tools&&(!tools.contains(e.target)||e.target.closest('button')))tools.open=false;
+ });
+ document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  const popover=menu.open?menu:document.querySelector('.rule-tools[open]');
+  if(popover){popover.open=false;popover.querySelector('summary').focus();}
+ });
+ if(narrow.addEventListener)narrow.addEventListener('change',syncNav);
+ else narrow.addListener(syncNav);
+ syncNav();
+}
+setupWorkspaceNavigation();
+
 function applyTheme(value){
  if(!['system','light','dark'].includes(value))value='system';
  if(value==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=value;
@@ -1456,6 +1520,7 @@ function renderAccountChoices(){
  const root=$('managed-accounts');root.replaceChildren();
  const search=$('managed-account-search');
  search.hidden=accountChoices.length<5;
+ search.parentElement.hidden=search.hidden;
  if(search.hidden)search.value='';
  const visible=visibleManagedAccounts(accountChoices,search.value);
  $('managed-account-count').textContent=accountChoices.length+' 个'+(search.value.trim()?' · '+visible.length+' 匹配':'');
@@ -1480,7 +1545,7 @@ async function loadAccount(){
  const revision=++accountRevision,current=snapshot();resetPreview();if($('reception-dialog').open){$('reception-dialog').close();receptionDraft=null;}if($('catalogue-dialog').open)$('catalogue-dialog').close();clearQR();closeQuick();loadingAccount=true;accountLoadFailed=false;$('account-load-error').hidden=true;$('dashboard').inert=true;$('account-select').disabled=true;
  try{
   inboxFingerprint='';chatFingerprint='';statsFingerprint='';disconnectEvents();selectedCustomer='';page=1;inboxQuery.recentPage=1;setInboxView(false);
-  resetConversation();resetLogSettings();$('media-file').value='';$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('pending-only').checked=false;$('customer-sort').value='';$('search-messages').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').selectedPhone='';$('contacts').replaceChildren();$('messages').replaceChildren();
+  resetConversation();resetLogSettings();$('media-file').value='';showMediaFilename();$('inbox-empty').hidden=true;$('recent-heading').hidden=true;$('contacts-empty').hidden=true;$('customer-search').value='';$('category-filter').value='';$('level-filter').value='';$('unread-only').checked=false;$('pending-only').checked=false;$('customer-sort').value='';$('search-messages').checked=false;$('media-search').value='';$('media-kind-filter').value='';$('contacts').selectedPhone='';$('contacts').replaceChildren();$('messages').replaceChildren();
   const view=await api('account-view');if(!isCurrent(current))return;
   rules=view.rules;rulesVersion='';selectedRuleId='';localeEdit='';expandedStep=null;advancedRuleId='';advancedRuleOpen=false;$('rule-search').value='';$('rule-filter').value='';dirty=false;rememberRuleVersion(view.rulesVersion);$('result').textContent='';$('simulation-result').replaceChildren();await loadMedia({items:view.media});if(!isCurrent(current))return;
   if(signedUser?.role==='operator')archivedAccount=false;
@@ -1507,14 +1572,30 @@ async function loadMedia(preloaded){
  const current=snapshot(),request=++mediaRequest,data=preloaded??await api('media',undefined,{},current.account);if(!isCurrent(current)||request!==mediaRequest)return false;
  mediaItems=data.items;fillMedia($('manual-media'),$('manual-media').value);renderMediaList();return true;
 }
+function mediaIcon(kind){
+ const node=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ const line=document.createElementNS(node.namespaceURI,'path');
+ const paths={
+  image:'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M16 8h.01',
+  document:'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6m-6 4h4',
+  video:'M3 5h13v14H3z M16 10l5-3v10l-5-3',
+  folder:'M3 5h7l2 2h9v13H3z M3 10h18'
+ };
+ node.setAttribute('class','icon');node.setAttribute('aria-hidden','true');node.setAttribute('viewBox','0 0 24 24');
+ line.setAttribute('d',paths[kind]||paths.folder);line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-linejoin','round');line.setAttribute('stroke-width','1.6');node.append(line);
+ return node;
+}
 function renderMediaList(){
  const current=snapshot(),list=$('media-list'),query=$('media-search').value.trim().toLowerCase();list.replaceChildren();
  const kind=$('media-kind-filter').value,visible=mediaItems.filter(m=>(!kind||m.kind===kind)&&m.name.toLowerCase().includes(query));$('media-count').textContent=visible.length===mediaItems.length?mediaItems.length+' 个素材':visible.length+' / '+mediaItems.length+' 个素材';
  for(const m of visible){
   const info=element('div','','media-info');info.append(element('strong',m.name),element('small',({image:'图片',video:'视频',document:'文档'}[m.kind]||'文件')+' · '+(m.size/1048576).toFixed(2)+' MB'));
-  const row=entry(list,[info,button('预览',action(()=>{if(isCurrent(current))return previewFile('/api/media-file?'+new URLSearchParams({account:current.account,id:m.id}),m.name);})),button('删除',action(async()=>{if(!isCurrent(current)||!confirm('删除素材 '+m.name+'？'))return;await deleteMedia(current,m.id);}),{cls:'text-danger'})]);row.classList.add('media-row');
+  const row=entry(list,[info,button('预览',action(()=>{if(isCurrent(current))return previewFile('/api/media-file?'+new URLSearchParams({account:current.account,id:m.id}),m.name);})),button('删除',action(async()=>{if(!isCurrent(current)||!confirm('删除素材 '+m.name+'？'))return;await deleteMedia(current,m.id);}),{cls:'text-danger'})]);row.classList.add('media-row');row.prepend(mediaIcon(m.kind));
  }
- if(!visible.length)list.append(element('p',mediaItems.length?'没有匹配的素材':'暂无素材，上传后可用于自动回复','empty-state'));
+ if(!visible.length){
+  const empty=element('p',mediaItems.length?'没有匹配的素材':'暂无素材，上传后可用于自动回复','empty-state');
+  empty.prepend(mediaIcon('folder'));list.append(empty);
+ }
 }
 $('media-search').oninput=renderMediaList;$('media-kind-filter').onchange=renderMediaList;
 const mediaDeletes=new Set();
@@ -1524,12 +1605,17 @@ async function deleteMedia(current,id){
  try{await api('media-delete',{id},{},current.account);if(isCurrent(current)&&await loadMedia()&&isCurrent(current)){render();$('error').textContent='已删除';}}
  catch(err){if(isCurrent(current))throw err;}finally{mediaDeletes.delete(key);}
 }
+function showMediaFilename(){
+ const file=$('media-file').files[0];
+ $('media-filename').textContent=file?.name||'未选择文件';
+}
+$('media-file').onchange=showMediaFilename;
 let mediaUploading=false;
 $('media-form').onsubmit=action(async()=>{
  if(!account)throw Error('请先选择账号');if(mediaUploading)return;
  const input=$('media-file'),file=input.files[0];if(!file)return;if(file.size>(file.type.startsWith('image/')?5:16)*1048576)throw Error(file.type.startsWith('image/')?'图片不能超过 5 MB':'文件不能超过 16 MB');
  const current=snapshot(),control=$('media-form').querySelector('button');mediaUploading=true;control.disabled=true;
- try{const query=new URLSearchParams({account:current.account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!isCurrent(current))return;if(!r.ok)throw Error(data.error||'上传失败');if(input.files[0]===file)input.value='';if(await loadMedia()&&isCurrent(current)){render();$('error').textContent='已上传';}}
+ try{const query=new URLSearchParams({account:current.account,name:file.name,mime:file.type});const r=await fetch('/api/media-upload?'+query,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});const data=await r.json();if(!isCurrent(current))return;if(!r.ok)throw Error(data.error||'上传失败');if(input.files[0]===file){input.value='';showMediaFilename();}if(await loadMedia()&&isCurrent(current)){render();$('error').textContent='已上传';}}
  catch(err){if(isCurrent(current))throw err;}finally{mediaUploading=false;control.disabled=false;}
 });
 // Suggest the actual configured quick reply in the customer's language.
@@ -1648,7 +1734,12 @@ function renderSimulation(root,label,turns){
  }
 }
 let heartbeatTimer=null;
-function disconnectEvents(){clearTimeout(heartbeatTimer);heartbeatTimer=null;events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;$('live-status').textContent='未连接';}
+function showLiveStatus(text){
+ const node=$('live-status');
+ node.textContent=text;
+ node.classList?.toggle('connected',live);
+}
+function disconnectEvents(){clearTimeout(heartbeatTimer);heartbeatTimer=null;events?.close();events=null;live=false;clearTimeout(eventTimer);eventTimer=null;clearTimeout(pollTimer);pollTimer=null;showLiveStatus('未连接');}
 function scheduleRefresh(){
  if(accountLoadFailed||document.visibilityState==='hidden'||$('dashboard').hidden||eventTimer||!['inbox','overview'].includes(activePanel()))return;
  eventTimer=setTimeout(()=>{eventTimer=null;if(document.visibilityState==='hidden'||$('dashboard').hidden)return;const fn={inbox:loadInbox,overview:loadStats}[activePanel()];if(fn)fn().catch(()=>{});},200);
@@ -1674,15 +1765,15 @@ function connectEvents(){
  // Cover initial handshakes, browser-managed reconnects and half-open streams.
  // Heartbeats arrive every 15 seconds; a silent connection gets replaced.
  const resetHeartbeat=()=>{if(events!==stream)return;clearTimeout(heartbeatTimer);heartbeatTimer=setTimeout(()=>{
-  if(events!==stream)return;connectEvents();$('live-status').textContent='重连中 · 定时补偿';scheduleRefresh();armPoll();
+  if(events!==stream)return;connectEvents();showLiveStatus('重连中 · 定时补偿');scheduleRefresh();armPoll();
  },45000);};
  resetHeartbeat();
  stream.addEventListener('permissions',()=>{if(events!==stream)return;$('dashboard').hidden=true;disconnectEvents();resetPreview();resetConversation();location.reload();});
- stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;resetHeartbeat();$('live-status').textContent='实时连接';scheduleRefresh();armPoll();});
+ stream.addEventListener('ready',()=>{if(events!==stream)return;live=true;resetHeartbeat();showLiveStatus('实时连接');scheduleRefresh();armPoll();});
  stream.addEventListener('heartbeat',()=>{if(events!==stream||!live)return;resetHeartbeat();});
  stream.addEventListener('change',()=>{if(events===stream)scheduleRefresh();});
  stream.addEventListener('overview',()=>{if(events===stream&&!document.querySelector('[data-panel="overview"]').hidden)scheduleRefresh();});
- stream.onerror=()=>{if(events!==stream)return;live=false;if(!heartbeatTimer)resetHeartbeat();void watchUpdate();$('live-status').textContent='重连中 · 定时补偿';armPoll();};
+ stream.onerror=()=>{if(events!==stream)return;live=false;if(!heartbeatTimer)resetHeartbeat();void watchUpdate();showLiveStatus('重连中 · 定时补偿');armPoll();};
 }
 let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,updateWatchTimer;
 function renderUpdate(version,update){
