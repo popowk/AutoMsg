@@ -1047,7 +1047,7 @@ async function loadConversation(older=false){
    assignment.disabled=archivedAccount;
    const names=data.assignees.join('、')||'未分配';
    assignment.textContent=names;
-   assignment.title=names+' · '+(data.assignees.length?'重新分配':'分配客户');
+   assignment.title=names+' · '+(data.assignees.length?'重新分配或取消分配':'分配客户');
    assignment.setAttribute('aria-label',assignment.title);
   }
  }
@@ -2255,10 +2255,13 @@ $('assign-customer').onclick=action(async()=>{
  if(!current()||dialog.open)return;
  const select=$('transfer-operator'),submit=$('transfer-submit'),cancel=$('transfer-cancel'),error=$('transfer-error');
  const names=operators.filter(u=>ids.includes(u.id)).map(u=>u.username);
- $('assignment-title').textContent=ids.length?'重新分配客户':'分配客户';
+ const unassign=$('transfer-unassign');
+ unassign.hidden=!ids.length;
+ unassign.textContent=ids.length>1?'取消全部分配':'取消分配';
+ $('assignment-title').textContent=ids.length?'管理客户分配':'分配客户';
  $('transfer-customer').textContent=$('conversation-title').textContent;
  $('transfer-current').textContent='当前分配：'+(names.join('、')||'未分配');
- $('transfer-note').textContent=!operators.length?'请先在用户管理中添加普通用户。':ids.length?'确认后，仅所选普通用户保留此客户的访问权限，聊天记录不变。':'所选用户将获得此客户的聊天权限，并占用一次自动分配名额。';
+ $('transfer-note').textContent=!operators.length?'请先在用户管理中添加普通用户。':ids.length?'转交后，仅所选普通用户可以访问此客户。聊天记录不变。':'所选用户将获得此客户的聊天权限，并占用一次自动分配名额。';
  select.replaceChildren(new Option(operators.length?'请选择普通用户':'暂无普通用户',''),...operators.map(u=>new Option(u.username,u.id)));
  select.disabled=!operators.length;
  error.textContent='';submit.textContent=ids.length?'确认转交':'确认分配';
@@ -2267,20 +2270,24 @@ $('assign-customer').onclick=action(async()=>{
  let saving=false;
  cancel.onclick=()=>dialog.close();
  dialog.oncancel=e=>{if(saving)e.preventDefault();};
- $('transfer-form').onsubmit=async e=>{
-  e.preventDefault();
-  if(saving||submit.disabled)return;
+ async function saveAssignment(clear){
+  if(saving||(clear ? !ids.length : submit.disabled))return;
   if(!current()){error.textContent='当前会话已变更，请重新打开分配窗口';return;}
-  saving=submit.disabled=cancel.disabled=select.disabled=true;
+  if(clear&&!confirm('确认取消 '+names.join('、')+' 对此客户的访问权限？聊天记录会保留，之后只能由管理员重新分配。'))return;
+  const change=clear?{unassign:true}:{id:select.value};
+  const message=clear?'已取消分配':'客户已分配给 '+select.selectedOptions[0].textContent;
+  saving=submit.disabled=cancel.disabled=select.disabled=unassign.disabled=true;
   try{
-   await api('customer-assignment',{phone,id:select.value,expected:ids},{},scope.account);
+   await api('customer-assignment',{phone,expected:ids,...change},{},scope.account);
    dialog.close();
   }catch(err){error.textContent=err.message;return;}
-  finally{saving=cancel.disabled=select.disabled=false;select.onchange();}
+  finally{saving=cancel.disabled=unassign.disabled=false;select.disabled=!operators.length;select.onchange();}
   if(current()){
-   $('error').textContent='客户已分配给 '+select.selectedOptions[0].textContent;
-   try{await loadConversation('refresh');}catch(err){$('error').textContent='分配成功，刷新失败：'+err.message;}
+   $('error').textContent=message;
+   try{await loadConversation('refresh');}catch(err){$('error').textContent=message+'，刷新失败：'+err.message;}
   }
- };
+ }
+ unassign.onclick=()=>saveAssignment(true);
+ $('transfer-form').onsubmit=e=>{e.preventDefault();return saveAssignment(false);};
  dialog.showModal();
 });

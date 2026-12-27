@@ -103,6 +103,8 @@ test('webhook short links never create a session and only valid tokens assign th
   assert.equal((await post('assignments',{id:ids[loser],account,phone,enabled:true},cookie)).status,200);
   assert.deepEqual(await (await post('notification-login',{token},sessions[loser])).json(),{ok:true,account,phone});
   assert.equal((await post('notification-target',{target},sessions[winner])).status,403);
+  assert.equal((await post('customer-assignment?account='+account,{unassign:true,phone,expected:[ids[loser]]},cookie)).status,200);
+  for(const s of sessions)assert.deepEqual(await (await post('notification-login',{token},s)).json(),denied);
   assert.equal((await post('notification-login',{token:target})).status,401);
   assert.deepEqual(await (await post('notification-target',{target},cookie)).json(),{ok:true,account,phone});
   const domain='https://chat.example.test:8443';

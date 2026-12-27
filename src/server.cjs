@@ -249,7 +249,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(method==='GET')return json(res,200,{operators:access.operators(),ids:access.ownerIds(accountId,phone)});
         if(method!=='POST')return deny();
         let changed;
-        try{changed=access.transfer(accountId,phone,input.id,input.expected);}
+        try{changed=access.transfer(accountId,phone,input.id,input.expected,input.unassign===true);}
         catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'分配失败，请重试'});}
         if(!changed)return json(res,409,{error:'客户分配已变更，请重新打开分配窗口'});
         for(const uid of changed)events.permissions(uid);
