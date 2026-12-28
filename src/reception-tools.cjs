@@ -63,7 +63,11 @@ async function simulateConversation(rules,messages,settings,{advertisement=false
  if(!compareAI)return {turns};
  const local=turns[0],message=messages[0];
  const keepLocal=(semanticState,semantic)=>({turns,comparison:{local,semanticState,semantic}});
- const reviewIndex=turns.findIndex((turn,i)=>turn.reason?.kind===(advertisement?'ad_wait':'menu_wait')&&semanticMode(matcher,messages[i],clock+i,turn.reason,false)===(advertisement?'ad':'menu'));
+ const preferSemantic=settings?.priority==='ai';
+ const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
+ // A project inquiry can be compared on request, but the protected route wins.
+ const protectedProject=preferSemantic&&settings?.enabled&&settings.key&&local.reason?.kind==='project';
+ const reviewIndex=!advertisement&&(eligible||protectedProject)?-1:turns.findIndex((turn,i)=>turn.reason?.kind===(advertisement?'ad_wait':'menu_wait')&&semanticMode(matcher,messages[i],clock+i,turn.reason,false)===(advertisement?'ad':'menu'));
  if(advertisement||reviewIndex>=0){
   if(reviewIndex<0)return keepLocal('advertisement');
   const comparison={local:turns[reviewIndex],turn:reviewIndex+1};
@@ -73,10 +77,6 @@ async function simulateConversation(rules,messages,settings,{advertisement=false
   const matched=assisted[reviewIndex].reason?.kind==='cloud_intent';
   return {turns:assisted,comparison:{...comparison,semantic,semanticState:matched?'matched':advertisement?'ad_handoff':'menu_handoff'}};
  }
- const preferSemantic=settings?.priority==='ai';
- const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
- // A project inquiry can be compared on request, but the protected route wins.
- const protectedProject=preferSemantic&&settings.enabled&&settings.key&&local.reason?.kind==='project';
  if(!eligible&&!protectedProject)return keepLocal('local');
  if(!settings?.enabled)return keepLocal('disabled');
  const result=await classify(settings,message,fetchImpl,{cloudGuard,mixed:!!protectedProject||eligible==='mixed'});

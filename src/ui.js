@@ -1452,7 +1452,7 @@ function renderIntentRecognition(value){
  $('intent-recognition-enabled').checked=value.enabled===true;
  if(!value.enabled)$('simulation-ai').checked=false;
  $('simulation-ai').disabled=!value.enabled;
- $('simulation-ai-hint').textContent=value.enabled?'勾选后，优先对照普通或广告菜单后第一条需辅助判断的需求。没有此类需求时，普通模拟可对照首条消息。文本会脱敏并消耗识别额度。案例回放只用本地规则。':'可在系统设置中启用意向识别。';
+ $('simulation-ai-hint').textContent=value.enabled?'勾选后，按顺序只对照一次：普通首条来信或菜单后第一条需辅助判断的需求。文本会脱敏并消耗识别额度。案例回放只用本地规则。':'可在系统设置中启用意向识别。';
  $('intent-recognition-priority').value=value.priority||'ai';
  $('intent-recognition-budget').value=value.dailyRequests??1000;
  $('intent-recognition-key').value='';
