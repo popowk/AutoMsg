@@ -74,25 +74,54 @@ test('partner policies remain distinct from faults, negations and existing deale
   }
  }
 });
-test('linked-device queue sends the configured sales PDF once after Hi, retaining the original brief',async()=>{
+const adReply='Im interested to be a disitributor';
+test('ad menu accepts one typo in distributor applications or a standalone selection',()=>{
+ const ad=message=>simulate(rules,['Hi',message],{advertisement:true}).at(-1);
+ const expected=ad('2');
+ assert.equal(expected.intent,'Distributor');
+ for(const message of [adReply,'I want to become a distibutor','Can I be a distrubutor?',
+  'I would like to be a distrbiutor','DISITRIBUTOR!', 'distribtor']){
+  const turn=ad(message);
+  assert.equal(turn.intent,expected.intent,message);
+  assert.equal(turn.reply,expected.reply,message);
+  assert.equal(turn.state,'handoff');
+  assert.equal(turn.fields[0].value,message);
+ }
+ assert.equal(ad(adReply+'. I forgot my camera password.').intent,'Support');
+ assert.equal(ad(adReply+'. My camera is broken.').intent,'Support');
+ for(const message of ['Im not interested to be a disitributor','I do not want to be a distibutor',
+  'Do you have a disitributor in my area?', 'distribution','redistributor','distrbtor','maybe']){
+  const turn=ad(message);
+  assert.equal(turn.reason.kind,'ad_wait',message);
+  assert.equal(turn.reply,'');
+ }
+ for(const message of [adReply,'disitributor']){
+  const overridden=rules.map(r=>r.intent==='Distributor'?{...r,exclusions:['disitributor']}:r);
+  assert.equal(simulate(overridden,['Hi',message],{advertisement:true}).at(-1).reason.kind,'ad_wait');
+ }
+});
+
+for(const [source,brief] of [['standard',letter],['ad',adReply]]){
+test(source+' linked-device queue sends the configured sales PDF once after Hi, retaining the original brief',async()=>{
  const clock=1800000000000,phone='123456789',sent=[];let active=[],calls=0;
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,kind:'native',phone:'12345',nativeSend:async(to,text,asset)=>{
   sent.push({text,asset});return {ok:true,id:'out'+sent.length};
  }}),getRules:()=>active,getPresentation:()=>({order:roles.map(([id])=>id)}),getIntentRecognition:()=>({enabled:true,priority:'ai',key:'test'}),intentFetchImpl:async()=>{calls++;throw Error('unexpected network');}});
  const send=async(id,text)=>{
-  s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);
+  s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock,referral:source==='ad'&&id==='greeting'?{type:'ad'}:undefined}]);
   for(let i=0;i<80&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));
   assert.ok(s.idle());return s.conversation(phone).inbound.find(row=>row.id===id);
  };
  try{
   const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
   active=rules.map(r=>r.intent==='Distributor'?{...r,completionMediaId:doc.id}:r);
-  await send('greeting','Hi');assert.match(sent[0].text,/2\. Distributor/);
-  const row=await send('application',letter);
-  assert.equal(row.state,'sent');assert.equal(row.body,letter);
+  await send('greeting','Hi');assert.match(sent[0].text,source==='ad'?/2\. Become distributor\/dealer/:/2\. Distributor/);
+  const row=await send('application',brief);
+  assert.equal(row.state,'sent');assert.equal(row.body,brief);
   const trace=JSON.parse(row.decision_trace);assert.equal(trace.kind,'explicit_request');assert.equal(trace.intent,'Distributor');
   assert.equal(s.contactRow(phone).intent,'Distributor');assert.equal(s.contactRow(phone).paused,1);
   assert.equal(sent.length,2);assert.equal(sent[1].asset.name,'Catalogue.pdf');
-  assert.notEqual(sent[1].text,supportReplies.en);assert.equal(calls,0);
+  assert.ok(sent[1].text);assert.notEqual(sent[1].text,supportReplies.en);assert.equal(calls,0);
  }finally{s.close();}
 });
+}

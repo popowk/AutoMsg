@@ -72,10 +72,23 @@ function projectQuote(t){
  const english=/\b(?:rfq|request for quotation|please (?:quote|price)|(?:send|provide|request|need|like)\s+(?:us\s+)?(?:a\s+)?(?:quote|quotation|unit price)|(?:plan|want|need|looking) to (?:buy|purchase|order))\b/u;
  return chinese.test(t)||english.test(t);
 }
+// Accept one insertion, deletion, substitution or adjacent swap in this
+// long role name only. Never rewrite message history or configured keywords.
+function distributorTypo(word){
+ const target='distributor';
+ if(!/^[a-z]{10,12}$/u.test(word)||word===target||word==='distributors')return false;
+ let i=0;
+ while(word[i]===target[i])i++;
+ if(word.length>target.length)return word.slice(i+1)===target.slice(i);
+ if(word.length<target.length)return word.slice(i)===target.slice(i+1);
+ return word.slice(i+1)===target.slice(i+1)||
+  word[i]===target[i+1]&&word[i+1]===target[i]&&word.slice(i+2)===target.slice(i+2);
+}
 // Applying for distribution rights is different from asking for the address
 // of a distributor or identifying oneself as an existing dealer.
 function distributorApplication(t){
- if(/\b(?:do not|don['’]?t|not|never|no longer)\s+(?:(?:want|wish|intend|looking)\s+to\s+|interested\s+in\s+|looking\s+for\s+)?(?:become|becoming|be|take|taking|apply|applying|obtain|obtaining|seeking|(?:a |the |your )?(?:dealership|distributorship|distribution rights))\b/u.test(t))return false;
+ if(/\b(?:do not|don['’]?t|not|never|no longer)\s+(?:(?:want|wish|intend|looking)\s+to\s+|interested\s+(?:in|to)\s+|looking\s+for\s+)?(?:become|becoming|be|take|taking|apply|applying|obtain|obtaining|seeking|(?:a |the |your )?(?:dealership|distributorship|distribution rights))\b/u.test(t))return false;
+ t=t.replace(/\b[a-z]{10,12}\b/gu,word=>distributorTypo(word)?'distributor':word);
  if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
  const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|regional|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
  if(rights.test(t))return true;
@@ -221,4 +234,4 @@ function validateRules(rules) {
 }
 // Static audit uses the same configured alias vocabulary as the runtime matcher.
 function keywordAliasKey(keyword){return aliasByTerm.get(normalize(keyword))?.[0]||'';}
-module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, explicitRequestRole, mixedSalesSupport, keywordAliasKey};
+module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, distributorTypo, explicitRequestRole, mixedSalesSupport, keywordAliasKey};
