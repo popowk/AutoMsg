@@ -99,6 +99,13 @@ function distributorApplication(t){
 }
 // Strong request evidence is narrower than an isolated keyword: product
 // features and warranty terms do not by themselves indicate a support case.
+// A failed connection is a fault report. A device name or a question
+// about connectivity alone is not evidence of a support request.
+function bengaliConnectionFailure(text){
+ const t=text.replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ');
+ return /(?:কানেক্ট|কনেক্ট|connect|সংযোগ)\s*(?:(?:করতে|দিতে) (?:পারছি|পারতেছি|পারি)|হচ্ছে|হয়|হয়|হলো|হইতেছে|করে)\s*না(?![\p{L}\p{M}])/u.test(t)||
+  /(?:ক্যামেরা|ক্যামেরাটি|camera|ডিভিআর|এনভিআর|\b[dnx]vr\b)[^।.!?]{0,36}(?:অফলাইন|কাজ করছে না|চলছে না|অনলাইনে আসছে না)(?![\p{L}\p{M}])/u.test(t);
+}
 function requestSignal(message){
  const t=normalize(message),quote=projectQuote(t);
  // Remove only explicitly requested capabilities. An actual recovery
@@ -107,6 +114,7 @@ function requestSignal(message){
  const reset=/(?:\b(?:forgot(?:ten)?|lost|reset|recover|temporary|retrieve|regain|find|generate|unlock)\b[\s\S]{0,90}\b(?:password|passcode)\b|\b(?:password|passcode)\b[\s\S]{0,55}\b(?:forgot(?:ten)?|lost|reset|recovery|not working)\b|(?:忘记|忘了|找回|重置|临时|恢复)[^。！？\n]{0,15}密码|密码[^。！？\n]{0,12}(?:忘了|忘记|找回|重置)|(?:পাসওয়ার্ড|পাসওয়ার্ড)[\s\S]{0,45}(?:বের|ভুলে|রিসেট|ফিরে)|(?:ভুলে|রিসেট)[\s\S]{0,45}পাসও[য়য়]ার্ড|(?:पासवर्ड|पासवर्डको)[\s\S]{0,40}(?:भुल|बिर्स|रिसेट|रीसेट)|(?:olvid|restablec|recuper)[\s\S]{0,35}contrase(?:ñ|n)a|(?:oubli|réinitialis|récupér)[\s\S]{0,35}mot de passe|(?:esqueci|recuperar|redefinir)[\s\S]{0,35}senha|(?:lupa|reset|atur ulang)[\s\S]{0,25}kata sandi|(?:lupa|set semula)[\s\S]{0,25}kata laluan|(?:quên|đặt lại|khôi phục)[\s\S]{0,25}mật khẩu|(?:نسيت|استعادة|إعادة تعيين)[\s\S]{0,35}كلمة المرور)/iu.test(credentials);
  if(reset&&(quote||!/\b(?:password protection|password policy|password feature)\b/iu.test(t)))return 'support';
  const lockedOut=/\b(?:locked out of|(?:can(?:not|'t)|unable to) (?:log ?in to|sign in to|access))\s+(?:(?:my|our|the|a|an)\s+)?(?:jovision\s+)?(?:xvr|nvr|dvr|recorder)\b/iu.test(t);
+ if(bengaliConnectionFailure(t))return 'support';
  if(lockedOut||/(?:无法登录|登录不了|密码(?:错误|不正确|是多少)|(?:请|帮我)(?:提供|发送|查询)管理员密码)/u.test(t))return 'support';
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
