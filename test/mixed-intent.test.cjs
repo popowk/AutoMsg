@@ -81,3 +81,88 @@ test('live AI-first intake corrects generic support once and skips protected pro
   assert.equal(mock.batches.length,count);assert.deepEqual(sent,['Purchase','Purchase']);
  }finally{s.close();}
 });
+
+const adRules=require('../src/sales-templates.js').updateQuickSales(['Purchase','Distributor','Support'].map((intent,i)=>({
+ id:intent,intent,mode:'contains',priority:10,keywords:[['buy','price'],['distributor'],['password']][i],reply:'Reply',handoff:true
+})));
+const brief='I wish to represent your brand throughout my region';
+test('ad simulator compares only the unresolved answer, preserving local choices and privacy',async()=>{
+ const {simulateConversation}=require('../src/reception-tools.cjs');
+ const mock=provider('distributor'),opts={advertisement:true,phone:'123456789',compareAI:true,...mock};
+ for(const message of ['Hi','Yes','Sure','3','I am interested','Ok','Ok thanks','Im not interested to be a disitributor','I do not want to be a distibutor','2','Im interested to be a disitributor','I forgot my password','For project contract','STOP']){
+  const local=await simulateConversation(adRules,['Hi',message],settings,opts);
+  assert.equal(local.comparison.semanticState,'advertisement',message);
+ }
+ assert.equal(mock.batches.length,0);
+ const input=['Hi','Yes',brief+' demo@example.com','Private follow-up'];
+ const local=await simulateConversation(adRules,input,settings,{...opts,compareAI:false});
+ assert.equal(local.turns[2].reason.kind,'ad_wait');assert.equal(mock.batches.length,0);
+ const result=await simulateConversation(adRules,input,settings,opts);
+ assert.equal(result.comparison.turn,3);assert.equal(result.comparison.semanticState,'matched');
+ assert.equal(result.turns[2].intent,'Distributor');assert.equal(result.turns[2].reason.kind,'cloud_intent');
+ assert.equal(result.turns[2].reply,simulate(adRules,['Hi','2'],{advertisement:true})[1].reply);
+ assert.deepEqual(mock.batches.at(-1),[brief+' [email]']);
+ assert.doesNotMatch(JSON.stringify(mock.batches),/123456789|demo@example|Private follow-up/);
+ const restricted=adRules.map(r=>r.intent==='Distributor'?{...r,exclusions:['brand']}:r);
+ const skipped=await simulateConversation(restricted,input,settings,opts);
+ assert.equal(skipped.comparison.semanticState,'ad_handoff');
+ assert.equal(skipped.turns[2].mediaId,'');
+});
+
+async function adIntake(t,fetchImpl,config=settings){
+ const sent=[],clock=1800000000000,phone='123456789';
+ const account={enabled:true,kind:'native',phone:'12345',nativeSend:async(to,text,asset)=>{
+  sent.push({text,asset});return {ok:true,id:'out'+sent.length};
+ }};
+ let active=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>account,getRules:()=>active,getIntentRecognition:()=>config,intentFetchImpl:fetchImpl});
+ t.after(()=>s.close());
+ const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
+ active=adRules.map(r=>r.intent==='Support'?r:{...r,completionMediaId:doc.id});
+ const send=async(id,text,ad=false)=>{
+  s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock,referral:ad?{type:'ad'}:undefined}]);
+  for(let i=0;i<120&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(s.idle());return s.conversation(phone).inbound.find(row=>row.id===id);
+ };
+ assert.equal(JSON.parse((await send('start','Hi',true)).decision_trace).kind,'ad_choice');
+ return {s,sent,send,phone};
+}
+test('live ad menu consults BGE only for unresolved text, even with repeated ad metadata',async t=>{
+ for(const [intent,priority] of [['Distributor','local'],['Purchase','ai']]){
+  const mock=provider(intent.toLowerCase()),{s,send,sent,phone}=await adIntake(t,mock.fetchImpl,{...settings,priority});
+  await send('yes','Yes');await send('invalid','9');
+  assert.equal(mock.batches.length,0);assert.equal(sent.length,1);
+  const message=intent==='Distributor'?brief:'Our shop requires your merchandise for a new site';
+  const row=await send('question',message,intent==='Purchase');
+  const trace=JSON.parse(row.decision_trace);assert.equal(trace.kind,'cloud_intent');
+  assert.equal(trace.semantic.intent,intent.toLowerCase());assert.equal(trace.semantic.score,1);
+  assert.equal(row.state,'sent');assert.equal(s.contactRow(phone).intent,intent);
+  assert.equal(sent.length,2);assert.equal(sent[1].asset.name,'Catalogue.pdf');
+  assert.equal(sent[1].text,simulate(adRules,['Hi',intent==='Purchase'?'1':'2'],{advertisement:true})[1].reply);
+  assert.deepEqual(mock.batches.at(-1),[message]);
+  assert.deepEqual(s.pendingSummary(),{pending:1,pendingGroups:{sales:1,technical:0,other:0}});
+ }
+});
+test('uncertain, non-sales and unavailable ad model acknowledge once and hand off without a PDF',async t=>{
+ for(const role of ['unclear','support','error']){
+  const fetchImpl=role==='error'?async()=>new Response('{}',{status:429}):provider(role).fetchImpl;
+  const {s,send,sent,phone}=await adIntake(t,fetchImpl);
+  const row=await send('question',brief);
+  assert.equal(JSON.parse(row.decision_trace).kind,'ad_handoff');
+  assert.equal(s.contactRow(phone).paused,1);assert.equal(row.state,'sent');
+  assert.equal((await send('more','Another question')).state,'paused');
+  assert.equal(sent.length,2);assert.ok(!sent[1].asset);assert.match(sent[1].text,/get back to you/);
+  assert.equal(s.pendingSummary().pendingGroups[role==='support'?'technical':'other'],1);
+ }
+});
+test('ad review respects opt-in and cancels a pending reply after takeover',async t=>{
+ const mock=provider('distributor'),off=await adIntake(t,mock.fetchImpl,{enabled:false});
+ assert.equal((await off.send('question',brief)).state,'unmatched');
+ assert.equal(mock.batches.length,0);assert.equal(off.sent.length,1);
+ const live=await adIntake(t,async(url,opts)=>{
+  if(JSON.parse(opts.body).input.includes(brief))live.s.pause(live.phone,true);
+  return mock.fetchImpl(url,opts);
+ });
+ assert.equal((await live.send('question',brief)).state,'paused');
+ assert.equal(live.sent.length,1);
+});

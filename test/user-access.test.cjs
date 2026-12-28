@@ -84,6 +84,8 @@ test('operators only read and act on assigned customers, including counts, timel
  assert.deepEqual((await value('customers','&scope=messages&q=private')).contacts,[]);
  const overview=await value('overview-view');
  assert.equal(overview.dashboard.pending,1);
+ assert.deepEqual(overview.dashboard.pendingGroups,{sales:1,technical:0,other:0});
+ assert.deepEqual((await value('overview-view','',admin)).dashboard.pendingGroups,{sales:1,technical:1,other:0});
  assert.equal((await value('overview-view','',admin)).dashboard.pending,2);
  assert.deepEqual((await value('customers','&pending=1')).contacts.map(c=>c.phone),[phone]);
  assert.equal(overview.summary.unread,1);assert.equal(overview.stats.all.messages,1);

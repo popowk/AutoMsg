@@ -51,8 +51,10 @@ test('dashboard pending card opens the dedicated pending filter',async()=>{
   const resetCustomerFilters=()=>actions.push('reset'),tab=name=>actions.push(name),loadInbox=()=>actions.push('load');
   ${code};return renderPendingCard;
  `)(node,fn=>fn,selected,actions);
- const card=render(12);await card.onclick();
- assert.deepEqual(card.children.map(x=>x.text),['待人工回复','12']);
+ const card=render(12,{sales:8,technical:3,other:1});await card.onclick();
+ assert.deepEqual(card.children.slice(0,2).map(x=>x.text),['待跟进客户','12']);
+ assert.deepEqual(card.children[2].children.map(x=>x.text),['销售 8','技术 3','其他 1']);
+ assert.match(card.attrs['aria-label'],/销售 8，技术 3，其他 1/);
  assert.equal(selected.checked,true);assert.deepEqual(actions,['reset','inbox','load']);
  assert.match(js,/runtime\.hidden=summary\.accounts\.length<2/);
 });
