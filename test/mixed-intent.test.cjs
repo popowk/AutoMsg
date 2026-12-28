@@ -109,7 +109,7 @@ test('ad simulator compares only the unresolved answer, preserving local choices
  assert.equal(skipped.turns[2].mediaId,'');
 });
 
-async function adIntake(t,fetchImpl,config=settings){
+async function menuIntake(t,fetchImpl,config=settings,entry="ad"){
  const sent=[],clock=1800000000000,phone='123456789';
  const account={enabled:true,kind:'native',phone:'12345',nativeSend:async(to,text,asset)=>{
   sent.push({text,asset});return {ok:true,id:'out'+sent.length};
@@ -120,16 +120,16 @@ async function adIntake(t,fetchImpl,config=settings){
  const doc=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
  active=adRules.map(r=>r.intent==='Support'?r:{...r,completionMediaId:doc.id});
  const send=async(id,text,ad=false)=>{
-  s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock,referral:ad?{type:'ad'}:undefined}]);
+  s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock,attachment:id==='start'&&entry==='image'?{kind:'image',mime:'image/jpeg'}:undefined,referral:ad?{type:'ad'}:undefined}]);
   for(let i=0;i<120&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));
   assert.ok(s.idle());return s.conversation(phone).inbound.find(row=>row.id===id);
  };
- assert.equal(JSON.parse((await send('start','Hi',true)).decision_trace).kind,'ad_choice');
+ assert.equal(JSON.parse((await send('start',entry==='image'?'':'Hi',entry==='ad')).decision_trace).kind,entry==='ad'?'ad_choice':entry==='image'?'image':'directory');
  return {s,sent,send,phone};
 }
 test('live ad menu consults BGE only for unresolved text, even with repeated ad metadata',async t=>{
  for(const [intent,priority] of [['Distributor','local'],['Purchase','ai']]){
-  const mock=provider(intent.toLowerCase()),{s,send,sent,phone}=await adIntake(t,mock.fetchImpl,{...settings,priority});
+  const mock=provider(intent.toLowerCase()),{s,send,sent,phone}=await menuIntake(t,mock.fetchImpl,{...settings,priority});
   await send('yes','Yes');await send('invalid','9');
   assert.equal(mock.batches.length,0);assert.equal(sent.length,1);
   const message=intent==='Distributor'?brief:'Our shop requires your merchandise for a new site';
@@ -146,7 +146,7 @@ test('live ad menu consults BGE only for unresolved text, even with repeated ad 
 test('uncertain, non-sales and unavailable ad model acknowledge once and hand off without a PDF',async t=>{
  for(const role of ['unclear','support','error']){
   const fetchImpl=role==='error'?async()=>new Response('{}',{status:429}):provider(role).fetchImpl;
-  const {s,send,sent,phone}=await adIntake(t,fetchImpl);
+  const {s,send,sent,phone}=await menuIntake(t,fetchImpl);
   const row=await send('question',brief);
   assert.equal(JSON.parse(row.decision_trace).kind,'ad_handoff');
   assert.equal(s.contactRow(phone).paused,1);assert.equal(row.state,'sent');
@@ -156,13 +156,56 @@ test('uncertain, non-sales and unavailable ad model acknowledge once and hand of
  }
 });
 test('ad review respects opt-in and cancels a pending reply after takeover',async t=>{
- const mock=provider('distributor'),off=await adIntake(t,mock.fetchImpl,{enabled:false});
+ const mock=provider('distributor'),off=await menuIntake(t,mock.fetchImpl,{enabled:false});
  assert.equal((await off.send('question',brief)).state,'unmatched');
  assert.equal(mock.batches.length,0);assert.equal(off.sent.length,1);
- const live=await adIntake(t,async(url,opts)=>{
+ const live=await menuIntake(t,async(url,opts)=>{
   if(JSON.parse(opts.body).input.includes(brief))live.s.pause(live.phone,true);
   return mock.fetchImpl(url,opts);
  });
  assert.equal((await live.send('question',brief)).state,'paused');
  assert.equal(live.sent.length,1);
+});
+const fault='بعد إعادة التشغيل ما زال الجهاز لا يظهر في التطبيق';
+test('ordinary and image menus use redacted free text for support and close numeric selection',async t=>{
+ for(const entry of ['ordinary','image']){
+  const mock=provider('support'),{s,send,sent,phone}=await menuIntake(t,mock.fetchImpl,settings,entry);
+  await send('number','01700000000');
+  await send('ack','Ok');
+  assert.equal(mock.batches.length,0);
+  const row=await send('issue',fault+' ٠١٧٠٠٠٠٠٠٠٠');
+  assert.deepEqual(mock.batches.at(-1),[fault+' [number]']);
+  assert.equal(JSON.parse(row.decision_trace).kind,'cloud_intent');
+  assert.equal(s.contactRow(phone).intent,'Support');
+  assert.equal((await send('digit','2')).state,'paused');
+  assert.equal(sent.length,2);assert.ok(!sent[1].asset);
+ }
+});
+test('ordinary menu keeps numeric selections and keyword hits local even in AI-first mode',async t=>{
+ for(const answer of ['2','distributor']){
+  const mock=provider('support'),{send}=await menuIntake(t,mock.fetchImpl,settings,'ordinary');
+  assert.equal((await send('answer',answer)).intent,'Distributor');
+  assert.equal(mock.batches.length,0);
+ }
+});
+test('ambiguous or unavailable ordinary review closes menu without sales attachment',async t=>{
+ for(const fetchImpl of [provider('unclear').fetchImpl,async()=>new Response('{}',{status:429})]){
+  const {send,sent}=await menuIntake(t,fetchImpl,{...settings,priority:'local'},'ordinary');
+  const row=await send('issue','Después de reiniciar sigue sin aparecer en la aplicación');
+  assert.equal(JSON.parse(row.decision_trace).kind,'menu_handoff');
+  assert.equal((await send('more','3')).state,'paused');
+  assert.equal(sent.length,2);assert.ok(!sent[1].asset);
+ }
+});
+test('ordinary simulator only resolves available choices and skips non-requests',async()=>{
+ const {simulateConversation}=require('../src/reception-tools.cjs');
+ for(const hidden of [false,true]){
+  const mock=provider('support');
+  const result=await simulateConversation(adRules.map(r=>hidden&&r.intent==='Support'?{...r,menu:false}:r),
+   ['Hi','Ok','01700000000','फेरि सुरु गरेपछि पनि एपमा देखिँदैन','2'],settings,{compareAI:true,...mock});
+  assert.equal(result.comparison.turn,4);
+  assert.equal(result.comparison.semanticState,hidden?'menu_handoff':'matched');
+  assert.equal(result.turns[4].state,'paused');
+  assert.ok(!result.turns[3].mediaId);
+ }
 });

@@ -740,9 +740,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai';
         const activeMenu=!!state&&state.account===s?.phone&&now()<state.expires&&Array.isArray(state.menu);
-        const adWait=activeMenu&&state.adChoice&&route?.reason?.kind==='ad_wait'&&!m.attachment&&!!intentConfig?.key;
+        const menuWait=activeMenu&&route?.reason?.kind===(state.adChoice?'ad_wait':'menu_wait')&&!m.attachment&&!!intentConfig?.key;
         const eligible=intentConfig?.enabled&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)&&!image&&
-          (adWait||(!state||activeMenu&&!state.adChoice)&&!advertisement);
+          (menuWait||!state&&!advertisement);
         const mode=eligible&&semanticMode(rules,m.body,now(),route?.reason,preferSemantic);
         if(mode){
           if(!cloud)return (async()=>{
@@ -759,9 +759,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             }
             return processMessage(m,getSettings(),{config:intentConfig,rules,result,mode,flow:existing?.state});
           })();
-          if(mode==='ad'&&cloud.mode==='ad'&&cloud.config===intentConfig&&cloud.rules===rules&&cloud.flow===existing?.state){
-            route=routeIntent(rules,m.body,{...options,adReviewed:true,semanticIntent:cloud.result?.intent});
-          }else if(mode!=='ad'&&cloud.mode!=='ad'&&cloud.config===intentConfig&&cloud.rules===rules&&cloud.result){
+          if(cloud.mode!==mode||cloud.config!==intentConfig||cloud.rules!==rules||cloud.flow!==existing?.state)return set('paused','','','','识别期间接待配置或流程已变化');
+          if(mode==='ad'||mode==='menu'){
+            route=routeIntent(rules,m.body,{...options,adReviewed:mode==='ad',menuReviewed:mode==='menu',semanticIntent:cloud.result?.intent});
+          }else if(cloud.result){
             const {intent}=cloud.result;
             if((intent==='human'||intent==='technical')&&mode==='unmatched'){
               const name=intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(lang),rule={intent:name};
@@ -781,7 +782,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
-          if(cloud?.result&&['cloud_intent','ad_handoff'].includes(reason.kind)){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
+          if(cloud?.result&&['cloud_intent','ad_handoff','menu_handoff'].includes(reason.kind)){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
           if(Array.isArray(reason.candidates))trace.candidates=reason.candidates.slice(0,20).map(x=>String(x).slice(0,100));

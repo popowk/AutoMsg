@@ -40,7 +40,7 @@ function redact(text){
  const clean=String(text??'').normalize('NFKC').trim().slice(0,32000)
  .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[email]')
  .replace(/https?:\/\/[^\s]+/gi,'[url]')
- .replace(/(?:\+|00)?\d(?:[\s().-]*\d){6,}/g,'[number]')
+ .replace(/(?:\+|00)?\p{Nd}(?:[\s().-]*\p{Nd}){6,}/gu,'[number]')
  .replace(/((?:管理员密码|密码|密钥|序列号|账号|\b(?:password|passcode|api key|serial number))\s*[:=]\s*)[^\s,，;；。]+/gi,'$1[redacted]')
  .replace(/(?:^|\n)(\s*(?:serial(?: number)?|cloudsee id|username|error code|password|passcode|api key)\s*[:：])\s*[^\n]+/gi,'$1 [redacted]');
  const chars=Array.from(clean);
