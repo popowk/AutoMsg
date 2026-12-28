@@ -4,7 +4,7 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
-const {explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
+const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -365,6 +365,12 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    return choose(purchaseRule,{kind:'ad_project'},prefillInput||message);
   }
   if(valid&&state.adChoice){
+   // For a misspelled one-word answer, resolve only an eligible option
+   // from the menu that was actually sent. Keep the original for exclusions.
+   if(!decision.candidates.length&&distributorTypo(input.replace(/[.!?]+$/u,''))){
+    const dealer=matcher.semanticFor?.('distributor',message,clock);
+    if(dealer&&state.menu.some(item=>item.id===dealer.id))return choose(dealer,{kind:'ad_sales'},message);
+   }
    // The menu has already been delivered. A vague answer or invalid option
    // does not choose a role and must not generate another copy of the menu.
    const rule={intent:'广告销售接待'};
