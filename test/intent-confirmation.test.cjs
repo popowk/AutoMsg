@@ -79,3 +79,30 @@ test('existing channel lookup preserves Nepal and never claims a local partner',
  assert.equal(sent.length,2);
  assert.equal(simulate(rules,['I want to become an official distributor in Nepal'])[0].intent,'Distributor');
 });
+const background='we are working CCTV system more than 10 years, In Georgia.';
+const projects='we are working for projects.';
+const sectors='Tender, Hotels, government projects.';
+test('CCTV contractor introduction and project context get one sales question, no repeated menu or PDF',async t=>{
+ const {s,phone,sent,send}=fixture(t);
+ await send('Hello');await send('Hello');
+ const intro=await send(background);
+ assert.equal(JSON.parse(intro.decision_trace).kind,'contractor_intro');
+ assert.match(sent[1].text,/specifications/);
+ await send(projects);await send(sectors);
+ assert.equal(s.contactRow(phone).intent,'Commercial inquiry');
+ assert.equal(s.pendingSummary().pendingGroups.sales,1);
+ assert.equal(sent.length,2);assert.ok(!sent[1].asset);
+ assert.ok(s.conversation(phone).inbound.some(row=>row.body===sectors));
+ await s.manualReply(phone,'This is the Marketing Department. For product inquiries, please provide a brief description of your requirements, and I will connect you with the regional sales manager.','project-manual-001');
+ assert.equal(s.pendingSummary().pending,0);
+ assert.equal((await send('Thanks')).state,'paused');assert.equal(sent.length,3);
+});
+test('industry context never overrides concrete needs or turns generic projects into sales',()=>{
+ const one=simulate(rules,[[background,projects,sectors].join(' ')])[0];
+ assert.equal(one.state,'handoff');assert.match(one.reply,/equipment list/);
+ for(const [text,intent] of [['I want to become a distributor','Distributor'],['I forgot my password','Support'],['1','Purchase']]){
+  const rows=simulate(rules,['Hello',background,text]);assert.equal(rows[2].intent,intent);
+ }
+ assert.notEqual(simulate(rules,['Hello',sectors])[1].intent,'Commercial inquiry');
+ assert.notEqual(simulate(rules,['Hello','My CCTV stopped working after 10 years.'])[1].reason?.kind,'contractor_intro');
+});
