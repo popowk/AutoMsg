@@ -218,11 +218,61 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
  if(!eligible)return '';
  return mixedSalesSupport(message)?'mixed':'quick';
 }
+// Only business routes can conflict. A quantity, contact detail, side reply
+// or operator message must never be interpreted as a second business.
+const businesses=['Support','Purchase','Distributor','OEM/ODM'];
+const confirmationCopy={
+ en:['Which can we help you with first?','Technical support','Buying products','Becoming a distributor'],
+ zh:['请确认您希望优先处理哪一项？','技术支持','采购产品','申请成为代理商'],
+ bn:['আপনি প্রথমে কোন বিষয়ে সহায়তা চান?','প্রযুক্তিগত সহায়তা','পণ্য কেনা','পরিবেশক হতে চাই'],
+ ne:['पहिले कुन विषयमा सहयोग चाहनुहुन्छ?','प्राविधिक सहायता','उत्पादन खरिद','वितरक बन्ने'],
+ ar:['بماذا نساعدك أولاً؟','الدعم الفني','شراء المنتجات','أن تصبح موزعًا'],
+ es:['¿En qué podemos ayudarle primero?','Soporte técnico','Comprar productos','Ser distribuidor'],
+ fr:['Quel sujet souhaitez-vous traiter en premier ?','Assistance technique','Acheter des produits','Devenir distributeur'],
+ pt:['Como podemos ajudar primeiro?','Suporte técnico','Comprar produtos','Ser distribuidor'],
+ ms:['Apakah yang anda perlukan dahulu?','Sokongan teknikal','Membeli produk','Menjadi pengedar'],
+ id:['Apa yang ingin Anda bahas terlebih dahulu?','Dukungan teknis','Membeli produk','Menjadi distributor'],
+ vi:['Bạn cần hỗ trợ việc nào trước?','Hỗ trợ kỹ thuật','Mua sản phẩm','Trở thành nhà phân phối']
+};
+function confirmConflict(matcher,message,options,route,priorId,following=[]){
+ const {clock,account,state,previousLanguage}=options;
+ if(state?.confirmIntent||state?.postAttachment||route?.plan?.sideReply||switchRequest(message))return route;
+ const active=state?.account===account&&state.expires>clock;
+ const prior=matcher.find(active&&state.ruleId||priorId);
+ const business=r=>eligible(r,clock)&&businesses.includes(r.intent);
+ const candidate=r=>!r?.plan?.menu&&!r?.plan?.sideReply&&business(r?.rule)?r.rule:null;
+ const first=candidate(route);
+ const lang=language(message,previousLanguage),words=confirmationCopy[lang]||confirmationCopy.en;
+ function ask(a,b){
+  const menu=[a,b].map(r=>({id:r.id,intent:r.intent,label:words[businesses.indexOf(r.intent)+1]||r.intent}));
+  const reply=[words[0],...menu.map((e,i)=>(i+1)+'. '+e.label),(copy[lang]||copy.en)[3]].join('\n');
+  const intent='业务目录';
+  return {rule:{intent},match:{intent,reply},reason:{kind:'intent_confirmation',candidates:menu.map(e=>e.label)},
+   plan:{menu:true,reply,mediaId:'',fields:[],done:false,handoff:false,state:{confirmIntent:true,menu,account,lang,expires:clock+30*60000}}};
+ }
+ if(business(prior)){
+  let next=first;
+  if(active&&state.ruleId&&route?.reason?.kind==='flow'&&explicitRequestRole(message)){
+   next=candidate(routeIntent(matcher,message,{...options,state:null}));
+  }
+  if(next&&prior.intent!==next.intent)return ask(prior,next);
+ }
+ // Inspect only incoming messages already waiting before a quick handoff.
+ if(first&&route.plan.handoff){
+  for(const text of following){
+   if(!text||isAcknowledgement(text)||isGreeting(text)||/^[+\d\s().-]{7,}$/u.test(norm(text)))continue;
+   if(/^\d+$/u.test(norm(text))&&!(active&&state.menu))continue;
+   const next=candidate(routeIntent(matcher,text,{...options,first:false,advertisement:false}));
+   if(next&&first.intent!==next.intent)return ask(first,next);
+  }
+ }
+ return route;
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false,menuReviewed=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const requested=requestedLanguage(message),lang=requested||adPrefillLanguage||language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null;
- if(requested&&valid){
+ if(requested&&valid&&!state.confirmIntent){
   const rule=current||{intent:state.intent||'业务目录'},reason={kind:'language_preference'};
   const result=(reply,next=state)=>({rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId:'',state:next,fields:state.fields||[],done:false,handoff:false,menu:true},reason});
   if(requested===state.lang||state.postAttachment)return result('');
@@ -262,6 +312,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
   let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};
  };
+ if(state?.confirmIntent&&state.account===account){
+  const input=norm(message);
+  if(!valid)return reviewHandoff('confirmation_handoff');
+  if(!input||isGreeting(message)||isAcknowledgement(message)||/^[+\d\s().-]{7,}$/u.test(input)){
+   const intent='业务目录';
+   return {rule:{intent},match:{intent,reply:''},plan:{reply:'',mediaId:'',state,fields:[],done:false,handoff:false,menu:true},reason:{kind:'confirmation_wait'}};
+  }
+  const direct=/^\d+$/u.test(input)?null:routeIntent(matcher,message,{account,clock,previousLanguage:lang});
+  const entry=/^[12]$/u.test(input)?state.menu[Number(input)-1]:state.menu.find(e=>norm(e.label)===input||e.id===direct?.rule?.id);
+  const chosen=entry&&matcher.find(entry.id);
+  if(!eligible(chosen,clock)||chosen.intent!==entry.intent)return reviewHandoff('confirmation_handoff');
+  return choose(chosen,{kind:'intent_confirmed'},chosen.receptionMode==='quick'?(/^[12]$/u.test(input)?entry.label:message):'');
+ }
  // Route explicit requests before secondary keywords such as warranty or
  // password configuration. A project quote already includes product detail.
  const role=explicitRequestRole(message);
@@ -507,4 +570,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={semanticMode,language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={confirmConflict,semanticMode,language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};

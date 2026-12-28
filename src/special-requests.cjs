@@ -106,6 +106,10 @@ function localDealerRequest(raw,lang='en'){
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
  if(becomingDealer(t)||partnerApplication(t))return null;
+ // Distribution channels refer to existing partners, not recorder channels.
+ const channel=String(raw).normalize('NFKC').trim().replace(/[,!.?\s]+(?:thank you|thanks)(?: very much)?[.!\s]*$/iu,'');
+ const lookup=channel.match(/\b(?:do you have|does (?:jovision|your company) have|is there|are there|where (?:is|are)|looking for|can you share)\s+(?:(?:your|an?|any|the|official|authori[sz]ed|local)\s+)*(?:distribution (?:channels?|partners?|networks?)|distributors?|dealers?)\s+(?:in|for|near)\s+([\p{L}\p{M}][\p{L}\p{M} ’'-]{0,75})[?!.]*$/iu);
+ if(lookup)return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.en,lang:'en',place:lookup[1].trim()};
  // A named importer address is a lookup for an existing partner, not an application.
  const importer=String(raw).normalize('NFKC').trim().match(/^where\s+(?:is|are)\s+(?:(?:your|the)\s+)?(?:importer|distributor|dealer)(?:['’]s)?\s+(?:(?:location|address|located)\s+)?(?:in|near)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?！!.\s]*$/iu);
  if(importer){const place=importer[1].trim().replace(/[.!,]+$/u,'').trim();if(place)return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.en,lang:'en',place};}

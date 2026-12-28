@@ -1,0 +1,81 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {simulate}=require('../src/reception-tools.cjs');
+const {createReception}=require('../src/whatsapp.cjs');
+const rules=['Purchase','Distributor','OEM/ODM','Support'].map((intent,i)=>({
+ id:'rule'+i,intent,mode:'contains',receptionMode:'quick',priority:10,
+ keywords:[['buy'],['distributor'],['oem'],['support']][i],handoff:true,reply:intent,completion:intent
+}));
+const report='রিস্টার্ট দেওয়ার পরেও  ক্যামেরা কানেক্ট হচ্ছে না';
+const lookup='Hi, do you have official distribution channel in Nepal. Thank You.';
+function fixture(t,auto=true){
+ const sent=[],phone='123456789',clock=1800000000000;
+ const account={enabled:true,kind:'native',phone:'12345',nativeSend:async(to,text,asset)=>{
+  sent.push({text,asset});return {ok:true,id:'out'+sent.length};
+ }};
+ let active=[];
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>account,getRules:()=>active});
+ t.after(()=>s.close());
+ const pdf=s.media.add('Catalogue.pdf','application/pdf',Buffer.from('%PDF-1.4'));
+ active=rules.map(r=>({...r,handoff:auto,completionMediaId:r.intent==='Support'?'':pdf.id}));
+ let i=0;
+ async function send(...texts){
+  const rows=texts.map(text=>({id:'m'+(++i),from:phone,name:'Customer',text,timestamp:clock}));
+  s.enqueue(rows);
+  for(let j=0;j<150&&!s.idle();j++)await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(s.idle());return s.conversation(phone).inbound.find(row=>row.id===rows[0].id);
+ }
+ return {sent,s,phone,send};
+}
+test('hold sales material and ignore numbers queued before the clarification',async t=>{
+ const {sent,send,s,phone}=fixture(t);
+ await send('Hi');
+ const row=await send(report,'01700000000','2','3');
+ assert.equal(JSON.parse(row.decision_trace).kind,'intent_confirmation');
+ assert.equal(sent.length,2);assert.ok(!sent[1].asset);
+ assert.match(sent[1].text,/প্রযুক্তিগত/);assert.match(sent[1].text,/পরিবেশক/);
+ assert.doesNotMatch(sent[1].text,/OEM/);
+ await send('Ok');await send('01700000000');assert.equal(sent.length,2);
+ assert.equal((await send('১')).intent,'Support');
+ assert.equal(sent.length,3);assert.ok(!sent[2].asset);
+ assert.equal(s.contactRow(phone).paused,1);
+});
+test('confirmed second option sends only the selected attachment',async t=>{
+ const {sent,send}=fixture(t);
+ await send('Hi');await send(report,'3');
+ assert.match(sent[1].text,/OEM/);
+ assert.equal((await send('2')).intent,'OEM/ODM');
+ assert.equal(sent[2].asset.name,'Catalogue.pdf');
+});
+test('unclear answer hands off once and manual takeover remains authoritative',async t=>{
+ for(const manual of [false,true]){
+  const {sent,s,phone,send}=fixture(t);
+  await send('buy','I want to become a distributor');
+  assert.equal(sent.length,1);assert.ok(!sent[0].asset);
+  if(manual)s.pause(phone,true);
+  await send('Something else please');
+  assert.equal(s.contactRow(phone).paused,1);
+  assert.equal((await send('2')).state,'paused');assert.equal(sent.length,manual?1:2);
+  assert.ok(!sent.at(-1).asset);
+ }
+});
+test('separate unpaused turns confirm only a change of business',async t=>{
+ const {send}=fixture(t,false);
+ await send('technical support');
+ assert.equal(JSON.parse((await send('I want to become a distributor')).decision_trace).kind,'intent_confirmation');
+ const rows=simulate(rules.map(r=>({...r,handoff:false})),['technical support','buy','2']);
+ assert.equal(rows[1].reason.kind,'intent_confirmation');assert.equal(rows[2].intent,'Purchase');
+});
+test('existing channel lookup preserves Nepal and never claims a local partner',async t=>{
+ const {send,s,phone,sent}=fixture(t);
+ const row=await send(lookup);
+ assert.equal(row.intent,'Local distributor inquiry');
+ assert.match(sent[0].text,/check for a suitable distributor/);assert.ok(!sent[0].asset);
+ assert.match(s.summary().contacts[0].fields,/Nepal/);
+ assert.equal(s.contactRow(phone).paused,1);
+ await s.manualReply(phone,'Yes，Are you looking to make a purchase?','channel-manual-reply-001');
+ assert.equal((await send('Yes')).state,'paused');
+ assert.equal(s.contactRow(phone).intent,'Local distributor inquiry');
+ assert.equal(sent.length,2);
+ assert.equal(simulate(rules,['I want to become an official distributor in Nepal'])[0].intent,'Distributor');
+});

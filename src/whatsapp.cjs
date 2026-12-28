@@ -6,7 +6,7 @@ const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {delayMs}=require('./reply-delay.cjs');
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
-const {semanticMode,routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,postAttachmentState}=require('./intent-menu.cjs');
+const {confirmConflict,semanticMode,routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification,linkMinutes,handoffMinutes}=require('./notifications.cjs');
@@ -694,6 +694,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const image=imageAsset(m.attachment),audio=audioAsset(m.attachment);let video=false;try{const a=JSON.parse(m.attachment||'null');video=mediaKind(a)==='video'||/^video\//i.test(a?.mime||'');}catch{}
         const rules=matcher(),existing=readFlow.get(m.phone);
         const state=existing?JSON.parse(existing.state):null;
+        if(state?.confirmIntent&&state.account===s?.phone&&!c.paused&&state.ignoreThrough>=m.seq){
+          set('grouped','','','','确认询问前已收到，保留原消息');return;
+        }
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
@@ -733,7 +736,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         // A provisional reply language is not a stored customer preference.
         if(m.body&&!adPrefillLanguage&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
-        let route=state?.postAttachment?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
+        let route=state?.postAttachment||state?.confirmIntent?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         if(supportRoute){
           if(s?.enabled&&!s.archived&&supportReplyBlocked(m)){set('cooldown','Support');return;}
           route=supportRoute;
@@ -776,6 +779,14 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             }
           }
         }
+        if(!c.paused&&!c.intent_manual&&s?.enabled&&!s.archived&&route?.rule?.id&&!state?.confirmIntent){
+          // Only prior inbound decisions count. Operator messages are in outgoing.
+          const prior=c.intent&&statement(db,"SELECT json_extract(decision_trace,'$.ruleId') AS ruleId FROM messages WHERE phone=? AND state='sent' AND intent=? AND received>=? AND received<=? AND json_valid(decision_trace) ORDER BY received DESC,rowid DESC LIMIT 1")
+            .get(m.phone,c.intent,Math.max(m.received-1800000,(c.automation_resumed_at||0)+1),m.received);
+          const following=route.plan?.handoff?statement(db,"SELECT substr(body,1,4096) AS body FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8")
+            .all(m.phone,m.received,m.received,m.seq,m.received+30000).map(row=>row.body):[];
+          route=confirmConflict(rules,m.body,options,route,prior?.ruleId,following);
+        }
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
         // successful-delivery claim. Never include raw attachment locators.
@@ -806,6 +817,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
               pauseContact.run(1,m.phone,!delivered?'delivery_failed':plan.postAttachment?'followup_complete':'special_request');clearFlow.run(m.phone);if(plan.postAttachment)armHandoff();
             }return;}
           const post=delivered?postAttachmentState(rule,plan,s.phone,lang,now()):null;
+          if(reason?.kind==='intent_confirmation'){
+            plan.state.ignoreThrough=statement(db,'SELECT max(rowid) AS seq FROM messages WHERE phone=?').get(m.phone).seq;
+          }
           if(post||plan.state)saveFlow.run(m.phone,JSON.stringify(post||plan.state));else clearFlow.run(m.phone);
           if(plan.menu)return;
           if(switching)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(rule.intent,m.phone);
@@ -829,7 +843,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         // valid continuation must advance, while invalid answers and
         // repeated standalone responses retain the ordinary cooldown.
         const advancing=route?.reason?.kind==='flow'&&!plan.invalid&&!plan.menu;
-        if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&route?.reason?.kind!=='language_preference'&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
+        if(!plan.handoff&&!plan.postAttachment&&!advancing&&!switching&&!['language_preference','intent_confirmation','intent_confirmed'].includes(route?.reason?.kind)&&statement(db,"SELECT 1 FROM messages WHERE phone=? AND reply=? AND state IN ('sent','sending','uncertain') AND received>=? LIMIT 1").get(m.phone,reply,now()-60000)){set('cooldown',rule.intent,reply);return;}
         return (async()=>{
         set('sending',match.intent,reply);const started=performance.now();
         try{
@@ -841,7 +855,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           }});
           utilities.task(m.id,'delivery',started,result.cancelled?'cancelled':result.uncertain?'uncertain':!result.ok?'failed':result.id?'sent':'uncertain',asset?'attachment':'text');
           if(result.cancelled){const latest=statement(db,'SELECT takeover_reason FROM contacts WHERE phone=?').get(m.phone);set('paused',match.intent,'','',latest?.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已取消':'自动回复已取消，未发送');return;}
-          if(!result.ok){if(plan.handoff)commitPlan(false);if(asset){pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);}set(result.uncertain?'uncertain':'failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
+          if(!result.ok){if(plan.handoff)commitPlan(false);if(asset||reason?.kind==='intent_confirmation'){pauseContact.run(1,m.phone,'delivery_failed');clearFlow.run(m.phone);}set(result.uncertain?'uncertain':'failed',match.intent,reply,result.id||'',result.error||'HTTP '+result.status);return;}
           const id=result.id;
           if(id)commitPlan();
           else if(plan.handoff)commitPlan(false);
