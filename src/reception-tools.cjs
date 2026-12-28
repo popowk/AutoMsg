@@ -3,7 +3,7 @@ const {statement,transaction,columns}=require('./sql.cjs');
 const {languages}=require('./localization.cjs');
 const {country}=require('./customer-attribution.cjs');
 const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
-const {semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
+const {confirmConflict,semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
 const {classify}=require('./cloud-intent.cjs');
 const {supportFollowupPlan}=require('./support-followup.cjs');
 const {pendingReply}=require('./special-requests.cjs');
@@ -16,7 +16,7 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
- let state=null,paused=false,optedOut=false,previousLanguage,knownCustomer={},contactIntent='',supportSent=false;const result=[];
+ let state=null,priorId=null,paused=false,optedOut=false,previousLanguage,knownCustomer={},contactIntent='',supportSent=false;const result=[];
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
@@ -46,9 +46,10 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
     }
    }
   }
+  route=confirmConflict(matcher,message,options,route,priorId);
   const {rule,plan,reason}=route||{};
   if(!plan){state=null;result.push({message,state:'unmatched'});continue;}
-  if(!plan.menu&&!plan.sideReply)contactIntent=rule.intent;
+  if(!plan.menu&&!plan.sideReply){contactIntent=rule.intent;priorId=rule.id;}
   const post=postAttachmentState(rule,plan,'simulation',previousLanguage,clock+i);
   state=post||plan.state;paused=plan.handoff&&!post;if(plan.done&&!plan.menu&&!plan.sideReply)knownCustomer=rememberKnown(rule,plan,knownCustomer,clock+i);
   result.push({message,language:previousLanguage,intent:rule.intent,reason:reason||{kind:plan.menu?'directory':'flow'},reply:renderReply(plan.reply,{name:'Customer',phone:phoneInfo.number||'123456789',fields:plan.fields}),mediaId:plan.mediaId||'',fields:plan.fields,state:post?'awaiting_followup':paused?'handoff':plan.sideReply?(plan.dealerLocation&&!plan.done?'collecting':'answered'):plan.menu?'directory':plan.done?'completed':plan.invalid?'invalid':'collecting'});
