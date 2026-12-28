@@ -77,14 +77,22 @@ function createAccess(file,config,save,hashPassword){
   return ids.size?operators().filter(u=>ids.has(u.id)).map(u=>u.username):[];
  }
  const ownerIds=(account,phone)=>sql('SELECT uid FROM assignments WHERE account=? AND phone=? AND active=1 ORDER BY uid').all(account,phone).map(r=>r.uid);
- function transfer(account,phone,id,expected){
-  if(!Array.isArray(expected)||!expected.every(uid=>typeof uid==='string')||byId(id)?.role!=='operator')throw Error('请选择有效的普通用户');
+ function transfer(account,phone,id,expected,unassign=false){
+  if(!Array.isArray(expected)||!expected.every(uid=>typeof uid==='string'))throw Error('请重新打开分配窗口');
+  if(unassign){
+   if(id!==undefined||!expected.length)throw Error('请选择已分配的客户');
+  }else if(byId(id)?.role!=='operator')throw Error('请选择有效的普通用户');
   return transaction(db,()=>{
    const ids=ownerIds(account,phone);
    if(ids.length!==expected.length||ids.some((uid,i)=>uid!==expected[i]))return null;
    if(ids.length===1&&ids[0]===id)return [];
    const changed=Date.now();
    sql('INSERT OR IGNORE INTO assigned_customers VALUES(?,?)').run(account,phone);
+   if(unassign){
+    // Keep the one-time claim consumed even when no operators remain.
+    sql('UPDATE assignments SET active=0,changed=? WHERE active=1 AND account=? AND phone=?').run(changed,account,phone);
+    return ids;
+   }
    sql('UPDATE assignments SET active=0,changed=? WHERE active=1 AND account=? AND phone=? AND uid<>?').run(changed,account,phone,id);
    sql('INSERT OR REPLACE INTO assignments VALUES(?,?,?,?,?)').run(id,account,phone,1,changed);
    return [...new Set([...ids,id])];

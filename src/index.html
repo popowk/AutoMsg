@@ -26,7 +26,11 @@
  <label>分配给<select id="transfer-operator" required></select></label>
  <p id="transfer-note" class="muted"></p>
  <div role="alert" id="transfer-error"></div>
- <div class="actions"><button type="button" id="transfer-cancel">取消</button><button type="submit" id="transfer-submit">确认分配</button></div>
+ <div class="actions">
+  <button type="button" id="transfer-unassign" class="danger-button" hidden>取消分配</button>
+  <button type="button" id="transfer-cancel">关闭</button>
+  <button type="submit" id="transfer-submit">确认分配</button>
+ </div>
 </form>
 </dialog>
 <dialog id="self-dialog" aria-labelledby="self-title">

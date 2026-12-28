@@ -688,6 +688,8 @@ dialog .actions{display:flex;justify-content:flex-end;align-items:center;gap:8px
 #transfer-form h2,#self-form h2{margin-bottom:2px}
 #transfer-current,#transfer-note{color:var(--muted);font-size:12px;margin:0}
 #transfer-form .actions,#self-form .actions{margin-top:4px}
+#transfer-unassign{margin-right:auto}
+@media(max-width:380px){#transfer-unassign{flex-basis:100%}}
 #transfer-operator{font-size:14px}
 #profile-menu summary,.profile-actions{border-bottom:0;margin:0}
 #profile-menu .profile-actions{margin:0;border-bottom:1px solid var(--line)}
