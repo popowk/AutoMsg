@@ -464,6 +464,7 @@ function imageTextRoute(matcher,message,options){
  }
  const input=norm(message);
  if(!input)return null;
+ if(explicitRequestRole(message)==='support'&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
  if(specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
  if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);
