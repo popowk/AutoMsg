@@ -659,7 +659,7 @@ $('save').onclick=action(async()=>{
   rememberRuleVersion(result.version);render();$('error').textContent=current?'已保存并生效':'已保存提交的规则，之后的编辑未保存';
  }catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}
 });
-function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return (reason.from?(reason.from===reason.intent?'BGE-M3 复核一致':'BGE-M3 从 '+reason.from+' 调整'):'BGE-M3 语义匹配')+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',support_no_reply:'技术支持未回复',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',catalogue_sales:'索取产品目录 · 进入采购',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',peer_away_reply:'对方离线自动回复 · 未自动接待',ad_choice:'广告客户 · 采购或代理确认',ad_wait:'等待客户说明需求 · 未重发菜单',ad_project:'广告客户 · 项目采购',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
+function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return (reason.from?(reason.from===reason.intent?'BGE-M3 复核一致':'BGE-M3 从 '+reason.from+' 调整'):'BGE-M3 语义匹配')+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',support_no_reply:'技术支持未回复',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',catalogue_sales:'索取产品目录 · 进入采购',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',peer_away_reply:'对方离线自动回复 · 未自动接待',ad_handoff:'广告菜单 · BGE-M3 未确定销售选项 · 转人工跟进',ad_choice:'广告客户 · 采购或代理确认',ad_wait:'等待客户说明需求 · 未重发菜单',ad_project:'广告客户 · 项目采购',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('rule-audit').onclick=action(async()=>{const saved=snapshot(),control=$('rule-audit');control.disabled=true;try{const result=await api('rule-audit',{rules});if(!isCurrent(saved))return;$('result').textContent=result.issues.length?result.issues.map(x=>x.kind==='keyword_overlap'?(x.alias?'同义词冲突：':'关键词重叠：')+x.keyword+' · '+x.rule+' / '+x.other+(x.priorityTie?' · 优先级相同':''):x.kind==='missing_locale'?x.rule+' · 缺少语言话术：'+x.languages.join('、'):x.rule+' · 未关联产品 PDF').join('\n')+(result.truncated?'\n仅显示前 200 项':''):'未发现常见关键词重叠、缺失话术或 PDF 配置问题（仍建议模拟真实咨询）。';}finally{control.disabled=false;}});
 async function loadWA(view){
  const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;
@@ -736,7 +736,7 @@ async function readStats(currentAccount){
    const card=element('div','','overview-kpi');
    card.append(element('span',label,'metric-label'),element('strong',Number(value??0).toLocaleString('zh-CN'),'metric-value'));kpis.append(card);
   }
-  kpis.append(renderPendingCard(dashboard.pending));
+  kpis.append(renderPendingCard(dashboard.pending,dashboard.pendingGroups));
   box.append(kpis);
  }
  const charts=element('div','','overview-charts');
@@ -756,7 +756,7 @@ async function readStats(currentAccount){
  const scroll=element('div','','period-scroll');scroll.tabIndex=0;scroll.append(table);box.append(scroll);
  box.renderKey=periodKey;
 }
-function renderPendingCard(count){
+function renderPendingCard(count,groups){
  const open=action(async()=>{
   if(!canLeaveConversation())return;
   resetConversation();setInboxView(false);clearTimeout(searchTimer);
@@ -764,8 +764,19 @@ function renderPendingCard(count){
   tab('inbox');await loadInbox();
  });
  const card=button('',open,{cls:'overview-kpi pending-kpi'});
- card.append(element('span','待人工回复','metric-label'),element('strong',Number(count??0).toLocaleString('zh-CN'),'metric-value'));
- card.setAttribute('aria-label','查看待人工回复的客户，共 '+Number(count??0)+' 位');
+ const total=Number(count??0).toLocaleString('zh-CN');
+ card.append(element('span','待跟进客户','metric-label'),element('strong',total,'metric-value'));
+ let label='查看待跟进客户，共 '+total+' 位';
+ if(groups){
+  const detail=element('span','','followup-groups');
+  for(const [key,name] of [['sales','销售'],['technical','技术'],['other','其他']]){
+   const text=name+' '+Number(groups[key]??0).toLocaleString('zh-CN');
+   detail.append(element('span',text));label+='，'+text;
+  }
+  card.append(detail);
+ }
+ card.title='已转人工且尚未检测到人工回复的客户，按当前意向分组。分组不代表实际分配。';
+ card.setAttribute('aria-label',label);
  return card;
 }
 function renderInboundTrend(points){
@@ -921,8 +932,8 @@ async function readInbox(flight){
    const number=element('span','','contact-number-row'),numberText=element('small',c.number||(c.phone.startsWith('lid:')?'暂未获取号码':'+'+c.phone),'contact-number');numberText.title=numberText.textContent;number.append(numberText);
    if(c.source==='ad'){const ad=element('span','AD','contact-ad');ad.title='广告客户';ad.setAttribute('aria-label','广告客户');number.append(ad);}else if(c.source==='post'){const post=element('span','POST','contact-source');post.title='帖子来源';number.append(post);}
    b.append(number);
-   const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.pending_manual?'待人工':c.paused?'人工接管':'','contact-control-state');
-   for(const field of [country,intent,control])field.title=field.textContent;if(c.pending_manual){control.title='人工接管 · 尚未人工回复'+(c.pending_since?' · 最早待回复 '+beijingTime(c.pending_since):'');control.classList.add('pending-manual');}
+   const meta=element('span','','contact-meta'),country=element('span',c.country||'','contact-country'),intent=element('span',c.intent||'','contact-intent'),control=element('span',c.opted_out?'已退订':c.pending_manual?'待跟进':c.paused?'人工接管':'','contact-control-state');
+   for(const field of [country,intent,control])field.title=field.textContent;if(c.pending_manual){control.title='待跟进 · 尚未检测到人工回复'+(c.pending_since?' · 最早待回复 '+beijingTime(c.pending_since):'');control.classList.add('pending-manual');}
    meta.append(country,intent,control);b.append(meta);b.title=[c.display_name||c.name,c.number,c.country,c.intent,c.source==='ad'?'广告客户':'',c.opted_out?'已退订':c.paused?'人工接管':''].filter(Boolean).join(' · ');b.onclick=action(()=>openConversation(c.phone));
    row.append(b);if(data.selectedContact?.phone===c.phone)row.classList.add('pinned-contact');nextRows.push(row);
   }
@@ -1441,7 +1452,7 @@ function renderIntentRecognition(value){
  $('intent-recognition-enabled').checked=value.enabled===true;
  if(!value.enabled)$('simulation-ai').checked=false;
  $('simulation-ai').disabled=!value.enabled;
- $('simulation-ai-hint').textContent=value.enabled?'勾选后，符合条件的首条消息会脱敏并提交模型，消耗识别额度。广告模拟和案例回放仅用本地规则。':'可在系统设置中启用意向识别。';
+ $('simulation-ai-hint').textContent=value.enabled?'勾选后，普通模拟仅提交首条消息，广告模拟仅提交菜单后第一条需辅助判断的需求。文本会脱敏并消耗识别额度。案例回放只用本地规则。':'可在系统设置中启用意向识别。';
  $('intent-recognition-priority').value=value.priority||'ai';
  $('intent-recognition-budget').value=value.dailyRequests??1000;
  $('intent-recognition-key').value='';
@@ -1777,9 +1788,9 @@ function renderSimulation(root,label,turns,comparison){
  if(comparison){
   const {local,semantic,semanticState}=comparison;
   const names={purchase:'采购',distributor:'代理合作',catalog:'产品目录',technical:'技术参数',support:'技术支持',human:'人工协助',oem:'OEM/ODM 定制'};
-  const states={confirmed:'与本地询价判断一致',protected:'保留明确项目询价',advertisement:'广告接待优先，未调用模型',local:'本地规则优先，未调用模型',disabled:'意向识别未启用',unresolved:'未明确或服务不可用，沿用本地判断',matched:'采用语义匹配结果',no_rule:'没有可用规则，沿用本地判断'};
+  const states={confirmed:'与本地询价判断一致',protected:'保留明确项目询价',advertisement:'广告菜单无需模型辅助',ad_handoff:'未确定可用的采购或代理选项，确认收到并转人工',local:'本地规则优先，未调用模型',disabled:'意向识别未启用',unresolved:'未明确或服务不可用，沿用本地判断',matched:'采用语义匹配结果',no_rule:'没有可用规则，沿用本地判断'};
   const card=element('div','','simulation-compare');
-  card.append(element('strong','首条消息对照'),element('div','本地规则 · '+[local.intent||'未分类',intentReason(local.reason)].filter(Boolean).join(' · ')),
+  card.append(element('strong',comparison.turn?'第 '+comparison.turn+' 条消息对照':'首条消息对照'),element('div','本地规则 · '+[local.intent||'未分类',intentReason(local.reason)].filter(Boolean).join(' · ')),
    element('div',['BGE-M3',semantic?names[semantic.intent]||semantic.intent:'',semantic?'相似度 '+semantic.score.toFixed(3)+' · 分差 '+semantic.margin.toFixed(3):'',states[semanticState]].filter(Boolean).join(' · ')));
   root.append(card);
  }

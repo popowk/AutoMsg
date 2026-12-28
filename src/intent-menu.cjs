@@ -191,6 +191,17 @@ function postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry='',ph
 // The live queue and both previews must agree on which local decisions
 // are eligible for review. Callers separately enforce consent and state.
 function semanticMode(matcher,message,clock,reason,preferSemantic){
+ if(reason?.kind==='ad_wait'){
+  // Only review substantive free text after a delivered ad menu. Never let
+  // semantics override a local selection, explicit request or rule conflict.
+  const text=norm(message).replace(/[.!?。，！？،؟\s]+$/u,'').trim();
+  if(!/\p{L}.*\p{L}/su.test(text)||text.length<3||isGreeting(text)||isAcknowledgement(text)||isQuietAcknowledgement(text)||isPeerAwayReply(text)||
+    /\b(?:not interested|no need|not looking for|(?:do not|don['’]?t|never) (?:want|need|wish|intend))\b|不感兴趣|不想|不需要|无意/u.test(text)||
+    /^(?:yes|yeah|yep|no|nope|sure|maybe|both|neither|interested|(?:i['’]?m|i am) interested|option\s*\d+|是的?|好的?|可以|都要|感兴趣|oui|non|sí|sim|نعم|لا|হ্যাঁ|না)$/u.test(text))return '';
+  if(explicitRequestRole(message))return '';
+  const decision=matcher.decide(message,clock);
+  return decision.match||decision.candidates.length?'':'ad';
+ }
  if(message.trim().length<5||isGreeting(message)||isAcknowledgement(message))return '';
  if(preferSemantic&&reason?.kind==='explicit_request'&&reason.role==='support'){
   return mixedSalesSupport(message)&&matcher.quickFor('purchase',message,clock)?'mixed':'';
@@ -207,7 +218,7 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
  if(!eligible)return '';
  return mixedSalesSupport(message)?'mixed':'quick';
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const requested=requestedLanguage(message),lang=requested||adPrefillLanguage||language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null;
@@ -370,6 +381,18 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    if(!decision.candidates.length&&distributorTypo(input.replace(/[.!?]+$/u,''))){
     const dealer=matcher.semanticFor?.('distributor',message,clock);
     if(dealer&&state.menu.some(item=>item.id===dealer.id))return choose(dealer,{kind:'ad_sales'},message);
+   }
+   if(adReviewed&&!decision.candidates.length){
+    const index=semanticIntent==='purchase'?0:semanticIntent==='distributor'?1:-1;
+    const selected=index>=0&&matcher.semanticFor?.(semanticIntent,message,clock);
+    if(selected&&state.menu[index]?.id===selected.id&&sales.some(r=>r.id===selected.id)){
+     return choose(selected,{kind:'cloud_intent'},index===0&&state.purchaseDraft?state.purchaseDraft:prefillInput||message);
+    }
+    // Uncertain, unavailable or outside the two choices. Acknowledge once
+    // and leave the customer for a person, without sending a sales file.
+    const intent=semanticIntent==='support'?'Technical support':semanticIntent==='technical'?'Technical parameter inquiry':'Human assistance';
+    const reply=pendingReply(lang);
+    return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'ad_handoff'}};
    }
    // The menu has already been delivered. A vague answer or invalid option
    // does not choose a role and must not generate another copy of the menu.

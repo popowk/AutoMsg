@@ -172,11 +172,24 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  function unreadCount(allowed){
   return allowed?statement(db,'SELECT COUNT(*) AS messages,COUNT(DISTINCT phone) AS customers FROM messages WHERE unread=1 AND phone IN (SELECT value FROM json_each(?))').get(JSON.stringify(allowed)):allUnread();
  }
- const pendingSql='SELECT COUNT(*) AS n FROM contacts c WHERE '+pendingManual;
- const allPending=cachedQuery(db,()=>statement(db,pendingSql).get().n);
- function pendingCount(allowed){
-  return allowed?statement(db,pendingSql+' AND c.phone IN (SELECT value FROM json_each(?))').get(JSON.stringify(allowed)).n:allPending();
+ // Group the same customers as the inbox filter, after applying permissions.
+ // The grouping suggests who should follow up and does not assign ownership.
+ const sales=new Set(['purchase','sales','采购','购买','采购询价','销售','询价','distributor','dealer','partner','代理','代理商','经销商','代理合作','oem/odm','oem','odm','定制','catalog','catalogue','产品目录','local distributor inquiry','commercial inquiry','shipping inquiry']);
+ const technical=new Set(['support','technical support','technical support contact','technical parameter inquiry','技术支持','技术参数','售后','售后支持']);
+ function readPending(allowed){
+  const category=contactColumns.has('intent')?'lower(trim(c.intent))':"''";
+  const scope=allowed?' AND c.phone IN (SELECT value FROM json_each(?))':'';
+  const rows=statement(db,'SELECT '+category+' AS category,COUNT(*) AS n FROM contacts c WHERE '+pendingManual+scope+' GROUP BY 1').all(...(allowed?[JSON.stringify(allowed)]:[]));
+  const counts={sales:0,technical:0,other:0};
+  for(const {category,n} of rows)counts[sales.has(category)?'sales':technical.has(category)?'technical':'other']+=n;
+  return counts;
  }
+ const allPending=cachedQuery(db,()=>readPending());
+ function pendingSummary(allowed){
+  const pendingGroups=allowed?readPending(allowed):{...allPending()};
+  return {pending:pendingGroups.sales+pendingGroups.technical+pendingGroups.other,pendingGroups};
+ }
+ function pendingCount(allowed){return pendingSummary(allowed).pending;}
  let searchKey='',searchRows=null;
  function search(q,stage='',level='',page=1,unread=false,category='',lookahead=false,pending=false,sort='',scope='',allowed=null){
   // Keep existing defaults. Intent ranking uses the configured lead level,
@@ -323,6 +336,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
   finally{active--;}
   return statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
  }
- return {conversation,conversationOriginal,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,pendingCount,active:()=>active};
+ return {conversation,conversationOriginal,search,categories,contactRow,stats,dashboardTrend,intentDistribution,receptionStats,reply,profile,exportCustomers,markRead,unreadCount,pendingCount,pendingSummary,active:()=>active};
 }
 module.exports={periods,createWorkbench};
