@@ -214,3 +214,34 @@ test('reception presentation settings are versioned, account-specific and used b
  assert.equal((await request('whatsapp'+a,{kind:'native',label:'Renamed',enabled:false})).status,200);
  assert.deepEqual((await (await request('reception-presentation'+a)).json()).settings,settings);
 });
+
+test('a hot update separates UI paths even when a proxy caches unversioned scripts',async t=>{
+ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-webassets-'));
+ t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}));
+ async function paths(version){
+  const service=createServer({dataDir,version,port:0});
+  const base='http://127.0.0.1:'+await service.listen();
+  try{
+   const home=await fetch(base);
+   assert.match(home.headers.get('cache-control'),/no-store/);
+   const html=await home.text();
+   assert.match(html,/id="transfer-unassign"/);
+   const urls=[...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(m=>m[1]);
+   assert.deepEqual(urls.map(url=>path.basename(url)).sort(),['sales-templates.js','ui.css','ui.js']);
+   for(const url of urls){
+    assert.match(url,/^\/assets\/[0-9a-f]{20}\/[^/]+$/);
+    const asset=await fetch(base+url);
+    assert.equal(asset.status,200);
+    assert.ok(asset.headers.get('content-type').startsWith(url.endsWith('.js')?'text/javascript':'text/css'));
+    const body=await asset.text();
+    assert.equal(body,fs.readFileSync(path.join(__dirname,'../src',path.basename(url)),'utf8'));
+    assert.equal(await (await fetch(base+'/'+path.basename(url))).text(),body);
+   }
+   assert.notEqual((await fetch(base+path.dirname(urls[0])+'/server.cjs')).status,200);
+   return urls;
+  }finally{service.stopEvents();await new Promise(resolve=>service.server.close(resolve));}
+ }
+ const before=await paths('0.2.9'),after=await paths('0.2.10');
+ assert.ok(after.every(url=>!before.includes(url)));
+ assert.deepEqual(await paths('0.2.10'),after);
+});

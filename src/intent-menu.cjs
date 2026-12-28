@@ -196,6 +196,8 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
   return mixedSalesSupport(message)&&matcher.quickFor('purchase',message,clock)?'mixed':'';
  }
  if(reason&&!['directory','fallback','menu_wait','match','conflict'].includes(reason.kind))return '';
+ // A disabled or excluded partner rule must not fall back to an AI support reply.
+ if(explicitRequestRole(message)==='distributor')return '';
  const decision=matcher.decide(message,clock);
  if(!decision.match&&!decision.candidates.length)return !reason||['directory','fallback','menu_wait'].includes(reason.kind)?'unmatched':'';
  if(!preferSemantic)return '';
@@ -246,7 +248,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  };
  // Route explicit requests before secondary keywords such as warranty or
  // password configuration. A project quote already includes product detail.
- const role=explicitRequestRole(message),strong=role&&matcher.quickFor?.(role,message,clock);
+ const role=explicitRequestRole(message);
+ const strong=role&&matcher.quickFor?.(role,message,clock)||
+  (!current&&role==='distributor'&&matcher.semanticFor?.(role,message,clock));
  if(strong&&(!current||current.receptionMode==='quick')){
   if(preferSemantic&&role==='support'&&['purchase','support'].includes(semanticIntent)&&mixedSalesSupport(message)){
    const reviewed=matcher.quickFor(semanticIntent,message,clock);
@@ -388,7 +392,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
  }
  const decision=matcher.decide(message,clock);
- if(role!=='purchase'&&preferSemantic&&semanticIntent&&!valid&&!advertisement&&input){
+ const allowSemantic=role!=='purchase'&&role!=='distributor'&&semanticIntent&&!advertisement&&input;
+ if(allowSemantic&&preferSemantic&&!valid){
   const candidate=semanticIntent==='catalog'?(!decision.match||isCatalogueRule(decision.match)?purchaseRule:null):matcher.quickFor?.(semanticIntent,message,clock);
   if(candidate&&(!decision.match||matcher.find(decision.match.id)?.receptionMode==='quick'&&matcher.find(decision.match.id)?.mode==='contains')&&decision.candidates.every(r=>r.receptionMode==='quick'&&r.mode==='contains'))return choose(candidate,{kind:'cloud_intent'},prefillInput||message);
  }
@@ -397,7 +402,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return choose(matcher.find(decision.match.id),{kind:'match',evidence:decision.evidence},confirmation?state.purchaseDraft:prefillInput||message);
  }
  if(decision.candidates.length){const route=guide(matcher,clock,account,false,decision.candidates,lang);return route?{...route,reason:{kind:'conflict',candidates:decision.candidates.slice(0,20).map(r=>label(r,lang))}}:null;}
- if(role!=='purchase'&&semanticIntent&&(!valid||waiting&&!state.adChoice)&&!advertisement&&input){
+ if(allowSemantic&&(!valid||waiting&&!state.adChoice)){
   const rule=semanticIntent==='support'?matcher.quickFor?.('support',message,clock):semanticIntent==='catalog'?purchaseRule:matcher.semanticFor?.(semanticIntent,message,clock);
   if(rule)return choose(rule,{kind:'cloud_intent'},prefillInput||message);
  }
