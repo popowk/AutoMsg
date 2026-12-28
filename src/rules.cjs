@@ -72,6 +72,18 @@ function projectQuote(t){
  const english=/\b(?:rfq|request for quotation|please (?:quote|price)|(?:send|provide|request|need|like)\s+(?:us\s+)?(?:a\s+)?(?:quote|quotation|unit price)|(?:plan|want|need|looking) to (?:buy|purchase|order))\b/u;
  return chinese.test(t)||english.test(t);
 }
+// Applying for distribution rights is different from asking for the address
+// of a distributor or identifying oneself as an existing dealer.
+function distributorApplication(t){
+ if(/\b(?:do not|don['’]?t|not|never|no longer)\s+(?:(?:want|wish|intend|looking)\s+to\s+|interested\s+in\s+|looking\s+for\s+)?(?:become|becoming|be|take|taking|apply|applying|obtain|obtaining|seeking|(?:a |the |your )?(?:dealership|distributorship|distribution rights))\b/u.test(t))return false;
+ if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
+ const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|regional|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
+ if(rights.test(t))return true;
+ // A menu heading on its own is not enough to outweigh a support request.
+ return /^(?:distributor|dealer|reseller)[ \t]*[:\r\n]/u.test(t)&&
+  /\b(?:distributor|dealer|reseller)\s+(?:target|policy|program|requirements?|terms|price list)\b/u.test(t)&&
+  /\b(?:moq|minimum order|trial order|sample order|fob)\b/u.test(t);
+}
 // Strong request evidence is narrower than an isolated keyword: product
 // features and warranty terms do not by themselves indicate a support case.
 function requestSignal(message){
@@ -86,7 +98,10 @@ function requestSignal(message){
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
  if(oem.test(t)&&!negatedOEM.test(t))return 'oem';
- if(/(?:\b(?:become|be|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t)&&!/\b(?:don't want to|do not want to|not interested in)\s+(?:become|be)\b/iu.test(t))return 'distributor';
+ if(distributorApplication(t)){
+  if(/\b(?:broken|stopped working|not working|cannot connect|need repairs?|(?:file|open|submit|make|need|have) (?:a |an? existing )?warranty claim)\b|坏了|无法使用|无法连接|需要维修|申请保修|报修/u.test(t))return 'support';
+  return 'distributor';
+ }
  if(quote){
   if(/(?:坏了|坏掉|无法使用|无法连接|需要维修|申请保修|报修)|\b(?:broken|not working|cannot connect|warranty claim|need repairs?)\b/u.test(t))return 'support';
   return 'purchase';
@@ -126,9 +141,9 @@ function compileRules(rules=[],presentation=null){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
-   // Password configuration and warranty terms in an RFQ aren't fault
-   // reports, even when the configured sales rule is currently unavailable.
-   if(rule.mode==='contains'&&rule.intent==='Support'&&requestRole()==='purchase')continue;
+   // Warranty policies in applications and specifications are not support
+   // cases, even if the relevant sales rule is temporarily unavailable.
+   if(rule.mode==='contains'&&rule.intent==='Support'&&['purchase','distributor'].includes(requestRole()))continue;
    const evidenceByTerm=new Map();
    for(const spec of terms){
     if(spec.term==='support'&&/\bsupport\s+(?:our|a|the)\s+(?:large.scale\s+)?(?:cctv\s+)?(?:procurement|purchase|project)/iu.test(input.raw))continue;

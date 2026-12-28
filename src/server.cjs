@@ -78,8 +78,29 @@ function createRequestTracker(now=Date.now){
  }
  return {begin,active:()=>active,idle:(manual=false)=>active===0&&(manual||now()-lastActivity>=1500)};
 }
+// Some reverse proxies cache JS and CSS separately even when HTML is fresh.
+// Give each build its own paths, including when a CDN ignores query strings.
+function loadWebAssets(version){
+  const assets=new Map(),hash=crypto.createHash('sha256').update(version);
+  let html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  hash.update(html);
+  for(const name of ['ui.js','ui.css','sales-templates.js']){
+    const data=fs.readFileSync(path.join(__dirname,name));
+    hash.update(name).update(data);
+    assets.set('/'+name,data);
+  }
+  const prefix='/assets/'+hash.digest('hex').slice(0,20);
+  for(const [route,data] of [...assets]){
+    // Keep the original URLs for pages still open during an update.
+    assets.set(prefix+route,data);
+    html=html.replaceAll('"'+route+'"','"'+prefix+route+'"');
+  }
+  assets.set('/',html);
+  return assets;
+}
 function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,bindHost='127.0.0.1',updateTarget='lite',readReleaseRows}) {
   if(bindHost!=='127.0.0.1')throw Error('仅允许本机反向代理');
+  const webAssets=loadWebAssets(version);
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
   const cloudGuard=createCloudGuard({ledger:createCloudUsage(path.join(dataDir,'cloud-usage.json'))});
   const file = path.join(dataDir,'settings.json');
@@ -157,11 +178,10 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const deny=()=>json(res,403,{error:'没有访问权限'});
       const currentAdmin=()=>access.session(sid)?.role==='admin';
       if(method==='GET'&&route==='/logo.png'){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache'});return res.end(require('./brand.cjs'));}
-      if(method==='GET' && ['/', '/ui.js','/ui.css','/sales-templates.js'].includes(route)) {
-        const name=route==='/'?'index.html':route.slice(1);
+      if(method==='GET'&&webAssets.has(route)){
         const type=route==='/'?'text/html':route.endsWith('.js')?'text/javascript':'text/css';
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});
-        return res.end(fs.readFileSync(path.join(__dirname,name)));
+        return res.end(webAssets.get(route));
       }
       if(method==='GET' && route==='/api/auth') return json(res,200,{configured:!!config.password,authenticated:authed,canSetup:local,version,bootId,...(authed?{user:access.describe(user)}:{}),...(admin?{update:getUpdate(),canMigrate:local}:{})});
       if(method==='POST' && route==='/api/setup') {
@@ -638,7 +658,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const cleanupTimer=setInterval(cleanup,3600000);cleanupTimer.unref();
   const monitorTimer=setInterval(()=>{notificationLinks.sweep();void accounts.monitorTick().catch(()=>{});},30000);monitorTimer.unref();
   server.on('close',()=>{access.close();notificationLinks.close();clearInterval(cleanupTimer);clearInterval(monitorTimer);events.close();accounts.close();});
-  function health(){validateRules(config.rules);const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),ui=fs.readFileSync(path.join(__dirname,'ui.js'),'utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
+  function health(){validateRules(config.rules);const html=webAssets.get('/'),ui=webAssets.get('/ui.js').toString('utf8');new Function(ui);const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));for(const m of ui.matchAll(/\$\('([^']+)'\)/g))if(!ids.has(m[1]))throw Error('页面控件缺失');for(const a of config.accounts){validateRules(a.rules);accounts.service(a.phone).health();}return true;}
   return {server,health,overview:accounts.overview,stopEvents:()=>{events.close();},getChannel:()=>'stable',getProxy:()=>config.updateProxy||'',setDraining:value=>{draining=!!value;accounts.setDraining(draining);},canRestart:(manual=false)=>requests.idle(manual)&&accounts.idle(),autoUpdate,canAutoRestart:()=>autoUpdate()&&!hasSession()&&requests.idle()&&accounts.idle(),listen:()=>new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,bindHost,()=>{server.removeListener('error',reject);accounts.recover();resolve(server.address().port);});
