@@ -268,6 +268,32 @@ function confirmConflict(matcher,message,options,route,priorId,following=[]){
  }
  return route;
 }
+// Experience describes the customer, not a request for a PDF or dealership.
+// Keep only a flag in the current menu. Never forward earlier turns to a model.
+function contractorReply(matcher,message,options,decision,purchase){
+ const {state,clock,account,lang}=options;
+ if(lang!=='en'||!purchase?.handoff||purchase.receptionMode!=='quick'||!eligible(purchase,clock))return null;
+ if(state&&(!state.menu?.some(item=>item.id===purchase.id)||state.adChoice||state.confirmIntent))return null;
+ if(decision.candidates.length||decision.match&&decision.match.id!==purchase.id)return null;
+ const text=norm(message).replace(/\s+/gu,' ');
+ if(text.length>600||/[?？]|\b(?:not|no|never|cannot|can't|stopped|failed|broken|problems?|issues?|offline|repair|password|support|need|want|looking|buy|order|purchase|quote|pricing|price|catalog(?:ue)?|dealer|distributor|oem|odm|apply|jobs?|vacanc(?:y|ies))\b/iu.test(text))return null;
+ const intro=/\b(?:we|i|our company|our team)\b/u.test(text)&&
+  /\b(?:cctv|video surveillance|security cameras?)\b/u.test(text)&&
+  (/\b(?:work(?:ing|ed)?|install(?:ing|ed)?|experience|been in)\b/u.test(text)&&/\b(?:\d{1,2}\+?|one|two|three|five|ten|fifteen|twenty)\s*(?:years?|yrs?)\b/u.test(text)||
+   /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
+ const projects=/\b(?:projects?|tenders?|bids?)\b/u.test(text);
+ if(!intro&&!state?.contractorIntro)return null;
+ if(!intro&&!projects)return null;
+ const intent='Commercial inquiry',rule={intent};
+ if(projects){
+  const reply=state?.contractorIntro?'':'Thank you for sharing your background. Could you send the equipment list or specifications for a current project? Our regional sales team can help with product selection.';
+  return {rule,match:{intent,reply},reason:{kind:'contractor_project'},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
+ }
+ const next=state||guide(matcher,clock,account,false,null,lang)?.plan.state;
+ if(!next)return null;
+ const reply=state?.contractorIntro?'':'Thanks for sharing your background. Are you sourcing equipment for a current project or exploring a longer-term partnership? For a project, could you share the equipment list or specifications?';
+ return {rule,match:{intent,reply},reason:{kind:'contractor_intro'},plan:{reply,state:{...next,contractorIntro:true},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false,menuReviewed=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
@@ -424,6 +450,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    const route=guide(matcher,clock,account,false,salesDecision.candidates,lang);
    if(route)return {...route,reason:{kind:'conflict',candidates:salesDecision.candidates.slice(0,20).map(r=>label(r,lang))}};
   }
+ }
+ if(!role&&!adContext&&(waiting||first&&!valid)){
+  const contractor=contractorReply(matcher,message,{state:waiting?state:null,clock,account,lang},decision0,purchaseRule);
+  if(contractor)return contractor;
  }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
