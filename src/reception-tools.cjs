@@ -12,7 +12,7 @@ const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages,options={}){
  return runConversation(compileRules(validateRules(rules),options.presentation),messages,options);
 }
-function runConversation(matcher,messages,{advertisement=false,semantic=null,adReviewIndex=-1,preferSemantic=false,clock=Date.now(),phone=''}={}){
+function runConversation(matcher,messages,{advertisement=false,semantic=null,reviewIndex=-1,preferSemantic=false,clock=Date.now(),phone=''}={}){
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
@@ -30,10 +30,10 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,adR
   previousLanguage=language(message,previousLanguage);
   const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
   let route=routeIntent(matcher,message,options);
-  if(advertisement&&i===adReviewIndex&&semanticMode(matcher,message,clock+i,route?.reason,preferSemantic)==='ad'){
-   route=routeIntent(matcher,message,{...options,adReviewed:true,semanticIntent:semantic?.intent});
+  if(i===reviewIndex&&semanticMode(matcher,message,clock+i,route?.reason,false)===(advertisement?'ad':'menu')){
+   route=routeIntent(matcher,message,{...options,adReviewed:advertisement,menuReviewed:!advertisement,semanticIntent:semantic?.intent});
   }
-  const mode=i===0&&semantic&&!advertisement&&semanticMode(matcher,message,clock+i,route?.reason,preferSemantic);
+  const mode=reviewIndex<0&&i===0&&semantic&&!advertisement&&semanticMode(matcher,message,clock+i,route?.reason,preferSemantic);
   if(mode){
    if(['technical','human'].includes(semantic.intent)&&mode==='unmatched'){
     const intent=semantic.intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(previousLanguage);
@@ -63,15 +63,15 @@ async function simulateConversation(rules,messages,settings,{advertisement=false
  if(!compareAI)return {turns};
  const local=turns[0],message=messages[0];
  const keepLocal=(semanticState,semantic)=>({turns,comparison:{local,semanticState,semantic}});
- if(advertisement){
-  const adReviewIndex=turns.findIndex((turn,i)=>turn.reason?.kind==='ad_wait'&&semanticMode(matcher,messages[i],clock+i,turn.reason,false)==='ad');
-  if(adReviewIndex<0)return keepLocal('advertisement');
-  const comparison={local:turns[adReviewIndex],turn:adReviewIndex+1};
+ const reviewIndex=turns.findIndex((turn,i)=>turn.reason?.kind===(advertisement?'ad_wait':'menu_wait')&&semanticMode(matcher,messages[i],clock+i,turn.reason,false)===(advertisement?'ad':'menu'));
+ if(advertisement||reviewIndex>=0){
+  if(reviewIndex<0)return keepLocal('advertisement');
+  const comparison={local:turns[reviewIndex],turn:reviewIndex+1};
   if(!settings?.enabled||!settings.key)return {turns,comparison:{...comparison,semanticState:'disabled'}};
-  const semantic=await classify(settings,messages[adReviewIndex],fetchImpl,{cloudGuard});
-  const assisted=runConversation(matcher,messages,{...options,semantic,adReviewIndex});
-  const matched=assisted[adReviewIndex].reason?.kind==='cloud_intent';
-  return {turns:assisted,comparison:{...comparison,semantic,semanticState:matched?'matched':'ad_handoff'}};
+  const semantic=await classify(settings,messages[reviewIndex],fetchImpl,{cloudGuard});
+  const assisted=runConversation(matcher,messages,{...options,semantic,reviewIndex});
+  const matched=assisted[reviewIndex].reason?.kind==='cloud_intent';
+  return {turns:assisted,comparison:{...comparison,semantic,semanticState:matched?'matched':advertisement?'ad_handoff':'menu_handoff'}};
  }
  const preferSemantic=settings?.priority==='ai';
  const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
