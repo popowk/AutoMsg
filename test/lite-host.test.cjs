@@ -72,7 +72,14 @@ test('Lite hot update requires manual approval, activates and rolls back invalid
   assert.equal((await hot.check(next,'stable')).state,'staged');assert.equal(hot.approvePending(broken,'stable'),true);
   host=await start({root,key,port:0,trust,fetchImpl});assert.equal(host.version,next);
   assert.equal((await fetch(host.url+'/api/auth')).ok,true);
-  assert.match((await host.check()).state,/最新版/);
+  const recovered=await host.check();assert.equal(recovered.canRetry,true);assert.match(recovered.state,/回退/);
+ const status=await fetch(host.url+'/api/auth',{headers:{Cookie:cookie}}).then(r=>r.json());
+ assert.equal(status.update.failures.at(-1).phase,'加载服务模块');
+ assert.ok(!JSON.stringify(status.update).includes('broken runtime'));
+ assert.equal((await request('/api/update-retry',{version:broken})).status,401);
+ assert.equal((await request('/api/update-retry',{version:next},cookie)).status,409);
+ assert.equal((await request('/api/update-retry',{version:broken},cookie)).status,200);
+ assert.match((await host.check()).state,/手动确认/);
  }finally{try{await host?.close();}finally{fs.rmSync(temp,{recursive:true,force:true});}}
 });
 
@@ -100,19 +107,20 @@ test('automatic update policy defaults on, preserves authenticated browser work 
 });
 test('automatic installation waits without draining while browser or message work is active',()=>{
  const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8').replace(/\r\n/g,'\n');
- const a=source.indexOf(' function queueAutomatic(delay=30000){'),b=source.indexOf(' async function check(){',a);assert.ok(a>=0&&b>a);
+ const a=source.indexOf(' function queueAutomatic(delay=30000){'),b=source.indexOf(' async function check(',a);assert.ok(a>=0&&b>a);
  const code=source.slice(a,b);
  const h=new Function(`
   let autoTimer=null,updatesStarted=true,stopped=false,staged={version:'0.1.99'},restartTimer=null,busy=false,allowed=false,called=0,id=0;
   const timers=new Map(),service={canAutoRestart:()=>allowed},apply=v=>{called++;return {ok:true};};
   const setTimeout=(fn,ms)=>{const token={id:++id,unref(){}};timers.set(token,{fn,ms});return token;},clearTimeout=token=>timers.delete(token);
   ${code}
-  return {queueAutomatic,allow:()=>allowed=true,setBusy:v=>busy=v,count:()=>called,timers,fire:()=>{const [token,t]=timers.entries().next().value;timers.delete(token);t.fn();},stop:()=>stopped=true};
+  return {queueAutomatic,manual:v=>staged.manualOnly=v,allow:()=>allowed=true,setBusy:v=>busy=v,count:()=>called,timers,fire:()=>{const [token,t]=timers.entries().next().value;timers.delete(token);t.fn();},stop:()=>stopped=true};
  `)();
  h.queueAutomatic();h.queueAutomatic(2000);assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,2000);
  h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);assert.equal([...h.timers.values()][0].ms,30000);
  h.allow();h.setBusy(true);h.fire();assert.equal(h.count(),0);assert.equal(h.timers.size,1);
  h.setBusy(false);h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
+ h.manual(true);h.queueAutomatic();assert.equal(h.timers.size,0);h.manual(false);
  h.queueAutomatic();h.stop();h.fire();assert.equal(h.count(),1);assert.equal(h.timers.size,0);
 });
 
@@ -145,7 +153,7 @@ test('trial startup verifies the engine and rolls back if it cannot load',async(
 });
 
 test('update download result is discarded when selected channel changes in flight',async()=>{
- const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8'),a=source.indexOf(' async function check(){'),b=source.indexOf(' function apply(v){',a);
+ const source=fs.readFileSync(path.join(__dirname,'../scripts/lite-host.cjs'),'utf8'),a=source.indexOf(' async function check('),b=source.indexOf(' function apply(v){',a);
  assert.ok(a>=0&&b>a);
  const create=new Function(source.slice(a,b)+
  "let channel='preview',stopped=false,busy=false,restartTimer=null,update={},boot={version:'0.1.1'},staged=null,recheckTimer=null,cancelled=0,finish;const service={getChannel:()=>channel,getProxy:()=>''},hot={check:()=>new Promise(r=>finish=r),cancelPending:()=>cancelled++},queueAutomatic=()=>{};const setTimeout=()=>({unref(){}}),clearTimeout=()=>{};return {check,switchChannel:()=>channel='stable',resolve:()=>finish({state:'staged',channel:'preview',version:'0.1.2'}),cancelled:()=>cancelled,staged:()=>staged};");

@@ -20,7 +20,7 @@ test('stage, rollback failed trial, activate new version and reject corrupted ca
  const create=()=>createHot({root,trust,installed:'0.1.1',fetchImpl});
  try{let h=create();bad=true;await assert.rejects(h.check('0.1.1','preview'),/checksum/);bad=false;
  assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().trial,true);
- h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'current');
+ h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'rollback');
  v='0.1.3';assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().version,v);h.healthy();assert.equal(create().boot().version,v);
  fs.writeFileSync(path.join(root,v+'.bundle'),'corrupt');assert.equal(create().boot().version,'0.1.1');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
@@ -44,11 +44,11 @@ test('activated runtime startup rejection restores packaged runtime without redo
   h=create();assert.deepEqual(h.boot(),{version:v,dir:path.join(root,'runtime-'+v),trial:false});
   assert.equal(h.rejectBoot('0.9.9'),false);assert.equal(h.rejectBoot(v),true);assert.equal(h.rejectBoot(v),false);
   assert.equal(fs.existsSync(path.join(root,v+'.bundle')),false);
-  h=create();assert.deepEqual(h.boot(),{version:'0.1.1',dir:null,trial:false});assert.equal((await h.check('0.1.1','preview')).state,'current');
+  h=create();assert.deepEqual(h.boot(),{version:'0.1.1',dir:null,trial:false});assert.equal((await h.check('0.1.1','preview')).state,'rollback');
   v='0.1.3';assert.equal((await h.check('0.1.1','preview')).state,'staged');assert.equal(h.boot().version,v);h.healthy();
   v='0.1.4';assert.equal((await h.check('0.1.3','preview')).state,'staged');assert.equal(h.boot().trial,true);
   assert.equal(h.rejectBoot(v),true);h=create();assert.equal(h.boot().version,'0.1.3');assert.equal(h.rejectBoot('0.1.3'),true);
-  h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'current');
+  h=create();assert.equal(h.boot().version,'0.1.1');assert.equal((await h.check('0.1.1','preview')).state,'rollback');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
@@ -207,4 +207,37 @@ test('release channels select complete compatible assets',()=>{
  assert.equal(selectRelease(rows,'0.1.13','stable','linux','x64').state,'unsupported');
  assert.equal(selectRelease(rows,'0.1.13','stable','linux','arm64','other').state,'unsupported');
  assert.equal(selectRelease([], '0.1.13','stable','linux','arm64').state,'no_release');
+});
+
+test('rejected stable release remains quarantined until a verified manual retry and approval',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-retry-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const installed='0.1.766',v='0.2.16',file=path.join(root,'state.json');
+ fs.writeFileSync(file,JSON.stringify({rejected:v}));
+ let attempts=0,corrupt=true;
+ const bytes=Buffer.from(JSON.stringify({...JSON.parse(pack(v)),channel:'stable'}));
+ const create=()=>createHot({root,trust,installed,manual:true,readRows:async()=>[
+  {tag_name:'v'+v,prerelease:false,assets:[{name:'AutoMsg-Lite-'+v+'-hot.json',state:'uploaded',size:bytes.length,digest:digest(bytes)}]}
+ ],fetchImpl:async()=>{attempts++;return new Response(corrupt?Buffer.alloc(bytes.length):bytes);}});
+ let h=create();
+ assert.deepEqual(await h.check(installed,'stable'),{state:'rollback',version:v});
+ await assert.rejects(h.check(installed,'stable','','0.2.15'));
+ assert.equal(attempts,0);
+ await assert.rejects(h.check(installed,'stable','',v),/checksum/);
+ assert.equal((await h.check(installed,'stable')).state,'rollback');
+ corrupt=false;
+ assert.equal((await h.check(installed,'stable','',v)).manualOnly,true);
+ h=create();assert.equal(h.boot().version,installed);
+ assert.equal((await h.check(installed,'stable')).manualOnly,true);assert.equal(attempts,2);
+ assert.ok(h.approvePending(v,'stable'));h=create();assert.equal(h.boot().version,v);
+ h.healthy();assert.equal(JSON.parse(fs.readFileSync(file)).rejected,null);
+});
+test('a full upgrade retains historical failures without blocking later versions',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-legacy-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(root,'state.json'),JSON.stringify({rejected:'0.2.16'}));
+ const h=createHot({root,trust,installed:'0.2.17'});
+ assert.equal(h.boot().version,'0.2.17');
+ assert.deepEqual(h.failures().map(f=>f.version),['0.2.16']);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(root,'state.json'))).rejected,null);
 });
