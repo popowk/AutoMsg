@@ -204,7 +204,8 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
   const decision=matcher.decide(message,clock);
   return decision.match||decision.candidates.length?'':reason.kind==='ad_wait'?'ad':'menu';
  }
- if(message.trim().length<5||isGreeting(message)||isAcknowledgement(message))return '';
+ if(message.trim().length<5||isGreeting(message)||isAcknowledgement(message)||!/\p{L}/u.test(message)||
+    /^(?:https?:\/\/\S+|\S+@\S+|(?:tel|phone|whatsapp)\s*[:+ .\d-]+)$/iu.test(message.trim()))return '';
  if(preferSemantic&&reason?.kind==='explicit_request'&&reason.role==='support'){
   return mixedSalesSupport(message)&&matcher.quickFor('purchase',message,clock)?'mixed':'';
  }
@@ -396,7 +397,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // location only if unknown, without keeping an automated collection flow.
   return dealerPlan(localCopy(matcher,replyLang,special.place||country?2:0),null,fields,true);
  }
- if(special&&!special.custom&&(!current||current.receptionMode==='quick')&&['technical_parameters','special_followup'].includes(special.kind)){
+ if(special&&!special.custom&&!special.manualOnly&&(!current||current.receptionMode==='quick')&&['technical_parameters','special_followup'].includes(special.kind)){
   const sales=matcher.quickFor?.('purchase',message,clock)||matcher.quickFor?.('catalog',message,clock);
   if(sales)return choose(sales,{kind:special.kind},prefillInput||message);
  }
@@ -611,7 +612,8 @@ function imageTextRoute(matcher,message,options){
  return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
 }
 function routeImage(matcher,message,options,category='unknown'){
- if(options.advertisement||options.state?.adChoice)return routeIntent(matcher,message,options);
+ const activeAd=options.state?.adChoice&&options.state.account===options.account&&options.state.expires>(options.clock??Date.now());
+ if(options.advertisement||activeAd)return routeIntent(matcher,message,options);
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
  const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?previousLanguage||state.lang:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];

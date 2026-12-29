@@ -1,5 +1,6 @@
 'use strict';
 const {validateFlow,start}=require('./flows.cjs');
+const {rejectsManufacturing}=require('./intent-evidence.cjs');
 const {languages,validateLocales,localized,localStep}=require('./localization.cjs');
 const {validateSchedule,active:inSchedule}=require('./reply-policy.cjs');
 const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
@@ -118,7 +119,7 @@ function requestSignal(message){
  if(lockedOut||/(?:无法登录|登录不了|密码(?:错误|不正确|是多少)|(?:请|帮我)(?:提供|发送|查询)管理员密码)/u.test(t))return 'support';
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
- if(oem.test(t)&&!negatedOEM.test(t))return 'oem';
+ if(oem.test(t)&&!negatedOEM.test(t)&&!rejectsManufacturing(t))return 'oem';
  if(distributorApplication(t)){
   if(/\b(?:broken|stopped working|not working|cannot connect|need repairs?|(?:file|open|submit|make|need|have) (?:a |an? existing )?warranty claim)\b|坏了|无法使用|无法连接|需要维修|申请保修|报修/u.test(t))return 'support';
   return 'distributor';

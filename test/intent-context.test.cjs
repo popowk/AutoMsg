@@ -127,3 +127,64 @@ test('fallback respects disabled, excluded, ambiguous, custom and out-of-menu ru
  assert.notEqual(route('Looking for new cameras',{first:false,state}).rule.intent,'Purchase');
  assert.equal(route('1',{first:false,state}).rule.intent,'Purchase');
 });
+
+test('short failed login statements require a standalone report, including on the ad menu',()=>{
+ for(const text of ["I can't log in", 'Cannot login', 'I cannot sign in to my account.', 'Unable to log in']){
+  assert.equal(turn(text).intent,'Support',text);
+  const ad=runConversation(matcher,['Hello',text],{clock,advertisement:true}).at(-1);
+  assert.equal(ad.intent,'Technical support',text);assert.equal(ad.mediaId,'');assert.equal(ad.state,'handoff');
+ }
+ for(const text of ['How can I login?', 'I cannot login to my bank', 'I can login now', 'If I cannot log in', 'Can I sign in to your store?']){
+  assert.equal(faultReport(text),false,text);
+ }
+});
+test('a country question, including a misspelling, is not a request for distribution rights',()=>{
+ for(const text of ['Distributer Ghana?', 'Distributor Sri Lanka?', 'Dealer in Kenya?', '哪里有销售网点？','当地有没有销售门店？']){
+  const r=turn('Hello',text);
+  assert.equal(r.intent,'Local distributor inquiry',text);assert.equal(r.state,'handoff');assert.equal(r.mediaId,'');
+ }
+ assert.equal(turn('Distributer Ghana?').fields[0].value,'Ghana');
+ for(const text of ['Distributor price?','Dealer program?','Distributor?', 'I want to become a dealer in Kenya','我们想开设销售门店']){
+  assert.notEqual(turn(text).intent,'Local distributor inquiry',text);
+ }
+ assert.equal(turn('I want to become a dealer in Kenya').intent,'Distributor');
+});
+test('a rejected manufacturing proposal and software identification stay with people and no PDF',()=>{
+ const all=compileRules(rules.map(r=>({...r,completionMediaId:'sales-pdf'})));
+ for(const [text,intent] of [
+  ['我们不是找 OEM 代工，也不是要贴牌，希望讨论项目合作。','Commercial inquiry'],
+  ['不是代工，是讨论生产方案。','Commercial inquiry'],
+  ['What is the name of your desktop software?','Technical parameter inquiry']
+ ]){
+  for(const advertisement of [true,false]){
+   const r=runConversation(all,['Hi',text],{clock,advertisement}).at(-1);
+   assert.equal(r.intent,intent,text);assert.equal(r.mediaId,'');assert.equal(r.state,'handoff');
+  }
+ }
+ for(const text of ['我们需要设计授权和工艺转移','不是要采购成品，需要贴牌生产','是不是做 OEM 代工？','不只是 OEM 代工，还需要包装定制']){
+  assert.equal(turn(text).intent,'OEM/ODM',text);
+ }
+ assert.notEqual(turn('What is the price of the software?').reason?.kind,'technical_parameters');
+ assert.equal(turn('I forgot my password. What is the name of your software?').intent,'Support');
+});
+test('connecting a person is distinct from connecting equipment, sales lists and job applications',()=>{
+ for(const text of ['Please connect with your sales manager','I want to connect with someone','Can someone connect with me?','Is there anyone I can connect with?','I need someone to connect with']){
+  const r=turn(text);assert.equal(r.intent,'Human assistance',text);assert.equal(r.mediaId,'');
+ }
+ for(const text of ['Can someone connect my camera?', 'I want someone to connect the NVR','Connect to the network','I cannot connect with a camera','I want someone to connect with for a job','We have someone to connect with']){
+  assert.equal(asksForPerson(text),false,text);
+ }
+});
+test('channel count stock questions need a product or an explicit availability request',()=>{
+ for(const text of ['Do you have 16ch?', 'Do you sell 8-ch recorders?', 'Do you have a network decoder 32ch?']){
+  assert.equal(turn('Hello',text).intent,'Purchase',text);
+ }
+ for(const text of ['32ch', 'Do you have support for 16ch?', 'How many channels?', 'Do you have 16ch replacement parts?', 'Do you have a training course about 32ch?']){
+  assert.equal(buyingRequest(text),false,text);
+ }
+});
+test('an expired ad cannot swallow a returning captionless image',()=>{
+ const state=route('Hi',{advertisement:true}).plan.state;
+ const r=routeImage(matcher,'',{...opts,first:false,state,clock:state.expires});
+ assert.equal(r.plan.menu,true);assert.ok(!r.plan.state.adChoice);assert.match(r.plan.reply,/image|photo/i);
+});

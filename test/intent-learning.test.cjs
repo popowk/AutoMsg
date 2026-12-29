@@ -12,7 +12,8 @@ function unit(i){return Array.from({length:1024},(_,j)=>Number(j===i));}
 const text='The display keeps flickering every night',para='The display keeps flickering each evening';
 const phone='123456789',other='987654321';
 function harness(t,{file=':memory:',backupRoot,fail=false,serviceRules=rules,enabled=true,fetchHook}={}){
- const clock=1800000000000,sent=[],calls=[],cfg={enabled,key:'mock-key'};
+ let clock=1800000000000;
+ const sent=[],calls=[],cfg={enabled,key:'mock-key'};
  const account={enabled:true,kind:'native',phone:'12345',nativeSend:async(to,body,asset)=>{sent.push({to,body,asset});return {ok:true,id:'out'+sent.length};}};
  const intentFetchImpl=async(url,{body})=>{
   const {input}=JSON.parse(body);calls.push(input);
@@ -31,7 +32,7 @@ function harness(t,{file=':memory:',backupRoot,fail=false,serviceRules=rules,ena
  }
  const learning=s.learning;
  const record=(m,overrides={})=>({id:m.id,phone:m.phone,revision:'',label:'support',status:'active',consent:true,...overrides});
- return {s,send,record,learning,calls,sent,cfg,account};
+ return {s,send,record,learning,calls,sent,cfg,account,advance:ms=>{clock+=ms;}};
 }
 test('redacts review texts and rejects non-business examples before embedding',async t=>{
  assert.doesNotMatch(mask('Ann Example, mail x@y.io +1 (234) 567-8900 https://abc.example','Ann Example'),/Ann|x@y|234|abc/);
@@ -247,4 +248,89 @@ test('a staff reply, expired menu or future device mention cannot supply replay 
  assert.equal(replay().usedContext,false);
  assert.notEqual(replay().after,'support');assert.notEqual(replay().after,'distributor');
  assert.equal(calls.length,n);assert.equal(sent.length,2);
+});
+
+test('expired normal, ad and form states allow a fresh semantic check without reusing an old answer',async t=>{
+ for(const kind of ['menu','ad','form']){
+  const serviceRules=kind==='form'?[{...rules[0],receptionMode:undefined,steps:[{field:'Product',question:'Which product?',type:'text'}]},...rules.slice(1)]:rules;
+  const h=harness(t,{serviceRules});
+  const sample=await h.send(text);
+  await h.learning.save([h.record(sample)]);
+  const opening=await h.send(kind==='form'?'buy':'Hello',other,false,kind==='ad'?{referral:{type:'ad'}}:{});
+  assert.equal(opening.state,'sent');
+  if(kind==='ad')assert.equal(JSON.parse(opening.decision_trace).kind,'ad_choice');
+  h.s.classifyCustomer(other,'Distributor',true);
+  h.advance(1800000);
+  const n=h.calls.length,back=await h.send(para,other,false);
+  assert.equal(back.intent,'Support',kind);
+  assert.equal(h.calls.length,n+1);
+  assert.equal(h.sent.length,2);
+  assert.equal(h.s.contactRow(other).intent,'Distributor');
+  const trace=JSON.parse(back.decision_trace);
+  assert.equal(trace.diagnostic.mode,'unmatched');assert.equal(trace.menuMode,undefined);
+ }
+});
+
+test('expired advertisements never select stale options or classify bare numbers and links',async t=>{
+ for(const value of ['1','2','+1 555 000 1234','https://example.org/a','visitor@example.org']){
+  const h=harness(t);
+  await h.send('Hi',other,false,{referral:{type:'ad'}});
+  h.advance(1800001);
+  const next=await h.send(value,other,false);
+  assert.notEqual(next.state,'sent',value);
+  assert.equal(h.sent.length,1);assert.equal(h.calls.length,0);
+ }
+});
+
+test('an active ad cannot leak into another intent when its menu expires during classification',async t=>{
+ const h=harness(t,{fetchHook:async input=>{if(input.includes(para))h.advance(1);}});
+ await h.send('Hi',other,false,{referral:{type:'ad'}});
+ h.advance(1799999);
+ const next=await h.send(para,other,false);
+ assert.equal(next.state,'paused');assert.equal(h.sent.length,1);
+ assert.ok(h.calls.length>0);assert.match(next.error,/流程已变化/);
+});
+
+test('expiry retains confirmation safeguards and never treats a stale choice as consent to a PDF',async t=>{
+ const h=harness(t,{serviceRules:rules.map(r=>({...r,handoff:false}))});
+ await h.send('technical support',other,false);
+ const follow=await h.send('I want to become a dealer',other,false);
+ assert.equal(JSON.parse(follow.decision_trace).kind,'intent_confirmation');
+ h.advance(1800000);
+ const n=h.calls.length;
+ const next=await h.send('2',other,false);
+ assert.equal(JSON.parse(next.decision_trace).kind,'confirmation_handoff');
+ assert.equal(h.calls.length,n);assert.equal(h.s.contactRow(other).paused,1);assert.ok(!h.sent.at(-1).asset);
+});
+
+test('review-only labels stay separate from both comparison sets and show attachment risk without sending',async t=>{
+ const h=harness(t,{serviceRules:rules.map((r,i)=>i===0?{...r,completionMediaId:'catalog-pdf'}:r)});
+ const a=await h.send('I want to buy a camera'),b=await h.send('What is the name of your software?');
+ const c=await h.send('cloudy skies at noon'),d=await h.send(text,other),e=await h.send(para,'123123123');
+ await h.learning.save([h.record(a,{status:'labeled',label:'support'}),h.record(b,{status:'labeled',label:'technical'}),h.record(c,{status:'labeled'}),h.record(d),h.record(e,{status:'validation'})]);
+ const n=h.calls.length,unread=h.s.unreadCount(),before=JSON.stringify(h.s.summary());
+ const r=h.learning.replay('labeled');
+ assert.deepEqual(r.summary,{total:3,matched:1,unresolved:1,different:1});
+ assert.equal(h.learning.list({view:'labeled'}).items.length,3);
+ assert.equal(r.rows.find(x=>x.text===a.body).attachment,true);
+ assert.equal(r.rows.find(x=>x.text===b.body).attachment,false);
+ assert.deepEqual(r.coverage,{first:3,menu:0,ad:0});
+ assert.doesNotMatch(JSON.stringify(r),/catalog-pdf|123456789|embedding|Private Customer|mock-key/);
+ assert.throws(()=>h.learning.replay('__proto__'),/范围/);
+ const independent=h.learning.replay(),cross=h.learning.replay('active');
+ assert.equal(independent.heldOut,true);assert.equal(independent.rows.length,1);assert.equal(independent.rows[0].text,para);
+ assert.equal(cross.heldOut,false);assert.equal(cross.rows.length,1);assert.equal(cross.rows[0].text,text);
+ assert.equal(cross.rows[0].peers,0);assert.equal(h.learning.active().length,1);
+ assert.equal(h.calls.length,n);assert.equal(h.sent.length,0);assert.deepEqual(h.s.unreadCount(),unread);
+ assert.equal(JSON.stringify(h.s.summary()),before);
+});
+test('ad cross-check counts the actual menu and does not turn an out-of-menu result into a sales attachment',async t=>{
+ const h=harness(t);
+ await h.send('Hi',other,false,{referral:{type:'ad'}});
+ const answer=await h.send('Distributer Kenya?',other,false);
+ assert.equal(answer.intent,'Local distributor inquiry');assert.ok(!h.sent.at(-1).asset);
+ await h.learning.save([h.record(answer,{label:'dealer',status:'validation'})]);
+ const n=h.calls.length,report=h.learning.replay();
+ assert.deepEqual(report.coverage,{first:0,menu:0,ad:1});
+ assert.equal(report.rows[0].after,'dealer');assert.equal(h.calls.length,n);
 });

@@ -270,6 +270,9 @@ test('message labeling uses inbound ownership and a separate administrator decis
  const row=await(await api(route('intent-learning')+'&phone='+phone+'&id=in0',admin)).json();
  assert.equal(row.status,'labeled');assert.equal(row.category,'Purchase');assert.equal(row.manual,true);
  assert.deepEqual((await(await api(route('intent-replay'),admin,{})).json()).rows,[]);
+ for(const source of ['labeled','active'])assert.equal((await api(route('intent-replay'),op,{source})).status,403);
+ assert.equal((await api(route('intent-replay'),admin,{source:'arbitrary'})).status,400);
+ assert.equal((await(await api(route('intent-replay'),admin,{source:'labeled'})).json()).summary.total,1);
  await api('assignments',admin,{...grant,enabled:false});
  assert.equal((await api(route('intent-propose'),op,item)).status,403);
 });
