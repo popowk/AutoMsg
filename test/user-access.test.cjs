@@ -247,3 +247,29 @@ test('admin can transfer one customer from chat with stale-write protection and 
  assert.equal((await api(chat,op)).status,403);
  assert.equal((await api(chat,otherSession)).status,200);
 });
+
+test('message labeling uses inbound ownership and a separate administrator decision before learning',async t=>{
+ const {api,admin,op,id,dir,boot,close}=await fixture(t);
+ const account=await require('./scan-fixture.cjs').createScan((r,v)=>api(r,admin,v));
+ await close();
+ const s=createReception({file:path.join(dir,'messages-'+account+'.sqlite'),getSettings:()=>({enabled:false}),getRules:()=>[]});
+ s.enqueue([phone,other].map((from,i)=>({id:'in'+i,from,name:'User',text:'need another display '+i,timestamp:Date.now()-3000,history:true})));
+ s.close();await boot();
+ const route=key=>key+'?account='+account;
+ const item={phone,id:'in0',revision:'',label:'purchase',status:'active',consent:true,sync:true};
+ const grant={id,account,phone,enabled:true};
+ assert.equal((await api(route('intent-propose'),op,item)).status,403);
+ await api('assignments',admin,grant);
+ for(const [name,data] of [['intent-learning'],['intent-learning',{items:[item]}],['intent-replay',{}]])assert.equal((await api(route(name),op,data)).status,403);
+ assert.equal((await api(route('intent-propose'),op,{...item,id:'in1'})).status,400);
+ assert.equal((await api(route('intent-propose'),op,{...item,id:'in1',phone:other})).status,403);
+ assert.equal((await api(route('intent-propose'),op,item)).status,200);
+ const page=await(await api(route('intent-learning')+'&view=pending',admin)).json();
+ assert.equal(page.items.length,1);assert.equal(page.items[0].status,'pending');assert.equal(page.items[0].manual,false);
+ assert.equal((await api(route('intent-learning'),admin,{items:[{...item,status:'labeled',revision:page.items[0].revision}]})).status,200);
+ const row=await(await api(route('intent-learning')+'&phone='+phone+'&id=in0',admin)).json();
+ assert.equal(row.status,'labeled');assert.equal(row.category,'Purchase');assert.equal(row.manual,true);
+ assert.deepEqual((await(await api(route('intent-replay'),admin,{})).json()).rows,[]);
+ await api('assignments',admin,{...grant,enabled:false});
+ assert.equal((await api(route('intent-propose'),op,item)).status,403);
+});

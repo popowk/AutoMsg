@@ -1016,3 +1016,55 @@ input[type=file]::file-selector-button{font:inherit;background:var(--surface);bo
  #backup-panel .filters label{width:100%}
  .bubble .message-details summary{padding-block:5px}
 }
+/* Intent review shares the account workspace, including the compact rail. */
+body.operator [data-tab=learning]{display:none!important}
+[data-panel=learning]{max-width:1210px}
+.learn-header,.learn-meta,.learn-ops,.learn-tabs,.learn-signal{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.learn-header{justify-content:space-between;gap:12px}
+.learn-header :is(h2,h3,p){margin:0}
+.learn-header h3{font-size:17px}
+.learn-header p{margin-top:4px}
+#learn-metrics,.learn-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:18px 0}
+#learn-metrics>div,.learn-summary>div{display:grid;gap:5px;padding:13px 16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+#learn-metrics small,.learn-summary small,.learn-meta,.learn-signal time{font-size:12px;color:var(--muted)}
+#learn-metrics strong,.learn-summary strong{font-size:20px;font-weight:590;font-variant-numeric:tabular-nums}
+.learn-tabs{gap:4px;margin-bottom:12px}
+.learn-tabs button{background:none;color:var(--secondary);border-color:transparent;box-shadow:none}
+.learn-tabs [aria-pressed=true],.learn-chip.enabled{color:var(--accent);background:var(--selected)}
+#learn-card{padding:16px 20px}#learn-filter{margin:0 0 12px}
+#learn-actions,#learn-pages{justify-content:space-between}#learn-pages{margin-top:16px}
+#learn-status{font-size:12px;line-height:1.7;margin:12px 0}
+.learn-row{display:grid;grid-template-columns:18px 1fr auto;gap:12px;align-items:center;padding:16px 0;border-top:1px solid var(--border)}
+.learn-ops button,.bubble .learn-correct{min-height:28px;font-size:12px;padding:4px 9px}
+.bubble .learn-correct{display:block;margin-top:6px;color:var(--accent);border:1px solid var(--line);background:var(--surface)}
+.learn-copy,.learn-edit{min-width:0;overflow-wrap:anywhere}
+.learn-copy small,.learn-edit small{font-size:12px}
+.learn-chip{border-radius:5px;background:var(--subtle);color:var(--secondary);font-size:11px;padding:2px 6px}
+.learn-body{margin:6px 0;line-height:1.6;white-space:pre-wrap;max-height:9em;overflow:auto}
+.learn-empty{padding:36px 4px;text-align:center;color:var(--muted)}
+.learn-signal,.learn-regression,.learn-example{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:13px}
+.learn-regression p,.learn-example p{margin:3px 0}
+.learn-regression{border-left:3px solid var(--danger);padding-left:12px}
+.learn-group{display:inline-block;font-size:12px;background:var(--subtle);padding:5px 8px;margin:4px 8px 8px 0;border-radius:5px}
+#learn-dialog{width:min(620px,94vw);max-height:88dvh}
+#learn-title{font-size:16px}#learn-form{display:grid;gap:12px;min-width:0}
+#learn-form .settings-actions{justify-content:flex-end}
+#learn-fields{min-width:0;display:grid;gap:14px}
+.learn-edit{border-block-start:1px solid var(--border);padding:12px 0 0}
+#learn-admin,.learn-edit{display:grid;gap:10px}
+#learn-form label:not(.toggle){display:grid;gap:5px;font-size:13px;color:var(--secondary)}
+#learn-form :is(textarea,select){width:100%;font-size:14px;resize:vertical}
+#learn-form label.toggle{align-items:flex-start;line-height:1.5;white-space:normal}
+#learn-form input[type=checkbox]{flex-shrink:0}
+#learn-note,#learn-error{font-size:12px;margin:0}
+#learn-error{color:var(--danger)}#learn-error:empty{display:none}
+@media(max-width:760px){
+ #learn-metrics,.learn-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:12px 0}
+ #learn-metrics>div,.learn-summary>div{padding:10px}
+ .learn-summary strong{font-size:15px}
+ .learn-row{grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:start}
+ .learn-ops{grid-column:2}.learn-tabs{overflow:auto;flex-wrap:nowrap}.learn-tabs button{white-space:nowrap}
+ #learn-card{padding:12px}#learn-filter{display:grid;grid-template-columns:1fr 1fr}
+ #learn-filter>*{min-width:0;width:100%}
+ #learn-dialog{padding:14px}
+}

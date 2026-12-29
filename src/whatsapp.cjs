@@ -6,7 +6,7 @@ const {compileRules}=require('./rules.cjs');
 const {purchaseDetails,purchasePrefill,prefillCount,canPrefillPurchase,startFromMessage,rememberKnown,readKnown}=require('./flows.cjs');
 const {delayMs}=require('./reply-delay.cjs');
 const {statement,cachedQuery,transaction,pendingStop,pendingPhones,maintainWal}=require('./sql.cjs');
-const {confirmConflict,semanticMode,routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,postAttachmentState}=require('./intent-menu.cjs');
+const {assistanceLabel,confirmConflict,semanticMode,routeIntent,imageTextRoute,routeImage,routeMedia,callReply,language,adPrefillReplyLanguage,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,postAttachmentState}=require('./intent-menu.cjs');
 const {callAsset,notCall}=require('./call-events.cjs');
 const {MAX_IMAGE,imageAsset,visualCandidate,classifyImage,classifyVideo,withVisionSlot}=require('./vision.cjs');
 const {sendNotification,linkMinutes,handoffMinutes}=require('./notifications.cjs');
@@ -16,7 +16,8 @@ const {createWorkbench}=require('./workbench.cjs');
 const {createMedia,deliver}=require('./media.cjs');
 const {captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-media.cjs');
 const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
-const {classify:classifyIntent}=require('./cloud-intent.cjs');
+const {classifyDetailed}=require('./cloud-intent.cjs');
+const {createLearning}=require('./intent-learning.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {lid}=require('./message-address.cjs');
 const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
@@ -151,7 +152,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     return !repliedSince.get(m.phone,phone,phone,phone,m.received);
   }
   const translationFlight=new Map();
-  const idle=()=>!running&&!active.size&&!notifyingSlots.size&&!readFlushing&&!workbench.active()&&!downloads&&!prefetchRunning&&!avatarFlight.size&&!translationFlight.size;
+  const learning=createLearning(db,{now,matcher,getConfig:getIntentRecognition,fetchImpl:intentFetchImpl,cloudGuard,utilities,
+    writable:()=>!closed&&!isDraining()&&!!getSettings()&&!getSettings().archived,onChange,onIdle:()=>finish()});
+  const idle=()=>!learning.busy()&&!running&&!active.size&&!notifyingSlots.size&&!readFlushing&&!workbench.active()&&!downloads&&!prefetchRunning&&!avatarFlight.size&&!translationFlight.size;
   // Unlike restart-idle, eviction must also preserve durable delayed work.
   const canEvict=()=>!closed&&idle()&&!burstWaits.size&&!notificationTimers.size&&!readTimer&&!handoffTimer&&!statement(db,"SELECT 1 FROM messages WHERE state='pending' LIMIT 1").get()&&!slots.some(slot=>statement(db,"SELECT 1 FROM "+notificationTable(slot)+" WHERE state IN ('pending','retry_wait','handoff_wait','sending') LIMIT 1").get());
   const finish=()=>{if(closed&&idle()&&!dbClosed){dbClosed=true;db.close();}};
@@ -750,8 +753,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         if(mode){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
-            const started=performance.now(),result=await classifyIntent(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard,mixed:mode==='mixed'});
-            if(!closed)utilities.task(m.id,'intent',started,result?'matched':'unresolved',result?.intent||'');
+            const started=performance.now(),epoch=learning.epoch();
+            const {result,diagnostic}=await classifyDetailed(intentConfig,m.body,intentFetchImpl,{allowed,cloudGuard,mixed:mode==='mixed',samples:learning.active});
+            if(!closed)utilities.task(m.id,'intent',started,result?'matched':'unresolved',result?.intent||diagnostic.reason);
             if(closed||isDraining()||statement(db,'SELECT state FROM messages WHERE id=?').get(m.id)?.state!=='pending')return;
             const latest=statement(db,'SELECT paused,opted_out,intent,intent_manual,automation_resumed_at,takeover_at FROM contacts WHERE phone=?').get(m.phone);
             // Do not deliver an old AI result if a human changed the classification
@@ -760,15 +764,17 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
               (latest.intent_manual&&(latest.intent!==c.intent||!c.intent_manual)||latest.automation_resumed_at!==c.automation_resumed_at||latest.takeover_at!==c.takeover_at)){
               set('paused','','','','识别期间人工操作，已取消本次自动回复');return;
             }
-            return processMessage(m,getSettings(),{config:intentConfig,rules,result,mode,flow:existing?.state});
+            // A disabled or removed sample must not trigger a late reply.
+            const changed=diagnostic.source==='sample'&&epoch!==learning.epoch();
+            return processMessage(m,getSettings(),{config:intentConfig,rules,result:changed?null:result,diagnostic:{...diagnostic,mode,...(changed?{reason:'cancelled'}:{})},mode,flow:existing?.state});
           })();
           if(cloud.mode!==mode||cloud.config!==intentConfig||cloud.rules!==rules||cloud.flow!==existing?.state)return set('paused','','','','识别期间接待配置或流程已变化');
           if(mode==='ad'||mode==='menu'){
             route=routeIntent(rules,m.body,{...options,adReviewed:mode==='ad',menuReviewed:mode==='menu',semanticIntent:cloud.result?.intent});
           }else if(cloud.result){
             const {intent}=cloud.result;
-            if((intent==='human'||intent==='technical')&&mode==='unmatched'){
-              const name=intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(lang),rule={intent:name};
+            if(['human','technical','dealer','project'].includes(intent)&&mode==='unmatched'){
+              const name=assistanceLabel(intent),reply=pendingReply(lang),rule={intent:name};
               route={rule,match:{intent:name,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
             }else{
               const candidate=routeIntent(rules,m.body,{...options,semanticIntent:intent,preferSemantic});
@@ -779,10 +785,11 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             }
           }
         }
-        if(!c.paused&&!c.intent_manual&&s?.enabled&&!s.archived&&route?.rule?.id&&!state?.confirmIntent){
-          // Only prior inbound decisions count. Operator messages are in outgoing.
-          const prior=c.intent&&statement(db,"SELECT json_extract(decision_trace,'$.ruleId') AS ruleId FROM messages WHERE phone=? AND state='sent' AND intent=? AND received>=? AND received<=? AND json_valid(decision_trace) ORDER BY received DESC,rowid DESC LIMIT 1")
-            .get(m.phone,c.intent,Math.max(m.received-1800000,(c.automation_resumed_at||0)+1),m.received);
+        if(!c.paused&&s?.enabled&&!s.archived&&route?.rule?.id&&!state?.confirmIntent){
+          // A pinned CRM category is neither a user request nor an opt-out.
+          // Only recent, actually delivered business turns can be the prior.
+          const prior=statement(db,"SELECT CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.ruleId') END AS ruleId FROM messages WHERE phone=? AND state='sent' AND intent IN ('Support','Purchase','Distributor','OEM/ODM') AND received>=? AND (received<? OR (received=? AND rowid<?)) AND CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.ruleId') END IS NOT NULL ORDER BY received DESC,rowid DESC LIMIT 1")
+            .get(m.phone,Math.max(m.received-1800000,(c.automation_resumed_at||0)+1),m.received,m.received,m.seq);
           const following=route.plan?.handoff?statement(db,"SELECT substr(body,1,4096) AS body FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8")
             .all(m.phone,m.received,m.received,m.seq,m.received+30000).map(row=>row.body):[];
           route=confirmConflict(rules,m.body,options,route,prior?.ruleId,following);
@@ -793,6 +800,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
+          if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};
           if(cloud?.result&&['cloud_intent','ad_handoff','menu_handoff'].includes(reason.kind)){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
           if(Array.isArray(reason.evidence))trace.evidence=reason.evidence.slice(0,10).map(e=>({kind:e.kind,keyword:String(e.keyword||'').slice(0,120),matched:String(e.matched||'').slice(0,120)}));
@@ -1088,6 +1096,6 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     return {pending,oldestPendingAgeMs:Number.isFinite(oldest)?Math.max(0,now()-oldest):null,translations:count("SELECT COUNT(*) AS n FROM (SELECT 1 FROM messages WHERE translation_state='pending' LIMIT 1001)"),webhook,workers:{reception:active.size,translation:translationFlight.size,notification:notifyingSlots.size,downloads,avatar:avatarFlight.size,prefetch:prefetchQueue.size,manual:workbench.active()},lastError};
   }
   resumeTranslations();
-  return {attachmentOwner:id=>attachmentRow(id)?.phone,queueHealth,inboxCounts,recentMessages,recentPreviews,notificationFailures,retryNotification,enqueue,drain,recordReceipt,classifyCustomer,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed){wakeIdentity(from);onChange();}},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},conversationOriginal:workbench.conversationOriginal,search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,pendingCount:workbench.pendingCount,pendingSummary:workbench.pendingSummary,markRead,stats:workbench.stats,dashboardTrend:workbench.dashboardTrend,intentDistribution:workbench.intentDistribution,receptionStats:workbench.receptionStats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;wakeIdentity();for(const timer of notificationTimers.values())clearTimeout(timer);notificationTimers.clear();clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
+  return {learning,attachmentOwner:id=>attachmentRow(id)?.phone,queueHealth,inboxCounts,recentMessages,recentPreviews,notificationFailures,retryNotification,enqueue,drain,recordReceipt,classifyCustomer,retryVoice,retranscribeVoice,retryTranslation,translateMessage,resumeTranslations,unknownPhones:()=>closed?[]:statement(db,"SELECT phone FROM contacts WHERE phone LIKE 'lid:%' AND phone_number='' ORDER BY updated DESC LIMIT 500").all().map(row=>row.phone),learnNumber:(from,number)=>{if(closed||!lid(from)||!digits(number))return;const changed=statement(db,"UPDATE contacts SET phone_number=? WHERE phone=? AND phone_number<>?").run(digits(number),from,digits(number)).changes;if(changed){wakeIdentity(from);onChange();}},health:()=>{const rows=statement(db,'PRAGMA quick_check(1)').all();if(rows.some(r=>Object.values(r)[0]!=='ok'))throw Error('数据库检查失败');return true;},recover:()=>{resumeTranslations();armHandoff();void flushReads().catch(()=>{});void drain().catch(()=>{});void notify().catch(()=>{});restorePrefetch();},backups,idle,canEvict,maintain:()=>!closed&&idle()&&maintainWal(db,file),media,utilities,downloadAttachment,customerAvatar,conversation:(phone,...args)=>{const data=workbench.conversation(phone,...args);if(data){try{const state=JSON.parse(readFlow.get(phone)?.state||'null');data.awaitingFollowup=!!(!data.customer.paused&&state?.postAttachment===true&&state.expires>now());}catch{data.awaitingFollowup=false;}}return data;},conversationOriginal:workbench.conversationOriginal,search:workbench.search,categories:workbench.categories,contactRow:workbench.contactRow,unreadCount:workbench.unreadCount,pendingCount:workbench.pendingCount,pendingSummary:workbench.pendingSummary,markRead,stats:workbench.stats,dashboardTrend:workbench.dashboardTrend,intentDistribution:workbench.intentDistribution,receptionStats:workbench.receptionStats,profile:workbench.profile,diagnostics:utilities.logs,exportCustomers:workbench.exportCustomers,manualReply:async(...args)=>{if(closed)throw Error('服务已关闭');try{return await workbench.reply(...args);}finally{onChange();finish();}},summary:()=>({contacts:statement(db,"SELECT c.*,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN leads l ON l.phone=c.phone ORDER BY c.updated DESC LIMIT 200").all(),messages:recentMessages(),counts:inboxCounts()}),pause:(phone,paused)=>{if(!paused){if(statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(phone)?.opted_out||pendingStop(db,phone))throw Error('客户已退订');if(statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');}if(paused)pauseContact.run(1,phone,'manual');else statement(db,"UPDATE contacts SET paused=0,automation_resumed_at=?,takeover_reason='',takeover_at=0 WHERE phone=?").run(now(),phone);clearFlow.run(phone);if(paused){burstWaits.delete(phone);replyWaitIds.delete(phone);void drain().catch(()=>{});}onChange();},close:()=>{closed=true;wakeIdentity();for(const timer of notificationTimers.values())clearTimeout(timer);notificationTimers.clear();clearTimeout(burstTimer);clearTimeout(readTimer);clearTimeout(handoffTimer);burstWaits.clear();replyWaitIds.clear();prefetchQueue.clear();finish();}};
 }
 module.exports={createReception};

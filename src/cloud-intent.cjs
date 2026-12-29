@@ -51,16 +51,35 @@ function vector(v){
  const norm=Math.hypot(...v);if(!Number.isFinite(norm)||!norm)throw Error('意向向量格式无效');
  return Float32Array.from(v,n=>n/norm);
 }
-function rank(query,reference){
- const scores=new Map();
- for(let i=0;i<entries.length;i++){
-  let score=0;for(let j=0;j<query.length;j++)score+=query[j]*reference[i][j];
-  const intent=entries[i].intent;scores.set(intent,Math.max(scores.get(intent)??-1,score));
- }
- const sorted=[...scores].sort((a,b)=>b[1]-a[1]),[intent,score]=sorted[0],margin=score-sorted[1][1];
- // Conservative starting thresholds, not calibrated probabilities.
- return score>=0.76&&margin>=0.10?{intent,score,margin}:null;
+const MIN_SCORE=.76,MIN_MARGIN=.10,LEARNED_MIN=.84;
+const round=n=>Number(n.toFixed(4));
+function cosine(a,b){
+ let n=0;for(let i=0;i<a.length;i++)n+=a[i]*b[i];
+ return Math.max(-1,Math.min(1,n));
 }
+function publicScores(query,reference){
+ const scores={};
+ for(const [i,{intent}] of entries.entries())scores[intent]=Math.max(scores[intent]??-1,cosine(query,reference[i]));
+ return scores;
+}
+// Scores are similarities, never probabilities. A reviewed example may compete
+// with a public example, but it cannot lower the required lead over a rival.
+function assess(query,base,samples=[]){
+ const scores=new Map(Object.entries(base).map(([intent,score])=>[intent,{intent,score,source:'public'}]));
+ for(const {label,embedding} of samples){
+  const score=cosine(query,embedding);
+  // Even a near miss can be evidence against a competing class. Do not
+  // demote an otherwise valid public match of the same class.
+  const current=scores.get(label);
+  if(score>(current?.score??-1)&&(score>=LEARNED_MIN||!current||current.score<MIN_SCORE))scores.set(label,{intent:label,score,source:'sample'});
+ }
+ const [best,second]=[...scores.values()].sort((a,b)=>b.score-a.score);
+ const margin=best.score-second.score;
+ const reason=best.score<(best.source==='sample'?LEARNED_MIN:MIN_SCORE)?'low_score':margin<MIN_MARGIN?'close_scores':'matched';
+ const diagnostic={reason,source:best.source,first:best.intent,score:round(best.score),second:second.intent,runner:round(second.score),margin:round(margin)};
+ return {diagnostic,result:reason==='matched'?{intent:best.intent,score:best.score,margin}:null};
+}
+function rank(query,reference){return assess(query,publicScores(query,reference)).result;}
 async function embed(key,input,fetchImpl,recordUsage=()=>{},deadline=Date.now()+8000){
  const remaining=deadline-Date.now();if(remaining<=0){const e=Error('意向识别超时');e.transient=true;throw e;}
  recordUsage({requests:1,characters:input.reduce((n,t)=>n+Array.from(t).length,0)});
@@ -73,7 +92,7 @@ async function embed(key,input,fetchImpl,recordUsage=()=>{},deadline=Date.now()+
  if(result.filter(Boolean).length!==input.length)throw Error('意向向量格式无效');
  return result;
 }
-// Reuse only the public sample vectors, not customer messages or vectors.
+// This module's shared cache contains public references only.
 let cached=null,loading=null;
 async function references(key,fetchImpl,recordUsage,deadline){
  if(cached&&cached.fetchImpl===fetchImpl)return cached.vectors;
@@ -90,22 +109,62 @@ function reviewInputs(clean){
  const excerpt=requests.join('\n');
  return excerpt.length>=10&&excerpt.length<=600?[clean,excerpt]:[clean];
 }
-function classifyVectors(queries,reference){
- const [full,excerpt]=queries.map(query=>rank(query,reference));
- // A disagreement is not a reason to override the local rule.
- if(full&&excerpt&&full.intent!==excerpt.intent)return null;
- return full||excerpt||null;
+function failureReason(e){
+ if(e?.budget)return 'budget';
+ if(e?.cooldown)return 'cooldown';
+ if(e?.status===429)return 'rate_limit';
+ if([401,403].includes(e?.status))return 'credentials';
+ if(e?.status===402)return 'quota';
+ if(e?.transient||e?.name==='TimeoutError')return 'network';
+ return e?.status?'provider':'invalid_response';
 }
-async function classify(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard,mixed=false}={}){
- if(!settings?.enabled||!settings.key||active>=3||!allowed())return null;
- const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return null;
- const deadline=Date.now()+12000,recordUsage=delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',settings,delta):cloudGuard?.recordUsage('intent',delta);
- const task=async()=>{const reference=await references(settings.key,fetchImpl,recordUsage,deadline);if(!allowed())return null;const queries=await embed(settings.key,mixed?reviewInputs(clean):[clean],fetchImpl,recordUsage,deadline);return allowed()?classifyVectors(queries,reference):null;};
- active++;try{return await (cloudGuard?cloudGuard.run('intent',settings,task):task());}catch{return null;}finally{active--;}
+function evaluate(inputs,samples){
+ const [full,excerpt]=inputs.map(({query,base})=>assess(query,base,samples));
+ if(full.result&&excerpt?.result&&full.result.intent!==excerpt.result.intent){
+  return {result:null,diagnostic:{...full.diagnostic,reason:'disagreement',excerpt:excerpt.diagnostic.first}};
+ }
+ const winner=!full.result&&excerpt?.result?excerpt:full;
+ return {result:winner.result,diagnostic:{...winner.diagnostic,...(excerpt?{excerpt:excerpt.diagnostic.first,usedExcerpt:winner===excerpt}:{})}};
 }
+// Reference cache is public and shared. Customer vectors are returned only to
+// the calling account, and are persisted only by explicit administrator review.
+async function measure(settings,texts,fetchImpl,{allowed=()=>true,cloudGuard}={}){
+ const deadline=Date.now()+12000;
+ const usage=delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',settings,delta):cloudGuard?.recordUsage('intent',delta);
+ const task=async()=>{
+  const ref=await references(settings.key,fetchImpl,usage,deadline);
+  if(!allowed())return null;
+  const queries=await embed(settings.key,texts,fetchImpl,usage,deadline);
+  return allowed()?queries.map(query=>({query,base:publicScores(query,ref)})):null;
+ };
+ return cloudGuard?cloudGuard.run('intent',settings,task):task();
+}
+async function prepareExamples(settings,texts,fetchImpl=globalThis.fetch,options={}){
+ if(!settings?.enabled||!settings.key)throw Error('请先启用智能意向识别，也可以只保存标注');
+ if(!Array.isArray(texts)||!texts.length||texts.length>12)throw Error('每批可处理 1 至 12 条');
+ if(options.allowed&&!options.allowed())throw Error('账号状态已变更');
+ let values;
+ try{values=await measure(settings,texts.map(redact),fetchImpl,options);}
+ catch(e){throw Error('样本向量生成失败（'+failureReason(e)+'），本批未保存');}
+ if(!values)throw Error('账号或识别设置已变更，请重新复核');
+ return values;
+}
+async function classifyDetailed(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard,mixed=false,samples=()=>[]}={}){
+ const skip=reason=>({result:null,diagnostic:{reason}});
+ if(!settings?.enabled||!settings.key)return skip('disabled');
+ if(active>=3)return skip('busy');
+ if(!allowed())return skip('cancelled');
+ const clean=redact(text);if(clean.length<3||!/\p{L}/u.test(clean))return skip('empty');
+ active++;try{
+  const inputs=await measure(settings,mixed?reviewInputs(clean):[clean],fetchImpl,{allowed,cloudGuard});
+  if(!inputs||!allowed())return skip('cancelled');
+  return evaluate(inputs,samples());
+ }catch(e){return skip(failureReason(e));}finally{active--;}
+}
+async function classify(...args){return (await classifyDetailed(...args)).result;}
 async function testIntent(settings,fetchImpl=globalThis.fetch,{cloudGuard}={}){
  const s=validateIntent({...settings,enabled:true}),start=Date.now();
  const task=()=>embed(s.key,['Public test: product catalog'],fetchImpl,delta=>cloudGuard?.reserveRequests?cloudGuard.reserveRequests('intent',s,delta):cloudGuard?.recordUsage('intent',delta));
  await (cloudGuard?cloudGuard.run('intent',s,task,{probe:true}):task());return {ok:true,elapsedMs:Date.now()-start};
 }
-module.exports={validateIntent,publicIntent,redact,classify,testIntent,rank,vector,SAMPLES};
+module.exports={validateIntent,publicIntent,redact,classify,testIntent,rank,vector,SAMPLES,classifyDetailed,prepareExamples,assess,evaluate,cosine,MIN_SCORE,MIN_MARGIN,LEARNED_MIN};

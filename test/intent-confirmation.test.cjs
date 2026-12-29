@@ -106,3 +106,23 @@ test('industry context never overrides concrete needs or turns generic projects 
  assert.notEqual(simulate(rules,['Hello',sectors])[1].intent,'Commercial inquiry');
  assert.notEqual(simulate(rules,['Hello','My CCTV stopped working after 10 years.'])[1].reason?.kind,'contractor_intro');
 });
+
+test('locked category does not invent history or suppress confirmation across actual turns',async t=>{
+ const {send,s,phone,sent}=fixture(t,false);
+ await send('Hi');s.classifyCustomer(phone,'OEM/ODM',true);
+ const initial=await send('technical support');
+ assert.equal(initial.intent,'Support');assert.equal(s.contactRow(phone).intent,'OEM/ODM');
+ const next=await send('I want to become a distributor');
+ assert.equal(JSON.parse(next.decision_trace).kind,'intent_confirmation');
+ assert.match(sent.at(-1).text,/distributor/i);assert.doesNotMatch(sent.at(-1).text,/OEM/);
+ assert.equal((await send('2')).intent,'Distributor');
+ assert.equal(s.contactRow(phone).intent,'OEM/ODM');assert.equal(s.contactRow(phone).intent_manual,1);
+});
+test('locked category still checks queued conflicting requests and stops after manual takeover',async t=>{
+ const {send,s,phone,sent}=fixture(t);
+ await send('Hello');s.classifyCustomer(phone,'Purchase',true);
+ const row=await send(report,'2');
+ assert.equal(JSON.parse(row.decision_trace).kind,'intent_confirmation');assert.ok(!sent.at(-1).asset);
+ s.pause(phone,true);assert.equal((await send('1')).state,'paused');
+ assert.equal(s.contactRow(phone).intent,'Purchase');assert.equal(sent.length,2);
+});
