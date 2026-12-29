@@ -284,7 +284,7 @@ function contractorReply(matcher,message,options,decision,purchase){
    /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
  const projects=/\b(?:projects?|tenders?|bids?)\b/u.test(text);
  const bidding=projects&&/\b(?:cctv|video surveillance|security cameras?|surveillance systems?)\b/u.test(text)&&
-  /\b(?:we|i|our (?:team|company)) (?:are |am |is |have |currently )*(?:bidding (?:on|for)|preparing (?:an? |our |the )?(?:bid|tender)|working on|won|undertaking|handling)\b/u.test(text);
+  /\b(?:we|i|our (?:team|company)) (?:are |am |is |have |currently ){0,3}(?:bidding (?:on|for)|preparing (?:an? |our |the )?(?:bid|tender)|working on|won|undertaking|handling|install(?:ing)?|implement(?:ing)?)\b/u.test(text);
  if(!intro&&!bidding&&!state?.contractorIntro)return null;
  if(!intro&&!projects)return null;
  const intent='Commercial inquiry',rule={intent};

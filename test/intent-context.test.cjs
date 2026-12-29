@@ -30,6 +30,8 @@ test('device failures need a device or a live menu with recent equipment context
  const state=route(background).plan.state;
  assert.ok(state.equipmentUntil>clock);assert.ok(!JSON.stringify(state).includes('warehouse'));
  assert.equal(turn(background,fault).intent,'Support');
+ for(const s of ["It won't turn on","I cannot view the live feed",'Still not recording','看不了回放'])assert.equal(turn(background,s).intent,'Support',s);
+ for(const s of ['My printer keeps restarting','My order keeps showing an error','I have a problem with my invoice'])assert.notEqual(turn(background,s).intent,'Support',s);
  assert.notEqual(turn('Hello',fault).intent,'Support');
  assert.notEqual(turn(background,'A different subject',fault).intent,'Support');
  assert.notEqual(route(fault,{state,account:'other'}).rule.intent,'Support');
@@ -48,7 +50,7 @@ test('clear equipment sourcing is distinct from accessories, partial specificati
  for(const s of ['Looking for outdoor IP cameras','Can I get a wireless DVR?','Do you sell CCTV systems?','I need cameras for a house','I am looking for a security camera with remote viewing','ক্যামেরা নিতে চাই']){
   assert.equal(turn(s).intent,'Purchase',s);
  }
- for(const s of ['I am not looking for cameras','I need service for my NVR','Camera','I need a camera bag','Looking for an installer for my camera','I need help with a camera','I need a camera repair','I want to get my camera fixed','I want to get a job installing cameras','I need to reset my camera','I need an app for my camera','I need a DVR but it will not boot']){
+ for(const s of ['I am not looking for cameras','I need service for my NVR','Camera','I need a camera bag','Looking for an installer for my camera','I need help with a camera','I need a camera repair','I want to get my camera fixed','I am looking for your camera to get repaired','Can I get the DVR to connect?','I want to get a job installing cameras','I need to reset my camera','I need an app for my camera','I need a DVR but it will not boot']){
   assert.equal(buyingRequest(s),false,s);
  }
  assert.equal(turn('My camera stopped working. I am looking for a replacement').intent,'Support');
@@ -64,7 +66,7 @@ test('explicit agent requests hand off once with no attachment, including after 
  assert.equal(turn('I want to become a distributor').intent,'Distributor');
 });
 test('project work requires sector and contractor or bidding evidence',()=>{
- for(const text of ['We are security systems integrators handling hotel projects','Our company is bidding for a CCTV tender','We are working on a video surveillance project']){
+ for(const text of ['We are security systems integrators handling hotel projects','Our company is bidding for a CCTV tender','We install CCTV for large hotel projects','We are working on a video surveillance project']){
   const r=turn(text);assert.equal(r.intent,'Commercial inquiry',text);assert.equal(r.mediaId,'');
  }
  for(const text of ['Hotels and public tenders','I am looking for projects','I need a job working on CCTV projects','We are not bidding on any CCTV project','A CCTV camera on the project keeps restarting']){

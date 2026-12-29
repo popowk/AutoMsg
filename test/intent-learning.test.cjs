@@ -211,3 +211,27 @@ test('menu replay consults only a prior delivered opener and never sends or expo
  assert.equal(calls.length,n);assert.equal(sent.length,2);
  assert.equal(cfg.enabled,true);
 });
+test('a staff reply, expired menu or future device mention cannot supply replay evidence',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'intent-context-'));
+ t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const file=path.join(tmp,'test.sqlite');
+ const {learning,send,record,calls,sent}=harness(t,{file});
+ const first=await send('My NVR is installed at home',other,false);
+ const follow=await send('It keeps restarting',other,false);
+ // The scoring target is deliberately unrelated to either turn.
+ await learning.save([record(follow,{label:'distributor',status:'validation'})]);
+ const n=calls.length,db=new DatabaseSync(file);t.after(()=>db.close());
+ const replay=()=>learning.replay().rows[0];
+ assert.equal(replay().after,'support');assert.equal(replay().usedContext,true);
+ const shift=db.prepare('UPDATE messages SET received=? WHERE id=?');
+ shift.run(follow.received+1,first.id);
+ assert.equal(replay().usedContext,false);
+ shift.run(follow.received-600000,first.id);
+ assert.equal(replay().usedContext,false);
+ shift.run(follow.received-1000,first.id);
+ db.prepare("INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?, 'sent')").run('staff',other,'Our staff response',follow.received-100);
+ assert.equal(replay().usedContext,false);
+ assert.notEqual(replay().after,'support');assert.notEqual(replay().after,'distributor');
+ assert.equal(calls.length,n);assert.equal(sent.length,2);
+});
