@@ -98,7 +98,7 @@ function loadWebAssets(version){
   assets.set('/',html);
   return assets;
 }
-function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,bindHost='127.0.0.1',updateTarget='lite',readReleaseRows}) {
+function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'development'}),requestUpdate=async()=>{},retryUpdate=async()=>({ok:false,error:'请先升级基础程序'}),applyUpdate=()=>({ok:false,error:'当前基础版本不支持手动安装'}),vault,nativeLoader,transportFactory,bindHost='127.0.0.1',updateTarget='lite',readReleaseRows}) {
   if(bindHost!=='127.0.0.1')throw Error('仅允许本机反向代理');
   const webAssets=loadWebAssets(version);
   fs.mkdirSync(dataDir,{recursive:true,mode:0o700});
@@ -365,6 +365,12 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(channel!==undefined&&channel!=='stable')return json(res,400,{error:'仅支持正式版'});
         const updateProxy=proxy===undefined?config.updateProxy||'':proxyURL(proxy);
         save({...config,updateChannel:'stable',updateProxy,...(automatic===undefined?{}:{autoUpdate:automatic})});return ok({ok:true});
+      }
+      if(method==='POST'&&route==='/api/update-retry'){
+        if(!admin)return deny();
+        const {version:v}=await body(req);
+        const result=await retryUpdate(v);
+        return json(res,result.ok?200:409,result);
       }
       if(method==='POST'&&route==='/api/update-apply'){const {version:requested}=await body(req);const result=applyUpdate(requested);return json(res,result.ok?200:409,result);}
       if(method==='POST'&&route==='/api/update-check'){const channel='stable';void Promise.resolve().then(requestUpdate).catch(()=>{});const result=await checkRelease(version,channel,process.platform,globalThis.fetch,process.arch,updateTarget,readReleaseRows);return ok(result);}

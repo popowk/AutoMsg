@@ -52,10 +52,10 @@ async function start({root,keyFile,key:providedKey,port=8765,vps=false,trust,fet
  })();
  function queueAutomatic(delay=30000){
   clearTimeout(autoTimer);autoTimer=null;
-  if(!updatesStarted||stopped||!staged||restartTimer)return;
+  if(!updatesStarted||stopped||!staged||staged.manualOnly||restartTimer)return;
   autoTimer=setTimeout(()=>{
    autoTimer=null;
-   if(stopped||!staged||restartTimer)return;
+   if(stopped||!staged||staged.manualOnly||restartTimer)return;
    if(!busy&&service.canAutoRestart?.()){
     const result=apply(staged.version);
     if(result.ok)return;
@@ -63,11 +63,16 @@ async function start({root,keyFile,key:providedKey,port=8765,vps=false,trust,fet
    queueAutomatic();
   },delay);autoTimer.unref?.();
  }
- async function check(){
+ async function retryUpdate(v){
+  if(!v||!update.canRetry||v!==update.version||busy||restartTimer||stopped)return {ok:false,error:'回退版本已变化，请重新检查'};
+  const checked=await check(v);
+  return checked.canApply&&checked.version===v?{ok:true}:{ok:false,error:checked.state};
+ }
+ async function check(retry=''){
   if(!hot||stopped||busy||restartTimer)return update;
   busy=true;const channel=service.getChannel(),proxy=service.getProxy();let recheck=false;update={state:'检查中'};
   try{
-   const result=await hot.check(boot.version,channel,proxy);
+   const result=await hot.check(boot.version,channel,proxy,retry);
    if(stopped)return update;
    if(channel!==service.getChannel()||proxy!==service.getProxy()){
     recheck=true;
@@ -76,9 +81,11 @@ async function start({root,keyFile,key:providedKey,port=8765,vps=false,trust,fet
    }
    if(result.state==='staged'){
     staged=result;
-    update={state:service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
+    update={state:result.manualOnly?'重试包已校验，等待手动确认':service.autoUpdate?.()?'热更新已下载，等待确认或空闲安装':'热更新已下载，等待确认',version:result.version,canApply:true};
+   }else if(result.state==='rollback'){
+    staged=null;update={state:'更新失败，已回退，自动重试已暂停',version:result.version,canRetry:true};
    }else{staged=null;update={state:result.state==='current'?'已是最新版':result.state==='full_required'?'新版本需要完整 AutoMsg 安装包':result.state==='newer_failed'?'新版下载失败，请重新检查':'热更新不可用',version:result.version,cachedVersion:result.cachedVersion,channel:result.releaseChannel||channel,fullRequired:result.state==='full_required',retryRequired:result.state==='newer_failed'};}
-  }catch{if(!stopped)update={state:'更新失败，保留当前版本'};}
+  }catch{if(!stopped)update=retry?{state:'重试失败，请检查网络或重新检查版本',version:retry,canRetry:true}:{state:'更新失败，保留当前版本'};}
   finally{busy=false;queueAutomatic(staged?2000:30000);if(recheck&&!stopped){clearTimeout(recheckTimer);recheckTimer=setTimeout(()=>{recheckTimer=null;void check();},0);recheckTimer.unref?.();}}
   return update;
  }
@@ -110,20 +117,27 @@ async function start({root,keyFile,key:providedKey,port=8765,vps=false,trust,fet
   if(trust)hot=createHot({root:path.join(root,'hot-runtime'),trust,installed,fetchImpl,manual:true,readRows:readReleaseRows});
   for(;;){
    boot=hot?.boot()||{version:installed,dir:null,trial:false};
+   let phase='加载 WhatsApp 引擎';
    try{
     if(boot.trial)await loadNative();
+    phase='加载服务模块';
     const create=boot.dir?require(path.join(boot.dir,'server.cjs')).createServer:createServer;
-    service=create({dataDir:root,port,vps,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:value=>createTransport(value,{xrayRuntime}),defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>update,requestUpdate:check,applyUpdate:apply});
+    phase='读取配置与数据';
+    service=create({dataDir:root,port,vps,bindHost:'127.0.0.1',version:boot.version,vault:keyVault(key),nativeLoader:loadNative,transportFactory:value=>createTransport(value,{xrayRuntime}),defaultChannel:'preview',updateTarget:'lite',readReleaseRows,getUpdate:()=>({...update,failures:hot?.failures()||[]}),retryUpdate,requestUpdate:check,applyUpdate:apply});
+    phase='账号、规则和数据库自检';
     service.health();
+    phase='监听本机端口';
     const actual=await service.listen();
     const url='http://127.0.0.1:'+actual;
+    phase='本机服务健康检查';
     const health=await fetch(url+'/api/auth',{signal:AbortSignal.timeout(5000)});
     if(!health.ok||typeof (await health.json()).configured!=='boolean')throw Error('Lite health check failed');
+    phase='保存激活状态';
     hot?.healthy();
     return {url,service,version:boot.version,close,check,apply,startUpdates:()=>{if(hot&&!timer&&!stopped){updatesStarted=true;void check();timer=setInterval(check,15*60*1000);queueAutomatic();}}};
    }catch(e){
     if(service){service.stopEvents();await new Promise(r=>service.server.close(()=>r()));service=null;}
-    if(!boot.dir||!hot.rejectBoot(boot.version))throw e;
+    if(!boot.dir||!hot.rejectBoot(boot.version,phase,e))throw e;
     update={state:'已回退失败的热更新'};
    }
   }

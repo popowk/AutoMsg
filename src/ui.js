@@ -1853,11 +1853,17 @@ let bootIdentity='',pendingUpdate='',updateApplying=false,updateWatchBusy=false,
 function renderUpdate(version,update){
  const info=update||{};pendingUpdate=info.canApply?info.version||'':'';
  updateApplying=!!info.applying;
+ const retry=$('retry-update');
+ retry.hidden=!info.canRetry;retry.dataset.version=info.canRetry?info.version:'';
+ const failures=info.failures||[];
+ $('rollback-history').hidden=!failures.length;
+ $('rollback-list').replaceChildren(...failures.slice().reverse().map(f=>element('p',
+  [f.at?beijingTime(f.at):'此前',f.version,f.phase,f.code].filter(Boolean).join(' · '),'muted')));
  $('update-live').textContent=(info.state||'')+(info.version?' · '+info.version:'')+(info.cachedVersion?'（旧缓存 '+info.cachedVersion+' 不会自动安装）':'');
  if(version)$('installed-version').textContent=version;
  $('apply-update').hidden=!pendingUpdate;$('apply-update-top').hidden=!pendingUpdate;
- $('update-banner').hidden=!pendingUpdate&&!updateApplying&&!info.fullRequired&&!info.retryRequired;
- $('update-banner').textContent=updateApplying?'正在安装，网页将自动刷新':pendingUpdate?'新版本 '+pendingUpdate:info.fullRequired?'新版 '+info.version+' 需要完整安装包':info.retryRequired?'新版 '+info.version+' 下载失败，请重新检查':'';
+ $('update-banner').hidden=!pendingUpdate&&!updateApplying&&!info.fullRequired&&!info.retryRequired&&!info.canRetry;
+ $('update-banner').textContent=updateApplying?'正在安装，网页将自动刷新':pendingUpdate?'新版本 '+pendingUpdate:info.canRetry?'版本 '+info.version+' 已回退，请在更新维护中查看记录':info.fullRequired?'新版 '+info.version+' 需要完整安装包':info.retryRequired?'新版 '+info.version+' 下载失败，请重新检查':'';
  if(info.fullRequired&&/^\d+\.\d+\.\d+$/.test(info.version||'')){const a=document.createElement('a');a.href='https://github.com/popowk/AutoMsg/releases/tag/v'+info.version;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 下载完整安装包';$('update-banner').append(a);}
 }
 async function watchUpdate(){
@@ -1942,7 +1948,27 @@ async function saveUpdateSettings(){
  finally{proxy.disabled=automatic.disabled=control.disabled=false;}
 }
 $('save-update-settings').onclick=action(async()=>{await saveUpdateSettings();$('error').textContent='已保存';});
-$('check-update').onclick=action(async()=>{const control=$('check-update');if(control.disabled)return;if(configDrafts.has('update')&&!confirm('保存更新设置后检查更新？'))return;control.disabled=true;try{if(configDrafts.has('update'))await saveUpdateSettings();const r=await globalApi('update-check',{});startUpdateWatch();const box=$('update-result');box.textContent=({available:'发现新版本 '+r.version+'，程序将检查热更新',current:'已是最新版',no_release:'没有可用的正式版安装包',unsupported:'系统不支持',error:'检查失败'}[r.state]||r.state);if(r.url&&r.state==='available'){const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=' 备用安装包';box.append(a);}}finally{control.disabled=false;}});
+async function checkForUpdate(retry){
+ const check=$('check-update'),again=$('retry-update'),version=again.dataset.version;
+ if(check.disabled||again.disabled)return;
+ if(retry&&(!version||!confirm('重新下载并校验 '+version+'？校验通过后仍需手动确认安装。')))return;
+ if(configDrafts.has('update')&&!confirm('保存更新设置后检查更新？'))return;
+ check.disabled=again.disabled=true;
+ const box=$('update-result');box.replaceChildren();
+ try{
+  if(configDrafts.has('update'))await saveUpdateSettings();
+  if(retry)await globalApi('update-retry',{version});
+  else{
+   const r=await globalApi('update-check',{});
+   if(r.state==='available'&&r.url){
+    const link=document.createElement('a');link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';
+    link.textContent='完整安装包 '+r.version;box.append(link);
+   }else if(r.state==='error')box.textContent='完整安装包查询失败';
+  }
+ }finally{check.disabled=again.disabled=false;startUpdateWatch();}
+}
+$('check-update').onclick=action(()=>checkForUpdate(false));
+$('retry-update').onclick=action(()=>checkForUpdate(true));
 let previewURL='',qrURL='',previewController=null,qrController=null,monitorRequest=0;
 function showNetworkFields(){const enabled=$('network-mode').value==='proxy';$('network-profile-label').hidden=!enabled;$('network-url-label').hidden=!enabled||!!$('network-profile').value;$('network-url').disabled=!enabled||!!$('network-profile').value;}
 async function loadProxyList(selected=$('network-profile').value,preloaded){

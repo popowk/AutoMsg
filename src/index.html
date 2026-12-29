@@ -87,8 +87,9 @@
 <section class="settings-card"><div class="settings-heading"><h3>安全与访问</h3></div><p id="vault-status" class="muted"></p><div id="status"></div></section>
 </div><div class="settings-grid settings-page" data-settings-page="maintenance" hidden>
 <section class="settings-card settings-full maintenance-card update-card">
-<div class="settings-heading maintenance-heading"><div class="maintenance-title"><h3>软件更新</h3><span class="version-label">当前版本 <strong id="installed-version">—</strong></span></div><div class="settings-actions"><button id="check-update" type="button">检查更新</button><button id="apply-update" type="button" hidden>确认安装</button></div></div>
+<div class="settings-heading maintenance-heading"><div class="maintenance-title"><h3>软件更新</h3><span class="version-label">当前版本 <strong id="installed-version">—</strong></span></div><div class="settings-actions"><button id="retry-update" type="button" hidden>重新下载并校验</button><button id="check-update" type="button">检查更新</button><button id="apply-update" type="button" hidden>确认安装</button></div></div>
 <div class="maintenance-update-status"><p id="update-live" role="status">正在读取更新状态</p><p id="update-result" role="status" class="muted"></p></div>
+<details id="rollback-history" class="maintenance-detail" hidden><summary>热更新回退记录</summary><div id="rollback-list"></div></details>
 <details class="maintenance-detail"><summary>更新设置 <span id="update-save-state" class="form-state"></span></summary><div class="stack maintenance-options"><label>下载代理（可选）<input id="update-proxy" placeholder="https://代理域名/"></label><label class="toggle"><input id="update-automatic" type="checkbox" checked>所有登录会话结束且服务空闲时自动安装</label><div class="settings-actions"><button id="save-update-settings" type="button">保存</button></div></div></details>
 </section>
 <section class="settings-card settings-full maintenance-card" id="backup-center">
