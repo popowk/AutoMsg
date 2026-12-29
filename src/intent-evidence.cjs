@@ -11,9 +11,26 @@ const human=/\b(?:(?:talk|speak|chat) (?:to|with)|(?:connect|put|transfer|refer)
 function onlyCatalogue(message){
  return !commercial.test(clean(message));
 }
+// A customer correcting the scope of a project may explicitly rule out
+// several kinds of manufacturing. Do not suppress a positive alternative.
+function rejectsManufacturing(message){
+ const t=clean(message);
+ if(!/不/u.test(t)||t.length>500||/是不是|要不要|做不做|是否|不是不|不仅|不只是|不单是|[?？]/u.test(t))return false;
+ const rest=t.replace(/(?:不是|不需要|不要|不考虑|不做|不找|不接受|不想|不涉及)(?:做|找|要|简单的|单纯的|传统的|普通的|常规的)?\s*(?:(?:oem|odm)(?:\s*\/\s*(?:oem|odm))?\s*(?:代工|贴牌)?|代工|贴牌)(?:\s*(?:[、/]|或|和)\s*(?:oem|odm|代工|贴牌))*/gu,'');
+ return rest!==t&&!/oem|odm|贴牌|代工|自有品牌|定制|(?:设计|平台|技术)授权|工艺转移|技术转移/u.test(rest);
+}
 function asksForPerson(message){
  const t=clean(message);
  if(t.length>300||negative.test(t)||/\b(?:already|yesterday|earlier|told|said|asked|cannot|unable|not|if|vacanc(?:y|ies)|jobs?|hiring|careers?)\b/u.test(t))return false;
+ // Elliptical requests to be put in touch with staff. Do not match
+ // requests to help connect a device or statements about past calls.
+ const transfer=/^(?:(?:please|pls|kindly|can you|could you|would you|can i|may i|let me|(?:i|we) (?:need|want|would like|wish) to) ){0,2}connect (?:(?:me|us) )?(?:with|to) (?:(?:a|an|your|the|local|regional) ){0,3}(?:someone|somebody|anyone|person|agent|representative|sales(?:person|man| (?:manager|officer|team|rep|representative|executive))?)(?: please)?[.?!]*$/u;
+ // A request to connect with someone can omit the recipient. Exclude
+ // other objects such as equipment even when the sentence starts similarly.
+ const callback=/\b(?:someone|somebody|anyone)\b/u.test(t)&&/\bconnect\b/u.test(t)&&
+  /\b(?:can|could|please|pls|kindly|would|will|need|want|wish|looking|is there|do you have)\b/u.test(t)&&
+  /^(?:[,.?! ]|\b(?:hi|hello|sir|i|we|me|us|you|can|could|may|will|would|want|need|wish|like|is|there|anyone|someone|somebody|who|that|to|with|connect|please|pls|kindly|do|have|get|find|help|am|are|looking|for|in|touch|now|back|thanks)\b)+$/u.test(t);
+ if(transfer.test(t)||callback)return true;
  const contact=/\b(?:need|want|request|looking for|(?:please |can you |could you )?(?:share|provide|send)(?: me| us)?|can (?:i|we) get) (?:(?:a|the|your|local|regional) ){0,3}sales(?: (?:team|manager|rep))? (?:contact(?: details| information| number)?|phone number)(?=$|[.,!?]| (?:please|for|to|in)\b)/u;
  return human.test(t)||contact.test(t)&&!/\b(?:list|database|leads?|spreadsheet|recruitment)\b/u.test(t);
 }
@@ -26,6 +43,9 @@ function mentionsEquipment(message){
 function faultReport(message,equipment=false){
  const t=clean(message);
  if(!t||t.length>700)return false;
+ // A short report of a failed login is actionable even without a model
+ // number. A question about a feature or an unrelated account is not.
+ if(/^(?:(?:i|we) )?(?:still )?(?:cannot|can't|can not|unable to) (?:log ?in|sign ?in)(?: (?:to|into|on|in) (?:(?:my|our|the|your) )?(?:account|app|cloudsee|jovision|device|[dnx]vr|camera))?(?: (?:anymore|again|now))?[.!]*$/u.test(t))return true;
  if(/\b(?:want|need|looking for|would like|can i get)\b[^.!?]{0,65}\b(?:that|which|with|without)\b/u.test(t)&&!owned.test(t))return false;
  if(/\b(?:if|in case|before buying|does it support|do you support|no problems?|no issues?|now works|works now|working (?:fine|now)|problem (?:is )?solved|now fixed|resolved)\b|如果|已经解决|কোন সমস্যা নেই/u.test(t))return false;
  if(/\bdevice (?:is )?already (?:bound|linked|registered) to (?:another|a different|other) (?:user|account)\b/u.test(t))return true;
@@ -56,9 +76,14 @@ function buyingRequest(message){
  // of testing or samples (e.g. sample footage) is insufficient.
  const sample=/\b(?:how many (?:product |camera )?samples? (?:can|could|may) (?:i|we) (?:get|take|order|request|obtain|receive)|(?:(?:can|could|may) (?:we|i) (?:get|have|order|obtain|receive)|(?:can|could) you (?:send|provide)(?: me| us)?|(?:i|we) (?:need|would like to order)) (?:(?:a|some|one|two|three|a few|[1-9]\d?) )?(?:product |camera )?samples?) (?:for (?:a |an )?(?:test(?:ing)?|trial|evaluation)|to (?:test|evaluate|try))\b/u;
  if(sample.test(t)&&!/\b(?:laboratory|lab|blood|medical|water|soil|data|software|videos?|images?|footage|audio|code|dataset)\b/u.test(t))return true;
+ // Product availability by channel count, not a capacity question or
+ // an unrelated mention of a channel. Keep the grammar deliberately small.
+ if(/^(?:hi[, ]+)?(?:do you have|have you got|do you sell) (?:(?:an?|any|the|[dnx]vr|ip|poe|hd|hybrid) ){0,4}(?:4|8|16|24|32|64|128|256)[ -]?(?:ch|channels?)(?: (?:[dnx]vrs?|recorders?|in stock|available|please))?[.?!]*$/u.test(t))return true;
+ if(/^do you have [a-z0-9 /-]{0,68}\b(?:4|8|16|24|32|64|128|256)ch[.?!]*$/u.test(t)&&
+    /\b(?:monitor|display|network|video|hybrid|recorder|switch|splitter|decoder|encoder|poe|gateway|kit|smart|lcd|ip)\b/u.test(t))return true;
  if(!device.test(t))return false;
  if(/\b(?:get|need) (?:an? |the |your )?(?:cameras?|[dnx]vr) to (?:work|connect|record|pair|show|start|run)\b/u.test(t))return false;
  const action=/\b(?:looking (?:for|to source)|interested in (?:buying|purchasing)|would like to order|want to (?:order|get)|need(?: to source)?|where (?:can|do) (?:i|we) (?:get|order)|can (?:i|we) get|do you sell|are you selling) (?:(?:an?|the|some|this|that|your|new|more|[1-9]\d{0,4}|[1-9]\d?mp|security|surveillance|outdoor|indoor|solar|4g|wi-?fi|ip|poe|wireless|ptz|dome|bullet|analog|cctv|jovision) ){0,6}(?:ipcs?|cameras?|[ndx]vrs?|cctv systems?)\b(?=$|[.!?,]| (?:for|with|that|which|to|please|in|from)\b)/u;
  return action.test(t)||/(?:ক্যামেরা|ডিভিআর|এনভিআর).{0,28}(?:কিনতে চাই|দাম কত|নিতে চাই)|(?:想买|哪里可以买|哪里有卖).{0,18}(?:摄像头|摄像机|录像机)/u.test(t);
 }
-module.exports={onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest};
+module.exports={onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing};

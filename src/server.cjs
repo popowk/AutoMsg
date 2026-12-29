@@ -339,7 +339,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
           if(method!=='POST')return deny();
           const input=await body(req);
           if(!currentAdmin()||accounts.find(accountId)!==account)return deny();
-          if(endpoint==='intent-replay')return ok(service().learning.replay());
+          if(endpoint==='intent-replay')return ok(service().learning.replay(input?.source));
           return ok(await service().learning.save(input.items,{allowed:currentAdmin}));
         }
         return deny();

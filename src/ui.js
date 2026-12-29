@@ -2349,10 +2349,10 @@ const learningUI=(()=>{
  const labels={purchase:'采购',distributor:'申请代理',oem:'OEM/ODM',support:'技术支持',catalog:'产品目录',dealer:'寻找当地经销商',project:'工程项目咨询',technical:'售前技术参数',human:'其他 / 转人工'};
  const states={pending:'待审核',labeled:'已标注',active:'学习中',disabled:'已停用',validation:'验证集'};
  const reasons={low_score:'相似度不足',close_scores:'前两名分差不足',matched:'达到阈值',disagreement:'全文和请求句冲突',empty:'有效文本不足',busy:'并发已满',cancelled:'状态已变化',provider:'接口返回错误',invalid_response:'返回格式异常',rate_limit:'服务限流',quota:'服务额度不足',network:'请求超时或网络异常',cooldown:'服务冷却中',credentials:'认证失败',budget:'本地预算限制',disabled:'未启用'};
- const views={queue:[['queue','待复核来信'],['pending','人工建议'],['miss','未匹配或模型未判定']],all:[['all','全部来信'],['manual','客户已人工分类'],['uncategorized','人工回复后仍未分类'],['miss','未匹配或模型未判定']],library:[['library','全部标注'],['active','已启用'],['validation','验证集']]};
+ const views={queue:[['queue','待复核来信'],['pending','人工建议'],['miss','未匹配或模型未判定']],all:[['all','全部来信'],['manual','客户已人工分类'],['uncategorized','人工回复后仍未分类'],['miss','未匹配或模型未判定']],library:[['library','全部标注'],['labeled','仅保存标注'],['active','已启用'],['validation','验证集']]};
  const dialog=$('learn-dialog'),form=$('learn-form'),root=$('learn-results'),status=$('learn-status'),selected=new Map();
  const admin=()=>signedUser?.role==='admin';
- let view='queue',page=1,sequence=0,editSequence=0,saving=false;
+ let view='queue',page=1,sequence=0,editSequence=0,saving=false,replaySource='samples';
  const tag=(value,cls='')=>element('span',value,'learn-chip '+cls);
  const role=id=>labels[id]||'未判定';
  const metric=(label,value)=>{const box=element('div');box.append(element('small',label),element('strong',String(value??0)));return box;};
@@ -2362,7 +2362,7 @@ const learningUI=(()=>{
    d.first?role(d.first)+' '+d.score:'',d.second?role(d.second)+' '+d.runner:'',Number.isFinite(d.margin)?'分差 '+d.margin:'',d.excerpt?'请求句 '+role(d.excerpt):''].filter(Boolean).join(' · ');
  }
  function clear(){
-  sequence++;editSequence++;selected.clear();if(dialog.open)dialog.close();
+  sequence++;editSequence++;replaySource='samples';selected.clear();if(dialog.open)dialog.close();
   $('learn-fields').replaceChildren();root.replaceChildren();$('learn-metrics').replaceChildren();$('learn-search').value='';status.textContent='';
   $('learn-actions').hidden=$('learn-pages').hidden=true;
  }
@@ -2411,22 +2411,58 @@ const learningUI=(()=>{
    root.append(line);
   }
  }
+ const contexts={first:'单条来信',menu:'普通菜单',ad:'广告菜单'};
+ function showCoverage(coverage){
+  const line=element('div','','learn-meta');
+  for(const [key,label] of Object.entries(contexts))line.append(tag(label+' · '+(coverage[key]?coverage[key]+' 条':'未覆盖')));
+  root.append(line);
+ }
+ function renderLabeled({rows,summary,coverage}){
+  status.textContent='最近 100 条仅保存标注的来信。只核对当前本地规则，不调用模型、不发送消息，也不计入验证集。';
+  if(!rows.length){root.append(element('p','目前没有仅保存标注的来信。','learn-empty'));return;}
+  const cards=element('div','','learn-summary');
+  cards.append(metric('已核对',summary.total),metric('与标注一致',summary.matched),metric('意向不同',summary.different),metric('未判定',summary.unresolved));
+  root.append(cards);
+  showCoverage(coverage);
+  root.append(element('p','优先显示有差异且配置了附件的来信。核对使用脱敏文本，不能还原完整对话或证明实际发过附件。可在样本库筛选「仅保存标注」复核。','muted'));
+  const priority=r=>r.actual===r.target?3:r.attachment?0:r.actual?1:2;
+  const matches=element('details');
+  matches.append(element('summary','查看一致的 '+summary.matched+' 条来信'));
+  for(const r of rows.slice().sort((a,b)=>priority(a)-priority(b))){
+   const same=r.actual===r.target,el=element('article','',!same&&r.attachment?'learn-regression':'learn-example');
+   const meta=element('div','','learn-meta'),body=element('p',r.text,'learn-body');body.dir='auto';
+   meta.append(tag(contexts[r.mode]),tag(r.lang||'未知语言'),tag(same?'一致':r.actual?'意向不同':'未判定'));
+   if(r.usedContext)meta.append(tag('已参考上文'));
+   if(r.attachment)meta.append(tag('可能发送附件'));
+   else if(r.state==='handoff')meta.append(tag('转人工'));
+   el.append(meta,body,element('small','人工标注 '+role(r.target)+'　·　本地判断 '+role(r.actual),'muted'));
+   (same?matches:root).append(el);
+  }
+  if(summary.matched)root.append(matches);
+ }
  function renderReplay(data){
-  const title=data.heldOut?'独立验证集':'逐客户留出验证';
+  const title=data.heldOut?'独立验证集':'已启用样本交叉核对';
+  if(data.heldOut||data.source==='active'){
+   root.append(button(data.heldOut?'交叉核对已启用样本':'返回验证集',action(()=>{
+    replaySource=data.heldOut?'active':'samples';return load();
+   })));
+  }
   status.textContent=title+' · 按当前规则及已保存向量，比较启用样本前后。排除同一客户和相同措辞，最多回放最近 100 条。';
   if(!data.rows.length){root.append(element('p','请先把部分来信加入样本库，再将其他客户的来信留作验证。','learn-empty'));return;}
+  if(!data.heldOut)root.append(element('p','这里使用已启用的样本逐条检查，结果不计入独立验证集。','muted'));
   if(!data.enabled)root.append(element('p','当前智能意向识别已关闭，两组均使用本地规则。','muted'));
   const total=data.groups[0],ratio=(n,all)=>n+' / '+all+'（'+(n*100/all).toFixed(1)+'%）';
   const summary=element('div','','learn-summary');
-  summary.append(metric('原判断正确',ratio(total.before,total.total)),metric('加入样本后正确',ratio(total.after,total.total)),metric('改对',total.gained),metric('改错',total.lost));
-  root.append(summary,element('p','按人工标注核对识别意向，未判定计入总数。单独索取目录按目录统计，仍由采购流程接待。普通菜单优先参考前一条开启菜单的设备或工程背景，其他菜单用问候重建。首条来信单独测试。不会发送消息或调用云端。','muted'));
+  summary.append(metric('未加入人工样本',ratio(total.before,total.total)),metric('加入人工样本后',ratio(total.after,total.total)),metric('改对',total.gained),metric('改错',total.lost));
+  root.append(summary,element('p','比值表示与人工标注一致的条数占比，未判定计入总数。单独索取目录按目录统计，仍由采购流程接待。普通菜单优先参考前一条开启菜单的设备或工程背景，其他菜单用问候重建。首条来信单独测试。不会发送消息或调用云端。','muted'));
+  showCoverage(data.coverage);
   for(const r of data.groups.slice(1)){
    const [type,key]=r.group.split(':');
    root.append(element('p',(type==='lang'?'语言 · '+(key||'未知'):'意向 · '+role(key))+'　'+ratio(r.before,r.total)+' → '+ratio(r.after,r.total),'learn-group'));
   }
   for(const item of data.rows){
    const el=element('article','',item.before===item.target&&item.after!==item.target?'learn-regression':'learn-example');
-   el.append(element('p',item.text),element('small','标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers+(item.usedContext?'　·　已参考上文':''),'muted'));root.append(el);
+   el.append(element('p',item.text),element('small',contexts[item.mode]+'　·　标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers+(item.usedContext?'　·　已参考上文':''),'muted'));root.append(el);
   }
  }
  async function load(){
@@ -2438,8 +2474,11 @@ const learningUI=(()=>{
   status.textContent='正在读取…';
   const valid=()=>ticket===sequence&&isCurrent(current)&&admin();
   try{
-   if(view==='replay'){
-    const data=await api('intent-replay',{}, {},current.account);if(valid())renderReplay(data);return;
+   if(view==='replay'||view==='labeled'){
+    $('learn-metrics').replaceChildren();
+    const data=await api('intent-replay',{source:view==='labeled'?'labeled':replaySource}, {},current.account);
+    if(valid())(data.source==='labeled'?renderLabeled:renderReplay)(data);
+    return;
    }
    const data=await api('intent-learning',undefined,{view:rows?$('learn-view').value:'all',page,lang:rows?$('learn-lang').value:'',keyword:rows?$('learn-search').value.trim():''},current.account);
    if(!valid())return;
@@ -2452,7 +2491,7 @@ const learningUI=(()=>{
   }catch(error){if(valid())status.textContent=error.message;}
  }
  function open(next='queue'){
-  view=next;page=1;
+  view=next;page=1;replaySource='samples';
   for(const b of $('learn-tabs').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.view===view));
   if(views[view])options($('learn-view'),views[view],views[view][0][0]);
   options($('learn-lang'),[['','全部语言'],...replyLanguages.filter(([code])=>code)],'');

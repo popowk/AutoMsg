@@ -42,6 +42,15 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   db.exec('DELETE FROM flows WHERE phone IN (SELECT phone FROM contacts WHERE paused=1)');
   const readFlow=statement(db,'SELECT state FROM flows WHERE phone=?');
   const clearFlow=statement(db,'DELETE FROM flows WHERE phone=?');
+  // Ordinary menus and forms expire without a timer. Keep the raw snapshot
+  // for the in-flight check, and let confirmations and PDF handoffs handle
+  // their own deadlines. A returning customer is still not a first contact.
+  function routingState(row,clock){
+    if(!row)return null;
+    const state=JSON.parse(row.state);
+    if(state?.confirmIntent||state?.postAttachment)return state;
+    return state?.expires<=clock?null:state;
+  }
   const saveFlow=statement(db,'INSERT INTO flows(phone,state) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET state=excluded.state');
   const saveLead=statement(db,'INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const media=createMedia(db,now);
@@ -613,7 +622,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     const image=imageAsset(m.attachment);
     if(image){
       const vision=getVision(),customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
-      const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
+      const state=routingState(readFlow.get(m.phone),now());
       // A recent successful image directory already asks what the customer
       // needs. More captionless images need no additional AI or reply.
       if(!caption&&(!state||Array.isArray(state.menu))&&s?.enabled&&!s.archived&&customer&&!customer.paused&&!customer.opted_out&&!pendingStop(db,m.phone)&&m.received&&m.received<=now()+60000&&now()-m.received<86400000){
@@ -667,7 +676,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     const set=(state,reply='',id='',error='')=>{update.run(state,intent,reply,id,error,m.id);onChange();};
     if(!c||!s?.enabled||s.archived||c.paused||c.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>120000){set('call_received');return;}
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND received>=? AND state IN ('sent','sending','uncertain') AND intent IN ('语音来电','视频来电') LIMIT 1").get(m.phone,now()-300000)){set('cooldown');return;}
-    const existing=readFlow.get(m.phone),state=existing?JSON.parse(existing.state):null;
+    const state=routingState(readFlow.get(m.phone),now());
     if(state?.postAttachment){set('call_received');return;}
     let advertisement=false;try{advertisement=referral(JSON.parse(c.referral||'null'))?.type==='ad';}catch{}
     const options={state,clock:now(),account:s.phone,previousLanguage:c.language,advertisement};
@@ -696,14 +705,14 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         if(c.opted_out){set('opted_out_hold');return;}
         const image=imageAsset(m.attachment),audio=audioAsset(m.attachment);let video=false;try{const a=JSON.parse(m.attachment||'null');video=mediaKind(a)==='video'||/^video\//i.test(a?.mime||'');}catch{}
         const rules=matcher(),existing=readFlow.get(m.phone);
-        const state=existing?JSON.parse(existing.state):null;
+        const clock=now(),state=routingState(existing,clock);
         if(state?.confirmIntent&&state.account===s?.phone&&!c.paused&&state.ignoreThrough>=m.seq){
           set('grouped','','','','确认询问前已收到，保留原消息');return;
         }
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
         const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
-        const oldLang=c.language||(state&&state.account===s?.phone&&now()<state.expires?state.lang:'');
+        const oldLang=c.language||(state&&state.account===s?.phone&&clock<state.expires?state.lang:'');
         let lang=language(m.body,oldLang);
         let prefillInput;
         if(m.purchase_group&&JSON.parse(m.purchase_group).kind==='opening'){
@@ -738,18 +747,19 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         lang=followup?.language||adPrefillLanguage||language(m.body,oldLang);
         // A provisional reply language is not a stored customer preference.
         if(m.body&&!adPrefillLanguage&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
-        const options={state,first,clock:now(),account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
+        const options={state,first,clock,account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
         let route=state?.postAttachment||state?.confirmIntent?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         if(supportRoute){
           if(s?.enabled&&!s.archived&&supportReplyBlocked(m)){set('cooldown','Support');return;}
           route=supportRoute;
         }
         const intentConfig=getIntentRecognition(),preferSemantic=intentConfig?.priority==='ai';
-        const activeMenu=!!state&&state.account===s?.phone&&now()<state.expires&&Array.isArray(state.menu);
+        const activeMenu=!!state&&state.account===s?.phone&&clock<state.expires&&Array.isArray(state.menu);
         const menuWait=activeMenu&&route?.reason?.kind===(state.adChoice?'ad_wait':'menu_wait')&&!m.attachment&&!!intentConfig?.key;
         const eligible=intentConfig?.enabled&&s?.enabled&&!s.archived&&!c.paused&&!pendingStop(db,m.phone)&&!image&&
           (menuWait||!state&&!advertisement);
-        const mode=eligible&&semanticMode(rules,m.body,now(),route?.reason,preferSemantic);
+        const mode=eligible&&semanticMode(rules,m.body,clock,route?.reason,preferSemantic);
+        if(cloud&&(cloud.mode!==mode||cloud.config!==intentConfig||cloud.rules!==rules||cloud.flow!==existing?.state))return set('paused','','','','识别期间接待配置或流程已变化');
         if(mode){
           if(!cloud)return (async()=>{
             const allowed=()=>!closed&&!isDraining()&&getIntentRecognition()===intentConfig&&!!getSettings()?.enabled&&!getSettings()?.archived&&!statement(db,'SELECT paused OR opted_out AS blocked FROM contacts WHERE phone=?').get(m.phone)?.blocked&&!pendingStop(db,m.phone);
@@ -768,7 +778,6 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             const changed=diagnostic.source==='sample'&&epoch!==learning.epoch();
             return processMessage(m,getSettings(),{config:intentConfig,rules,result:changed?null:result,diagnostic:{...diagnostic,mode,...(changed?{reason:'cancelled'}:{})},mode,flow:existing?.state});
           })();
-          if(cloud.mode!==mode||cloud.config!==intentConfig||cloud.rules!==rules||cloud.flow!==existing?.state)return set('paused','','','','识别期间接待配置或流程已变化');
           if(mode==='ad'||mode==='menu'){
             route=routeIntent(rules,m.body,{...options,adReviewed:mode==='ad',menuReviewed:mode==='menu',semanticIntent:cloud.result?.intent});
           }else if(cloud.result){
@@ -789,7 +798,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           // A pinned CRM category is neither a user request nor an opt-out.
           // Only recent, actually delivered business turns can be the prior.
           const prior=statement(db,"SELECT CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.ruleId') END AS ruleId FROM messages WHERE phone=? AND state='sent' AND intent IN ('Support','Purchase','Distributor','OEM/ODM') AND received>=? AND (received<? OR (received=? AND rowid<?)) AND CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.ruleId') END IS NOT NULL ORDER BY received DESC,rowid DESC LIMIT 1")
-            .get(m.phone,Math.max(m.received-1800000,(c.automation_resumed_at||0)+1),m.received,m.received,m.seq);
+            .get(m.phone,Math.max(m.received-1800000,c.automation_resumed_at||0)+1,m.received,m.received,m.seq);
           const following=route.plan?.handoff?statement(db,"SELECT substr(body,1,4096) AS body FROM messages WHERE phone=? AND state='pending' AND (received>? OR (received=? AND rowid>?)) AND received<=? ORDER BY received,rowid LIMIT 8")
             .all(m.phone,m.received,m.received,m.seq,m.received+30000).map(row=>row.body):[];
           route=confirmConflict(rules,m.body,options,route,prior?.ruleId,following);
@@ -888,7 +897,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     burstTimer.unref?.();
   }
   function groupPreamble(m,s){
-    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.purchase_group||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.purchase_group||pendingStop(db,m.phone)||routingState(readFlow.get(m.phone),now()))return false;
     const customer=statement(db,'SELECT paused,opted_out FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out||matcher().direct(m.body,now()))return false;
     if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq))return false;
@@ -941,7 +950,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   // matched purchase rule. Keep every original message and persist the
   // combined input before sending, so a restart cannot lose the details.
   function groupPurchase(m,s){
-    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||pendingStop(db,m.phone)||routingState(readFlow.get(m.phone),now()))return false;
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
     const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out)return false;
@@ -986,7 +995,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   // Quick sales must also see the rest of the first customer burst, not
   // just the initial fragment. Preserve individual messages/notifications.
   function groupQuick(m,s){
-    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||!m.body.trim()||pendingStop(db,m.phone)||readFlow.get(m.phone))return false;
+    if(!(burstDelayMs>0)||!s?.enabled||s.archived||m.attachment||m.purchase_group||!m.body.trim()||pendingStop(db,m.phone)||routingState(readFlow.get(m.phone),now()))return false;
     if(!m.received||Math.abs(now()-m.received)>3000)return false;
     const customer=statement(db,'SELECT paused,opted_out,language FROM contacts WHERE phone=?').get(m.phone);
     if(!customer||customer.paused||customer.opted_out)return false;

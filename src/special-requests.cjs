@@ -1,5 +1,7 @@
 'use strict';
 const {localDigits}=require('./localization.cjs');
+const {isCountryName}=require('./customer-attribution.cjs');
+const {rejectsManufacturing}=require('./intent-evidence.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 function requestsEmail(message){
  const t=norm(message).replace(/[?!？。！.]+$/u,'').trim();
@@ -106,6 +108,10 @@ function localDealerRequest(raw,lang='en'){
  if(!t||t.length>500||/[\r\n@]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
  if(becomingDealer(t)||partnerApplication(t))return null;
+ // Short country questions are easy to mistake for a menu selection.
+ // Require a real place, not a fee, job title or application keyword.
+ const brief=String(raw).normalize('NFKC').trim().match(/^(?:distribut[oe]rs?|dealers?|resellers?|agents?)\s+(?:(?:in|for)\s+)?([\p{L}\p{M} .,'’-]{2,60}?)\s*\?+$/iu);
+ if(brief&&isCountryName(brief[1]))return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.en,lang:'en',place:brief[1].trim()};
  // Distribution channels refer to existing partners, not recorder channels.
  const channel=String(raw).normalize('NFKC').trim().replace(/[,!.?\s]+(?:thank you|thanks)(?: very much)?[.!\s]*$/iu,'');
  const lookup=channel.match(/\b(?:do you have|does (?:jovision|your company) have|is there|are there|where (?:is|are)|looking for|can you share)\s+(?:(?:your|an?|any|the|official|authori[sz]ed|local)\s+)*(?:distribution (?:channels?|partners?|networks?)|distributors?|dealers?)\s+(?:in|for|near)\s+([\p{L}\p{M}][\p{L}\p{M} ’'-]{0,75})[?!.]*$/iu);
@@ -125,6 +131,9 @@ function localDealerRequest(raw,lang='en'){
  ['ar',/(?:موزع محلي|وكيل محلي|موزع في|وكيل في|أقرب موزع)/u],
  ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার|[\p{L}\p{M}]+(?:ে|য়|তে)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে)/u],
  ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर|[\p{L}\p{M}]+मा\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ)/u]];
+ if(/(?:哪里|在哪|哪家|有没|是否有|谁|有没有).{0,12}(?:销售网点|销售渠道|销售点|销售门店|门店|经销网点)|(?:销售网点|销售渠道|销售点|销售门店|门店|经销网点).{0,10}(?:在哪|哪里|有吗)/u.test(t)&&!/(?:不是|不要|不想|成为|加入|加盟|开设|设立|开店|招聘|工作|故障|坏了|密码)/u.test(t)){
+  return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.zh,lang:'zh',place:''};
+ }
  const hit=cues.find(([,re])=>re.test(t));if(!hit)return null;
  const language=hit[0]==='en'?lang:hit[0],copy=dealerCopy[language]||dealerCopy.en;
  // Record only a place explicitly supplied by the customer; phone country is a hint.
@@ -250,6 +259,15 @@ function specialRequest(message,lang='en'){
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
  if(partnerApplication(t))return null;
  const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
+ // These need a person to confirm the request. Preserve configured FAQ
+ // wording without routing them through the default sales attachment.
+ if(rejectsManufacturing(t)&&!/(?:报价|价格|询价|采购|购买|代理|故障|维修|无法|密码)/u.test(t)){
+  return {kind:'special_followup',intent:'Commercial inquiry',lang:'zh',reply:followup.zh,handoff:true,manualOnly:true};
+ }
+ if(/^(?:what(?: is|'s)|which)\b.{0,60}\b(?:name of (?:the |your |our )?(?:\w+ ){0,3}software|software name|software (?:is it|do (?:you|we|i) use|should (?:we|i) use))\b/iu.test(t)&&
+    !/\b(?:password|buy|order|price|quote|license|error|failed|issue|problem|cannot|not|dealer|oem|odm)\b/iu.test(t)){
+  return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang:'en',reply:followup.en,handoff:true,manualOnly:true};
+ }
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;

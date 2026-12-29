@@ -34,7 +34,7 @@ const reviewable="m.body<>'' AND m.quiet_ack=0 AND m.state NOT IN ('pending','se
 const filters={
  queue:"r.status='pending' OR (r.id IS NULL AND (c.intent_manual=1 OR (c.intent='' AND "+confirmed+") OR m.state='unmatched' OR "+aiMiss+" OR CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.kind') IN ('intent_confirmation','conflict','menu_handoff','ad_handoff') END))",
  manual:'c.intent_manual=1',uncategorized:"c.intent='' AND "+confirmed,miss:"m.state='unmatched' OR "+aiMiss,all:'1',
- pending:"r.status='pending'",library:"r.status IN ('active','disabled','labeled','validation')",active:"r.status='active'",validation:"r.status='validation'"
+ pending:"r.status='pending'",labeled:"r.status='labeled'",library:"r.status IN ('active','disabled','labeled','validation')",active:"r.status='active'",validation:"r.status='validation'"
 };
 function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,onChange,onIdle,utilities}){
  db.exec("CREATE TABLE IF NOT EXISTS intent_reviews(id TEXT PRIMARY KEY,revision TEXT NOT NULL,label TEXT NOT NULL,status TEXT NOT NULL,text TEXT NOT NULL,language TEXT NOT NULL,mode TEXT NOT NULL,embedding TEXT NOT NULL,scores TEXT NOT NULL,updated INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS intent_reviews_status ON intent_reviews(status,updated); CREATE INDEX IF NOT EXISTS task_intent_event ON task_log(event_id) WHERE stage='intent';");
@@ -67,7 +67,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
   if(!Number.isSafeInteger(page)||page<1||page>100000||!Object.hasOwn(filters,view)||typeof lang!=='string'||lang.length>16||typeof keyword!=='string'||keyword.length>100)throw Error('筛选条件无效');
   const cond=' WHERE '+reviewable+' AND ('+filters[view]+')'+(lang?" AND COALESCE(r.language,CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.language') END,c.language)=?":'')+(keyword?' AND (instr(lower(m.body),lower(?))>0 OR instr(lower(r.text),lower(?))>0)':'');
   const args=[...(lang?[lang]:[]),...(keyword?[keyword,keyword]:[])];
-  const order=view==='queue'?"(r.status IS 'pending') DESC,c.intent_manual DESC,":['library','active','validation'].includes(view)?'r.updated DESC,':'';
+  const order=view==='queue'?"(r.status IS 'pending') DESC,c.intent_manual DESC,":['library','active','validation','labeled'].includes(view)?'r.updated DESC,':'';
   const rows=statement(db,'SELECT '+columns+join+cond+' ORDER BY '+order+'m.received DESC,m.rowid DESC LIMIT 13 OFFSET ?').all(...args,(page-1)*12);
   const counts=statement(db,"SELECT count(*) total,sum(status='active') active,sum(status='validation') checks,sum(status='pending') pending FROM intent_reviews").get();
   const summary=statement(db,"SELECT count(*) total,sum(state='matched') matched,sum(state='unresolved') unresolved FROM task_log WHERE stage='intent' AND state IN ('matched','unresolved')").get();
@@ -157,17 +157,28 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  // Replay uses the saved query and public scores. No provider call and no
  // changes to delivery state. Exclude this customer and duplicate wording.
- function replay(){
-  const checks=statement(db,"SELECT r.*,m.phone FROM intent_reviews r JOIN messages m ON m.id=r.id WHERE r.status='validation' ORDER BY r.updated DESC LIMIT 100").all().map(decode).filter(Boolean);
-  const library=active(),ruleSet=matcher(),config=getConfig(),clock=now(),groups=new Map();
+ function replay(source='samples'){
+  if(!['samples','active','labeled'].includes(source))throw Error('回放范围无效');
+  // Label-only reviews have no saved vector. Do not read the sample cache,
+  // use a predicted label as evidence, or count these as held-out tests.
+  const localOnly=source==='labeled';
+  const checks=source!=='samples'?[]:statement(db,"SELECT r.*,m.phone FROM intent_reviews r JOIN messages m ON m.id=r.id WHERE r.status='validation' ORDER BY r.updated DESC LIMIT 100").all().map(decode).filter(Boolean);
+  const library=localOnly?[]:active(),ruleSet=matcher(),config=getConfig(),clock=now(),groups=new Map();
+  const coverage={first:0,menu:0,ad:0};
   const heldOut=checks.length>0;
-  const cases=heldOut?checks:library.slice(0,100);
+  const cases=localOnly?statement(db,`SELECT r.id,r.text,r.language AS lang,r.mode,r.label
+    FROM intent_reviews r JOIN messages m ON m.id=r.id WHERE r.status='labeled'
+    ORDER BY r.updated DESC,r.rowid DESC LIMIT 100`).all().filter(r=>Object.hasOwn(labels,r.label)&&r.text.trim()):heldOut?checks:library.slice(0,100);
   const rows=cases.map(item=>{
    const advertisement=item.mode==='ad',menu=advertisement||item.mode==='menu';
+   const context=menu?item.mode:'first';
+   coverage[context]++;
    const options={clock,advertisement,preferSemantic:config?.priority==='ai'};
    const opening=item.mode==='menu'?menuOpener(item,ruleSet,options):'';
    const messages=menu?[opening||'Hello',item.text]:[item.text];
    const local=runConversation(ruleSet,messages,options).at(-1);
+   const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!opening};
+   if(localOnly)return {...common,actual:labelOf(local.reason?.recognizedIntent||local.intent),attachment:!!local.mediaId,state:local.state};
    const mode=semanticMode(ruleSet,item.text,clock,local.reason,options.preferSemantic);
    const peers=library.filter(s=>s.phone!==item.phone&&plain(s.text)!==plain(item.text));
    function predict(samples){
@@ -182,9 +193,13 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     const g=groups.get(group);g.total++;g.before+=Number(before===target);g.after+=Number(after===target);
     g.gained+=Number(before!==target&&after===target);g.lost+=Number(before===target&&after!==target);g.abstained+=Number(!after);
    }
-   return {text:item.text,lang:item.lang,mode:item.mode,target,before,after,peers:peers.length,usedContext:!!opening};
+   return {...common,before,after,peers:peers.length};
   });
-  return {heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()]};
+  if(localOnly){
+   const total=rows.length,matched=rows.filter(r=>r.actual===r.target).length,unresolved=rows.filter(r=>!r.actual).length;
+   return {source,coverage,rows,summary:{total,matched,unresolved,different:total-matched-unresolved}};
+  }
+  return {source,coverage,heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()]};
  }
  return {active,busy:()=>busy,epoch:()=>epoch,list,detail,save,replay,reset:()=>{cache=null;epoch++;}};
 }
