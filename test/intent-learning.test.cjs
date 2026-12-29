@@ -179,3 +179,72 @@ test('history filters paginate incoming messages without marking them read or ac
  assert.throws(()=>learning.list({view:'__proto__'}));assert.throws(()=>learning.list({page:'-1'}));
  assert.equal(sent.length,0);assert.deepEqual(s.unreadCount(),n);assert.deepEqual(s.contactRow(phone),before);
 });
+
+test('the live trace and replay preserve a document request without changing the purchase action',async t=>{
+ const {s,send,record,learning,calls,sent}=harness(t);
+ const req=await send('Please share your product catalogue',other,false);
+ assert.equal(req.intent,'Purchase');assert.equal(s.contactRow(other).intent,'Purchase');
+ assert.equal(JSON.parse(req.decision_trace).recognizedIntent,'Catalog');
+ assert.equal(learning.detail(req.id,other).original,'Catalog');
+ assert.equal(calls.length,0);assert.equal(sent.length,1);
+ await learning.save([record(req,{status:'validation',label:'catalog'})]);
+ const n=calls.length,report=learning.replay();
+ assert.equal(report.rows[0].after,'catalog');assert.equal(report.rows[0].before,'catalog');
+ assert.equal(s.utilities.corrections().rows.length,0);
+ assert.equal(calls.length,n);assert.equal(sent.length,1);
+});
+test('menu replay consults only a prior delivered opener and never sends or exposes it',async t=>{
+ const {send,record,learning,calls,sent,cfg}=harness(t);
+ const opening='Our recorder is installed in warehouse Delta',detail='It keeps restarting';
+ // Simulate a prior unresolved menu answer without using real credentials.
+ const orig=await send(opening,other,false);
+ assert.equal(JSON.parse(orig.decision_trace).kind,'directory');
+ const follow=await send(detail,other,false);
+ assert.equal(follow.intent,'Support');assert.equal(sent.length,2);
+ assert.equal(JSON.parse(follow.decision_trace).kind,'device_fault');
+ // Store the actual menu answer and replay with its original context.
+ assert.equal(learning.detail(follow.id,other).mode,'menu');
+ await learning.save([record(follow,{status:'validation'})]);
+ const n=calls.length,report=learning.replay();
+ assert.equal(report.rows[0].usedContext,true);assert.equal(report.rows[0].after,'support');
+ assert.doesNotMatch(JSON.stringify(report),/Delta|warehouse/);
+ assert.equal(calls.length,n);assert.equal(sent.length,2);
+ assert.equal(cfg.enabled,true);
+});
+test('a new trial or sales request cannot reopen a paused customer or change a manual category',async t=>{
+ const {s,send,sent,calls}=harness(t);
+ await send('Hello',other,false);
+ await send('1',other,false);
+ assert.equal(s.contactRow(other).paused,1);
+ s.classifyCustomer(other,'OEM/ODM',true);
+ const deliveries=sent.length,requests=calls.length;
+ for(const text of ['Could we get a sample for evaluation?', 'I need your regional sales contact']){
+  assert.equal((await send(text,other,false)).state,'paused');
+ }
+ assert.equal(s.contactRow(other).intent,'OEM/ODM');assert.equal(s.contactRow(other).intent_manual,1);
+ assert.equal(sent.length,deliveries);assert.equal(calls.length,requests);
+});
+test('a staff reply, expired menu or future device mention cannot supply replay evidence',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'intent-context-'));
+ t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const file=path.join(tmp,'test.sqlite');
+ const {learning,send,record,calls,sent}=harness(t,{file});
+ const first=await send('My NVR is installed at home',other,false);
+ const follow=await send('It keeps restarting',other,false);
+ // The scoring target is deliberately unrelated to either turn.
+ await learning.save([record(follow,{label:'distributor',status:'validation'})]);
+ const n=calls.length,db=new DatabaseSync(file);t.after(()=>db.close());
+ const replay=()=>learning.replay().rows[0];
+ assert.equal(replay().after,'support');assert.equal(replay().usedContext,true);
+ const shift=db.prepare('UPDATE messages SET received=? WHERE id=?');
+ shift.run(follow.received+1,first.id);
+ assert.equal(replay().usedContext,false);
+ shift.run(follow.received-600000,first.id);
+ assert.equal(replay().usedContext,false);
+ shift.run(follow.received-1000,first.id);
+ db.prepare("INSERT INTO outgoing(id,phone,body,created,state) VALUES(?,?,?,?, 'sent')").run('staff',other,'Our staff response',follow.received-100);
+ assert.equal(replay().usedContext,false);
+ assert.notEqual(replay().after,'support');assert.notEqual(replay().after,'distributor');
+ assert.equal(calls.length,n);assert.equal(sent.length,2);
+});

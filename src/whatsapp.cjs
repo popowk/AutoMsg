@@ -800,6 +800,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
+          if(activeMenu&&!state.confirmIntent&&!state.postAttachment)trace.menuMode=state.adChoice?'ad':'menu';
+          if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
           if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};
           if(cloud?.result&&['cloud_intent','ad_handoff','menu_handoff'].includes(reason.kind)){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
@@ -901,7 +903,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
       if(!next.attachment&&isPeerAwayReply(next.body))break;
       const text=next.body.trim();
       const route=text&&!next.attachment?routeIntent(matcher(),text,opts):null;
-      const explicit=matcher().direct(text,now())||['product','product_list','project','catalogue_sales','email','website','location','local_dealer','support_contact','special_followup'].includes(route?.reason?.kind);
+      const explicit=matcher().direct(text,now())||['product','product_list','project','catalogue_sales','email','website','location','local_dealer','support_contact','special_followup','device_fault','human_request','buying_request'].includes(route?.reason?.kind);
       if(text&&!/^(?:stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/iu.test(text)&&explicit){
         transaction(db,()=>{
           let lang=statement(db,'SELECT language FROM contacts WHERE phone=?').get(m.phone)?.language||'';

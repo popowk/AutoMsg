@@ -5,6 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
+const {onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -148,12 +149,12 @@ function localCopy(matcher,lang,index,country='',code=''){
  const key=index===0?'local_unknown':index===2?'local_known':'';
  return receptionText(matcher.presentation,lang,key,dealerReply(lang,index,country,code));
 }
-function guide(matcher,clock,account,retry=false,candidates=null,lang='en'){
+function guide(matcher,clock,account,retry=false,candidates=null,lang='en',intro=''){
  const ids=candidates&&new Set(candidates.map(r=>r.id)),filtered=ids?directory(matcher,clock,ids,lang):[];
  const items=filtered.length>=2?filtered:directory(matcher,clock,null,lang);if(!items.length)return null;
  const words=menuCopy(matcher,clock,lang);
  const list=items.map((item,i)=>(i+1)+'. '+item.label).join('\n');
- const reply=[candidates?words.clarify:retry?words.invalid:words.welcome,list,words.prompt].join('\n\n');
+ const reply=[candidates?words.clarify:retry?words.invalid:intro||words.welcome,list,words.prompt].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:{menu:items,account,lang,expires:clock+30*60000},fields:[],done:false,handoff:false,menu:true}};
 }
 const adCopy={"en":["Which option best describes your needs?","Buy products","Become a distributor"],"zh":["您好，请问您是想采购产品，还是成为我们的代理商？","采购产品","代理合作"],"ms":["Adakah anda ingin membeli produk atau menjadi pengedar kami?","Membeli produk","Menjadi pengedar"],"id":["Apakah Anda ingin membeli produk atau menjadi distributor kami?","Membeli produk","Menjadi distributor"],"vi":["Bạn muốn mua sản phẩm hay trở thành đại lý của chúng tôi?","Mua sản phẩm","Trở thành đại lý"],"es":["¿Desea comprar productos o convertirse en nuestro distribuidor?","Comprar productos","Ser distribuidor"],"fr":["Souhaitez-vous acheter des produits ou devenir notre distributeur ?","Acheter des produits","Devenir distributeur"],"pt":["Você deseja comprar produtos ou se tornar nosso distribuidor?","Comprar produtos","Ser distribuidor"],"ar":["هل ترغب في شراء المنتجات أم أن تصبح موزعًا لدينا؟","شراء المنتجات","أن تصبح موزعًا"],"bn":["আপনি কি পণ্য কিনতে চান, নাকি আমাদের পরিবেশক হতে চান?","পণ্য কিনতে চাই","পরিবেশক হতে চাই"],"ne":["तपाईं उत्पादन किन्न चाहनुहुन्छ कि हाम्रो वितरक बन्न चाहनुहुन्छ?","उत्पादन किन्न","वितरक बन्न"]};
@@ -191,6 +192,7 @@ function postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry='',ph
 // The live queue and both previews must agree on which local decisions
 // are eligible for review. Callers separately enforce consent and state.
 function semanticMode(matcher,message,clock,reason,preferSemantic){
+ if(reason?.recognizedIntent)return '';
  if(['ad_wait','menu_wait'].includes(reason?.kind)){
   // Only review substantive free text after a delivered ad menu. Never let
   // semantics override a local selection, explicit request or rule conflict.
@@ -268,6 +270,9 @@ function confirmConflict(matcher,message,options,route,priorId,following=[]){
  }
  return route;
 }
+// A short statement of purpose can identify a project without specifying
+// the product. Ad and regular menus have different next steps.
+const contractUse=/^(?:for (?:an? |our |the |my )?(?:(?:cctv|security|surveillance) )?project contracts?|用于项目合同|项目合同|工程项目)[.!。！]*$/iu;
 // Experience describes the customer, not a request for a PDF or dealership.
 // Keep only a flag in the current menu. Never forward earlier turns to a model.
 function contractorReply(matcher,message,options,decision,purchase){
@@ -278,15 +283,24 @@ function contractorReply(matcher,message,options,decision,purchase){
  const text=norm(message).replace(/\s+/gu,' ');
  if(text.length>600||/[?？]|\b(?:not|no|never|cannot|can't|stopped|failed|broken|problems?|issues?|offline|repair|password|support|need|want|looking|buy|order|purchase|quote|pricing|price|catalog(?:ue)?|dealer|distributor|oem|odm|apply|jobs?|vacanc(?:y|ies))\b/iu.test(text))return null;
  const intro=/\b(?:we|i|our company|our team)\b/u.test(text)&&
-  /\b(?:cctv|video surveillance|security cameras?)\b/u.test(text)&&
+  /\b(?:cctv|video surveillance|security (?:cameras?|systems?)|surveillance systems?)\b/u.test(text)&&
   (/\b(?:work(?:ing|ed)?|install(?:ing|ed)?|experience|been in)\b/u.test(text)&&/\b(?:\d{1,2}\+?|one|two|three|five|ten|fifteen|twenty)\s*(?:years?|yrs?)\b/u.test(text)||
    /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
  const projects=/\b(?:projects?|tenders?|bids?)\b/u.test(text);
- if(!intro&&!state?.contractorIntro)return null;
+ const bidding=projects&&/\b(?:cctv|video surveillance|security cameras?|surveillance systems?)\b/u.test(text)&&
+  /\b(?:we|i|our (?:team|company)) (?:are |am |is |have |currently ){0,3}(?:bidding (?:on|for)|preparing (?:an? |our |the )?(?:bid|tender)|working on|won|undertaking|handling|install(?:ing)?|implement(?:ing)?)\b/u.test(text);
+ const contract=contractUse.test(text)&&!decision.match&&matcher.quickFor?.('purchase',message,clock)?.id===purchase.id;
+ if(!intro&&!bidding&&!contract&&!state?.contractorIntro)return null;
  if(!intro&&!projects)return null;
  const intent='Commercial inquiry',rule={intent};
+ if(contract&&!state){
+  const menu=guide(matcher,clock,account,false,null,lang,'What do you need for the project?');
+  if(!menu||!menu.plan.state.menu.some(item=>item.id===purchase.id))return null;
+  menu.plan.state.contractorIntro=true;
+  return {...menu,reason:{kind:'directory',recognizedIntent:intent}};
+ }
  if(projects){
-  const reply=state?.contractorIntro?'':'Thank you for sharing your background. Could you send the equipment list or specifications for a current project? Our regional sales team can help with product selection.';
+  const reply=state?.contractorIntro?'':(contract?'':'Thank you for sharing your background. ')+'Could you send the equipment list or specifications for a current project? Our regional sales team can help with product selection.';
   return {rule,match:{intent,reply},reason:{kind:'contractor_project'},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
  }
  const next=state||guide(matcher,clock,account,false,null,lang)?.plan.state;
@@ -321,12 +335,17 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry,phoneCountryCode);
  const reviewHandoff=kind=>{
-    const intent=semanticIntent==='support'?'Technical support':assistanceLabel(semanticIntent);
+    const intent=semanticIntent==='support'||kind==='ad_fault'?'Technical support':assistanceLabel(semanticIntent);
     const reply=pendingReply(lang);
     return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind}};
  };
  const adContext=advertisement||!!(valid&&state.adChoice);
  const choose=(rule,reason,prefill='')=>{
+  // A PDF request can share the sales action without claiming the visitor
+  // asked to buy. Preserve rule IDs, follow-up state and contact assignment.
+  if(rule.intent==='Purchase'&&(reason.kind==='catalogue_sales'||reason.kind==='cloud_intent'&&semanticIntent==='catalog')&&onlyCatalogue(message)){
+   reason={...reason,recognizedIntent:'Catalog'};
+  }
   if(rule.receptionMode==='quick'){
    const support=rule.intent==='Support', sales=['Purchase','Distributor'].includes(rule.intent);
    // A short request for a quotation gives an intent, not requirements.
@@ -427,6 +446,24 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
  const decision0=matcher.decide(message,clock),purchaseRule=matcher.purchaseFor?.(message,clock);
+ // A local free-text fallback must respect menu scope, custom matches,
+ // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
+ const capabilityOnly=decision0.match?.intent==='Support'&&matcher.find(decision0.match.id)?.receptionMode==='quick'&&
+  decision0.evidence?.length&&decision0.evidence.every(e=>e.kind==='alias'&&/^(?:remote viewing|mobile view)$/iu.test(e.matched));
+ if(!role&&(!decision0.match||capabilityOnly)&&!decision0.candidates.length&&!change&&(!valid||waiting)){
+  const available=rule=>eligible(rule,clock)&&(!waiting||state.menu.some(item=>item.id===rule.id&&item.label===label(rule,state.lang)));
+  const equipment=waiting&&state.equipmentUntil>clock;
+  if(faultReport(message,equipment)){
+   const support=matcher.quickFor?.('support',message,clock);
+   if(available(support))return choose(support,{kind:'device_fault'},message);
+   if(adContext&&support)return reviewHandoff('ad_fault');
+  }else if(!decision0.match&&asksForPerson(message)&&matcher.menu(clock).some(r=>r.handoff)){
+   return reviewHandoff('human_request');
+  }else if(!adContext&&!catalogueRequest(message)&&buyingRequest(message)){
+   const sales=matcher.semanticFor?.('purchase',message,clock);
+   if(available(sales)&&(!capabilityOnly||sales.receptionMode==='quick'))return choose(sales,{kind:'buying_request'},message);
+  }
+ }
  // A structured project inquiry already contains actionable detail. Keep the
  // original brief intact and only auto-handoff standard sales flows that
  // already enable human takeover. Never invent quantities or a company name.
@@ -445,7 +482,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(partner)return choose(partner,{kind:'catalogue_sales'},prefillInput||message);
   const salesDecision=matcher.decide(message,clock,rule=>!isCatalogueRule(rule));
   const matched=salesDecision.match&&matcher.find(salesDecision.match.id);
-  if(matched)return choose(matched,{kind:'match',evidence:salesDecision.evidence},prefillInput||message);
+  if(matched)return choose(matched,{kind:matched.id===purchaseRule?.id&&onlyCatalogue(message)?'catalogue_sales':'match',evidence:salesDecision.evidence},prefillInput||message);
   if(!salesDecision.candidates.length){
    const sales=role==='distributor'?matcher.semanticFor?.('distributor',message,clock):purchaseRule;
    if(sales)return choose(sales,{kind:'catalogue_sales'},prefillInput||message);
@@ -471,10 +508,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // In an ad sales conversation this short answer states a use case, not a
   // distributor application. Restrict the fallback to the configured purchase
   // choice and honor explicit matches, conflicts and purchase exclusions.
-  const projectUse=/^(?:for (?:an? |our |the |my )?project contracts?|用于项目合同|项目合同|工程项目)[.!。！]*$/iu.test(input);
-  if(projectUse&&!decision.candidates.length&&purchaseRule&&sales[0]?.id===purchaseRule.id&&
+  if(contractUse.test(input)&&!decision.candidates.length&&purchaseRule&&sales[0]?.id===purchaseRule.id&&
     (!valid||!state.adChoice||state.menu.some(item=>item.id===purchaseRule.id))){
-   return choose(purchaseRule,{kind:'ad_project'},prefillInput||message);
+   return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
   }
   if(valid&&state.adChoice){
    // For a misspelled one-word answer, resolve only an eligible option
@@ -542,6 +578,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const rule={intent:'业务目录'};
   const draft=splitProductQuantity(message)?String(message).normalize('NFKC').trim():'';
   const next={...state};if(draft)next.purchaseDraft=draft;else delete next.purchaseDraft;
+  if(mentionsEquipment(message))next.equipmentUntil=clock+10*60000;
+  else delete next.equipmentUntil;
   return {rule,match:{intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state:next,fields:[],done:false,handoff:false,menu:true},reason:{kind:'menu_wait'}};
  }
  if(input&&first){
@@ -550,6 +588,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    // Remember a strictly parsed bare pair only until the customer chooses
    // the actual business. A new unrelated message discards the draft.
    if(splitProductQuantity(message))menu.plan.state.purchaseDraft=String(message).normalize('NFKC').trim();
+   if(mentionsEquipment(message))menu.plan.state.equipmentUntil=clock+10*60000;
    return {...menu,reason:{kind:'directory'}};
   }
  }
@@ -565,7 +604,7 @@ function imageTextRoute(matcher,message,options){
  }
  const input=norm(message);
  if(!input)return null;
- if(explicitRequestRole(message)==='support'&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
+ if((explicitRequestRole(message)==='support'||faultReport(message,valid&&state.equipmentUntil>clock))&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
  if(specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
  if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);
