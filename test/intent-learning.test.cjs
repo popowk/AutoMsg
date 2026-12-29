@@ -1,0 +1,181 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createReception}=require('../src/whatsapp.cjs');
+const {SAMPLES,assess,classifyDetailed,vector}=require('../src/cloud-intent.cjs');
+const {mask,useful}=require('../src/intent-learning.cjs');
+const rules=['Purchase','Distributor','OEM/ODM','Support'].map((intent,i)=>({
+ id:'rule'+i,intent,mode:'contains',receptionMode:'quick',priority:10,
+ keywords:[['buy'],['distributor'],['oem'],['support']][i],handoff:true,reply:intent,completion:intent
+}));
+const refs=new Map(Object.values(SAMPLES).flatMap((examples,i)=>examples.map(t=>[t,i])));
+function unit(i){return Array.from({length:1024},(_,j)=>Number(j===i));}
+const text='The display keeps flickering every night',para='The display keeps flickering each evening';
+const phone='123456789',other='987654321';
+function harness(t,{file=':memory:',backupRoot,fail=false,serviceRules=rules,enabled=true,fetchHook}={}){
+ const clock=1800000000000,sent=[],calls=[],cfg={enabled,key:'mock-key'};
+ const account={enabled:true,kind:'native',phone:'12345',nativeSend:async(to,body,asset)=>{sent.push({to,body,asset});return {ok:true,id:'out'+sent.length};}};
+ const intentFetchImpl=async(url,{body})=>{
+  const {input}=JSON.parse(body);calls.push(input);
+  if(fetchHook)await fetchHook(input);
+  if(fail)return new Response('{}',{status:429});
+  return Response.json({data:input.map((v,index)=>({index,embedding:unit(refs.get(v)??(v.includes('warehouse')?30:20))}))});
+ };
+ const s=createReception({file,backupRoot,account:'12345',now:()=>clock,getSettings:()=>account,getRules:()=>serviceRules,getIntentRecognition:()=>cfg,intentFetchImpl});
+ t.after(()=>s.close());
+ let seq=0;
+ async function send(body,from=phone,history=true,extra={}){
+  const id='a'+(++seq);
+  s.enqueue([{id,from,name:'Private Customer',text:body,timestamp:clock,history,...extra}]);
+  for(let i=0;i<300&&!s.idle();i++)await new Promise(r=>setImmediate(r));
+  assert.ok(s.idle());return s.conversation(from).inbound.find(m=>m.id===id);
+ }
+ const learning=s.learning;
+ const record=(m,overrides={})=>({id:m.id,phone:m.phone,revision:'',label:'support',status:'active',consent:true,...overrides});
+ return {s,send,record,learning,calls,sent,cfg,account};
+}
+test('redacts review texts and rejects non-business examples before embedding',async t=>{
+ assert.doesNotMatch(mask('Ann Example, mail x@y.io +1 (234) 567-8900 https://abc.example','Ann Example'),/Ann|x@y|234|abc/);
+ for(const s of ['Hello','1','OK','thank you','[number]','12345678','STOP'])assert.equal(useful(s),false,s);
+ const {send,record,learning,calls}=harness(t);
+ const a=await send('Hello'),b=await send(text);
+ await assert.rejects(learning.save([record(a)]),/问候/);
+ await assert.rejects(learning.save([record(b,{consent:false})]),/脱敏/);
+ await assert.rejects(learning.save([record(b,{text:'Email x@y.io'})]),/脱敏/);
+ await assert.rejects(learning.save([record(b,{label:'constructor'})]),/正确意向/);
+ await assert.rejects(learning.save([record(b,{phone:other})]),/未找到/);
+ assert.deepEqual(calls,[]);
+});
+test('operator suggestions and manual labels never train implicitly; approval is per message, atomic and revision checked',async t=>{
+ const {s,send,record,learning,calls,sent}=harness(t);
+ const a=await send(text+' Private Customer +441234567890'),b=await send('A warehouse question');
+ const pair=record(a,{sync:true});
+ await learning.save([pair],{operator:true});
+ assert.equal(s.contactRow(phone).intent_manual,0);assert.equal(learning.active().length,0);
+ const pending=learning.list({view:'pending'}).items[0];
+ assert.equal(pending.status,'pending');assert.doesNotMatch(pending.body,/Private|44123/);
+ await assert.rejects(learning.save([pair]),/标注已变更/);
+ await learning.save([record(a,{status:'labeled',sync:true,revision:pending.revision})]);
+ assert.equal(s.contactRow(phone).intent,'Support');assert.equal(calls.length,0);
+ const approved=learning.detail(a.id,phone);
+ await learning.save([record(a,{revision:approved.revision}),record(b,{label:'oem'})]);
+ assert.equal(learning.active().length,2);assert.equal(calls.at(-1).length,2);assert.doesNotMatch(JSON.stringify(calls),/Private Customer|4412345/);
+ s.utilities.clean(true);assert.equal(learning.list({view:'library'}).items.length,2);
+ assert.equal(learning.list({view:'all',keyword:'warehouse'}).items.length,1);
+ assert.equal(learning.list({view:'manual'}).items.length,2);assert.equal(sent.length,0);
+ const latest=learning.detail(a.id,phone);
+ await learning.save([record(a,{revision:latest.revision,status:'disabled'})]);assert.equal(learning.active().length,1);
+ const {revision}=learning.detail(a.id,phone);await learning.save([record(a,{revision,status:'remove'})]);
+ assert.equal(learning.detail(a.id,phone).status,'');assert.equal(s.contactRow(phone).intent,'Support');
+});
+test('model diagnostics explain low score, ambiguity, provider failure and safe fallback',async t=>{
+ const base={support:.75,purchase:.42},query=vector(unit(0));
+ assert.equal(assess(query,base).diagnostic.reason,'low_score');
+ assert.equal(assess(query,{support:.9,purchase:.83}).diagnostic.reason,'close_scores');
+ assert.equal(assess(query,base,[{label:'purchase',embedding:query}]).diagnostic.source,'sample');
+ assert.equal((await classifyDetailed({enabled:true,key:'k'},text,async()=>new Response('',{status:429}))).diagnostic.reason,'rate_limit');
+ const {send,learning}=harness(t);
+ const response=await send(text,phone,false);
+ const log=learning.list().signals[0];
+ assert.equal(log.state,'unresolved');assert.equal(log.diagnostic.reason,'low_score');
+ assert.equal(log.diagnostic.margin,0);assert.ok(log.diagnostic.second);
+ assert.doesNotMatch(JSON.stringify(log),/flickering|123456789|mock-key/);
+ assert.equal(JSON.parse(response.decision_trace).diagnostic.reason,'low_score');
+});
+test('approved local examples affect eligible new customers, not greetings, explicit requests or another account',async t=>{
+ const {send,record,learning,calls}=harness(t);
+ const sample=await send(text);
+ await learning.save([record(sample)]);
+ const n=calls.length,live=await send(para,other,false);
+ assert.equal(live.intent,'Support');assert.equal(JSON.parse(live.decision_trace).diagnostic.source,'sample');assert.equal(calls.length,n+1);
+ const explicit=await send('I want to become a distributor','178901234',false);
+ assert.equal(explicit.intent,'Distributor');assert.equal(calls.length,n+1);
+ const second=harness(t);
+ assert.equal(second.learning.active().length,0);
+ assert.notEqual((await second.send(para,other,false)).intent,'Support');
+});
+test('hold-out replay uses cached vectors, no deliveries or training on the test customer or identical phrases',async t=>{
+ const {s,send,record,learning,calls,sent}=harness(t);
+ const a=await send(text),b=await send(para,other),c=await send(para),d=await send(text,'159637852');
+ await learning.save([record(a),...([b,c,d].map(m=>record(m,{status:'validation'})))]);
+ const n=calls.length,summary=JSON.stringify(s.summary()),r=learning.replay();
+ assert.equal(r.heldOut,true);assert.equal(r.rows.length,3);
+ assert.deepEqual(r.rows.map(v=>v.peers).sort(),[0,0,1]);
+ assert.equal(r.groups[0].before,0);assert.equal(r.groups[0].after,1);assert.equal(r.groups[0].gained,1);
+ assert.equal(calls.length,n);assert.equal(sent.length,0);assert.equal(JSON.stringify(s.summary()),summary);
+});
+test('duplicates, contradicting vectors, stale permissions and provider failures do not partially activate batches',async t=>{
+ const {send,record,learning}=harness(t);
+ const a=await send(text),b=await send(para),c=await send('A warehouse inquiry');
+ await assert.rejects(learning.save([record(a),record(b,{label:'purchase'})]),/分类冲突/);
+ assert.equal(learning.active().length,0);
+ await learning.save([record(a)]);
+ await assert.rejects(learning.save([record(c),record(b)]),/重复/);
+ assert.equal(learning.active().length,1);
+ let ok=true;
+ const changed=harness(t,{fetchHook:async()=>{ok=false;}});
+ const sample=await changed.send(text);
+ await assert.rejects(changed.learning.save([changed.record(sample)],{allowed:()=>ok}),/变更/);
+ assert.equal(changed.learning.active().length,0);
+ const bad=harness(t,{fail:true}),failed=await bad.send(text);
+ await assert.rejects(bad.learning.save([bad.record(failed)]),/rate_limit/);assert.equal(bad.learning.list().counts.total,0);
+});
+test('reopening a database preserves vectors; old and transferred backups cannot activate new replies',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-learning-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const opts={file:path.join(root,'a.sqlite'),backupRoot:path.join(root,'backup')};
+ const a=harness(t,opts),m=await a.send(text);await a.learning.save([a.record(m)]);a.s.close();
+ const next=harness(t,opts);
+ assert.equal(next.learning.active().length,1);
+ const data=next.s.backups.portableData([]),b=harness(t,{backupRoot:path.join(root,'target')});
+ b.s.backups.importData(data);assert.equal(b.learning.list({view:'library'}).items[0].status,'labeled');
+ assert.equal(b.learning.active().length,0);
+ const copy=next.s.backups.snapshot([]),sample=next.learning.detail(m.id,phone);
+ await next.learning.save([{...sample,status:'remove'}]);next.s.backups.restore(copy.id);
+ assert.equal(next.learning.detail(m.id,phone).status,'labeled');
+ delete data.tables.intent_reviews;
+ const older=harness(t,{backupRoot:path.join(root,'older')});older.s.backups.importData(data);
+ assert.equal(older.learning.active().length,0);
+});
+
+test('active examples respect menu scope, takedown, excluded rules and late sample removal',async t=>{
+ const {learning,send,record,sent}=harness(t);
+ const sample=await send(text);
+ await learning.save([record(sample)]);
+ await send('Hello',other,false);
+ const choice=await send(para,other,false);
+ assert.equal(choice.intent,'Support');assert.equal(JSON.parse(choice.decision_trace).diagnostic.mode,'menu');
+ assert.equal(sent.length,2);
+ const {simulateConversation}=require('../src/reception-tools.cjs');
+ const fetchImpl=async(url,{body})=>Response.json({data:JSON.parse(body).input.map((x,index)=>({index,embedding:unit(refs.get(x)??20)}))});
+ const options={compareAI:true,fetchImpl,samples:learning.active},settings={enabled:true,key:'sim-test'};
+ const ad=await simulateConversation(rules,['Hello',para],settings,{...options,advertisement:true});
+ assert.equal(ad.turns[1].reason.kind,'ad_handoff');assert.equal(ad.turns[1].mediaId,'');
+ const missing=await simulateConversation(rules.slice(0,3),['Hello',para],settings,options);
+ assert.equal(missing.turns[1].reason.kind,'menu_handoff');
+ const sim=await simulateConversation(rules,['Hello',para],settings,options);
+ assert.equal(sim.turns[1].intent,'Support');assert.equal(sim.comparison.diagnostic.source,'sample');
+ let starting,release;
+ const started=new Promise(r=>{starting=r;}),blocked=new Promise(r=>{release=r;});
+ const h=harness(t,{fetchHook:async input=>{if(input[0]===para){starting();await blocked;}}});
+ const row=await h.send(text);await h.learning.save([h.record(row)]);
+ const pending=h.send(para,other,false);await started;
+ await h.learning.save([{...h.learning.detail(row.id,phone),status:'disabled'}]);
+ release();assert.notEqual((await pending).intent,'Support');
+});
+test('nearby competing samples cannot disappear across the activation cutoff',()=>{
+ const q=vector(unit(0));
+ const similar=score=>{const v=unit(0);v[0]=score;v[1]=Math.sqrt(1-score*score);return vector(v);};
+ const a=assess(q,{support:.31,purchase:.27},[{label:'purchase',embedding:similar(.85)},{label:'support',embedding:similar(.83)}]);
+ assert.equal(a.result,null);assert.equal(a.diagnostic.reason,'close_scores');
+});
+test('history filters paginate incoming messages without marking them read or acting on a reply',async t=>{
+ const {learning,send,s,sent}=harness(t);
+ for(let i=0;i<14;i++)await send('A message about a flickering display '+i);
+ s.classifyCustomer(phone,'Distributor',true);
+ const n=s.unreadCount(),before=s.contactRow(phone);
+ const first=learning.list(),next=learning.list({page:2});
+ assert.equal(first.items.length,12);assert.equal(first.more,true);assert.equal(next.items.length,2);
+ assert.equal(new Set([...first.items,...next.items].map(m=>m.id)).size,14);
+ assert.throws(()=>learning.list({view:'__proto__'}));assert.throws(()=>learning.list({page:'-1'}));
+ assert.equal(sent.length,0);assert.deepEqual(s.unreadCount(),n);assert.deepEqual(s.contactRow(phone),before);
+});

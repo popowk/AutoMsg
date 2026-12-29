@@ -4,7 +4,7 @@ const {validateRules,mediaIds}=require('./rules.cjs');
 const {columns,transaction}=require('./sql.cjs');
 const scrypt=promisify(crypto.scrypt),MAGIC=Buffer.from('AMSGBAK1'),MAX=64*1024*1024;
 const TABLES=Object.freeze(['contacts','messages','outgoing','profiles','leads','notifications','quick_replies','media']);
-const OPTIONAL_TABLES=Object.freeze(['outbound_receipts']);
+const OPTIONAL_TABLES=Object.freeze(['outbound_receipts','intent_reviews']);
 const interruptedTables=Object.freeze(['messages','outgoing','notifications']);
 const typedColumns=(db,table)=>columns(db,table).map(c=>({name:c.name,type:c.type.toUpperCase()}));
 function compatibleRules(db,rules){const available=new Set(db.prepare('SELECT id FROM media').all().map(r=>r.id));return rules.filter(r=>mediaIds(r).every(id=>available.has(id)));}
@@ -50,6 +50,9 @@ function importData(db,value){
      else if(type==='TEXT'){if(typeof v!=='string'||v.length>1024*1024)throw Error('文本记录无效');}
      else if(type==='BLOB'){if(typeof v!=='string'||v.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(v))throw Error('素材记录无效');v=Buffer.from(v,'base64');if(v.length>16*1024*1024)throw Error('素材过大');mediaBytes+=v.length;if(mediaBytes>512*1024*1024)throw Error('素材容量超限');}
      else throw Error('未知字段类型');
+     // Imported examples require fresh approval for the destination account.
+     if(table==='intent_reviews'&&name==='status')return 'labeled';
+     if(table==='intent_reviews'&&['embedding','scores'].includes(name))return '';
      if(name==='state'&&interruptedTables.includes(table)&&['pending','sending'].includes(v))return 'interrupted';
      if(table==='contacts'&&name==='paused')return 1;
      if(table==='messages'&&name==='unread')return 0;

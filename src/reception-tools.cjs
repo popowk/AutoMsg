@@ -3,8 +3,8 @@ const {statement,transaction,columns}=require('./sql.cjs');
 const {languages}=require('./localization.cjs');
 const {country}=require('./customer-attribution.cjs');
 const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
-const {confirmConflict,semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
-const {classify}=require('./cloud-intent.cjs');
+const {assistanceLabel,confirmConflict,semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
+const {classifyDetailed}=require('./cloud-intent.cjs');
 const {supportFollowupPlan}=require('./support-followup.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
@@ -35,8 +35,8 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
   }
   const mode=reviewIndex<0&&i===0&&semantic&&!advertisement&&semanticMode(matcher,message,clock+i,route?.reason,preferSemantic);
   if(mode){
-   if(['technical','human'].includes(semantic.intent)&&mode==='unmatched'){
-    const intent=semantic.intent==='technical'?'Technical parameter inquiry':'Human assistance',reply=pendingReply(previousLanguage);
+   if(['technical','human','dealer','project'].includes(semantic.intent)&&mode==='unmatched'){
+    const intent=assistanceLabel(semantic.intent),reply=pendingReply(previousLanguage);
     route={rule:{intent},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind:'cloud_intent'}};
    }else{
     const candidate=routeIntent(matcher,message,{...options,semanticIntent:semantic.intent,preferSemantic});
@@ -58,12 +58,12 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
 }
 // Reuse the same validated draft and clock for the local and model-assisted
 // runs. Send only the first eligible ad menu answer or the ordinary first message.
-async function simulateConversation(rules,messages,settings,{advertisement=false,phone='',compareAI=false,clock=Date.now(),presentation=null,cloudGuard,fetchImpl=globalThis.fetch}={}){
+async function simulateConversation(rules,messages,settings,{advertisement=false,phone='',compareAI=false,clock=Date.now(),presentation=null,cloudGuard,fetchImpl=globalThis.fetch,samples}={}){
  const matcher=compileRules(validateRules(rules),presentation),options={clock,phone,advertisement};
  const turns=runConversation(matcher,messages,options);
  if(!compareAI)return {turns};
  const local=turns[0],message=messages[0];
- const keepLocal=(semanticState,semantic)=>({turns,comparison:{local,semanticState,semantic}});
+ const keepLocal=(semanticState,semantic,diagnostic)=>({turns,comparison:{local,semanticState,semantic,diagnostic}});
  const preferSemantic=settings?.priority==='ai';
  const eligible=!['opted_out','opted_in','paused'].includes(local.state)&&semanticMode(matcher,message,clock,local.reason,preferSemantic);
  // A project inquiry can be compared on request, but the protected route wins.
@@ -73,24 +73,24 @@ async function simulateConversation(rules,messages,settings,{advertisement=false
   if(reviewIndex<0)return keepLocal('advertisement');
   const comparison={local:turns[reviewIndex],turn:reviewIndex+1};
   if(!settings?.enabled||!settings.key)return {turns,comparison:{...comparison,semanticState:'disabled'}};
-  const semantic=await classify(settings,messages[reviewIndex],fetchImpl,{cloudGuard});
+  const {result:semantic,diagnostic}=await classifyDetailed(settings,messages[reviewIndex],fetchImpl,{cloudGuard,samples});
   const assisted=runConversation(matcher,messages,{...options,semantic,reviewIndex});
   const matched=assisted[reviewIndex].reason?.kind==='cloud_intent';
-  return {turns:assisted,comparison:{...comparison,semantic,semanticState:matched?'matched':advertisement?'ad_handoff':'menu_handoff'}};
+  return {turns:assisted,comparison:{...comparison,semantic,diagnostic,semanticState:matched?'matched':advertisement?'ad_handoff':'menu_handoff'}};
  }
  if(!eligible&&!protectedProject)return keepLocal('local');
  if(!settings?.enabled)return keepLocal('disabled');
- const result=await classify(settings,message,fetchImpl,{cloudGuard,mixed:!!protectedProject||eligible==='mixed'});
- if(!result)return keepLocal('unresolved');
+ const {result,diagnostic}=await classifyDetailed(settings,message,fetchImpl,{cloudGuard,samples,mixed:!!protectedProject||eligible==='mixed'});
+ if(!result)return keepLocal('unresolved',undefined,diagnostic);
  const {intent,score,margin}=result,semantic={intent,score,margin};
- if(protectedProject)return keepLocal(intent==='purchase'?'confirmed':'protected',semantic);
+ if(protectedProject)return keepLocal(intent==='purchase'?'confirmed':'protected',semantic,diagnostic);
  const assisted=runConversation(matcher,messages,{...options,semantic,preferSemantic});
- if(assisted[0].reason?.kind!=='cloud_intent')return keepLocal('no_rule',semantic);
- return {turns:assisted,comparison:{local,semantic,semanticState:'matched'}};
+ if(assisted[0].reason?.kind!=='cloud_intent')return keepLocal('no_rule',semantic,diagnostic);
+ return {turns:assisted,comparison:{local,semantic,diagnostic,semanticState:'matched'}};
 }
 async function previewIntent(rules,message,settings,options={}){
  const {turns,comparison}=await simulateConversation(rules,[message],settings,{...options,compareAI:true});
- return {turn:turns[0],semanticState:comparison.semanticState,semantic:comparison.semantic};
+ return {turn:turns[0],semanticState:comparison.semanticState,semantic:comparison.semantic,diagnostic:comparison.diagnostic};
 }
 // A bounded static audit reports possible conflicts, not a guarantee that
 // arbitrary future natural-language messages will match a given rule.
@@ -192,4 +192,4 @@ function createUtilities(db,now=Date.now){
  clean();
  return {retention,setRetention,clean,quick,setQuick,task,recordCorrection,corrections,tasks:()=>statement(db,'SELECT * FROM task_log ORDER BY time DESC,id DESC LIMIT 300').all(),logs:()=>statement(db,'SELECT * FROM diagnostic_log ORDER BY time DESC,id DESC LIMIT 200').all()};
 }
-module.exports={simulate,simulateConversation,previewIntent,createUtilities,auditRules};
+module.exports={runConversation,simulate,simulateConversation,previewIntent,createUtilities,auditRules};

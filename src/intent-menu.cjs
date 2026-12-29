@@ -294,6 +294,9 @@ function contractorReply(matcher,message,options,decision,purchase){
  const reply=state?.contractorIntro?'':'Thanks for sharing your background. Are you sourcing equipment for a current project or exploring a longer-term partnership? For a project, could you share the equipment list or specifications?';
  return {rule,match:{intent,reply},reason:{kind:'contractor_intro'},plan:{reply,state:{...next,contractorIntro:true},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
 }
+function assistanceLabel(role){
+ return ({technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'})[role]||'Human assistance';
+}
 function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false,menuReviewed=false}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
@@ -318,7 +321,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry,phoneCountryCode);
  const reviewHandoff=kind=>{
-    const intent=semanticIntent==='support'?'Technical support':semanticIntent==='technical'?'Technical parameter inquiry':'Human assistance';
+    const intent=semanticIntent==='support'?'Technical support':assistanceLabel(semanticIntent);
     const reply=pendingReply(lang);
     return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind}};
  };
@@ -600,4 +603,4 @@ function routeMedia(matcher,{state=null,clock=Date.now(),account,previousLanguag
  const reply=apology;
  return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:valid?state:null,fields:[],done:false,handoff:false,menu:true}};
 }
-module.exports={confirmConflict,semanticMode,language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};
+module.exports={assistanceLabel,confirmConflict,semanticMode,language,requestedLanguage,adPrefillReplyLanguage,menuCopy,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,routeIntent,directory,imageTextRoute,routeImage,routeMedia,callReply,postAttachmentState,FOLLOWUP_MS};

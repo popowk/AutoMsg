@@ -36,7 +36,7 @@ const loopback = ip => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const {createAccess,domainOrigin}=require('./user-access.cjs');
 const operatorReads=new Set(['accounts','account-view','inbox-view','overview-view','customers','unread','quick','media','media-file','events']);
 const customerReads=new Set(['avatar','conversation','conversation-original']);
-const customerWrites=new Set(['read','customer-category','profile','translation-message','translation-retry','speech-retranscribe','speech-retry','reply','pause']);
+const customerWrites=new Set(['intent-propose','read','customer-category','profile','translation-message','translation-retry','speech-retranscribe','speech-retry','reply','pause']);
 const ruleVersions=new WeakMap();
 function ruleVersion(rules){
   if(!ruleVersions.has(rules))ruleVersions.set(rules,crypto.createHash('sha256').update(JSON.stringify(rules)).digest('hex'));
@@ -323,6 +323,27 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const currentRules=account?.rules||config.rules,presentation=accountId?account?.presentation||null:config.presentation||null;
       const service=()=>accounts.service(accountId),ok=value=>json(res,200,value),q=key=>url.searchParams.get(key);
       const accountSettings=()=>({phone:account?.phone||'',enabled:!!account?.enabled,configured:account?.kind==='native',replyDelay:publicDelay(account?.replyDelay),label:account?.label||'',kind:account&&account.kind!=='native'?'history':'native',archived:!!account?.archived,nativeAvailable:!!nativeLoader,networkAvailable:!!transportFactory,...publicProxy(account?.networkProxy),proxyProfile:account?.proxyProfile||''});
+      if(['intent-propose','intent-learning','intent-replay'].includes(endpoint))try{
+        if(method==='POST'&&endpoint==='intent-propose'){
+          const item=checkedInput??await body(req);
+          if(!account||!access.session(sid)||!canSee(item?.phone))return deny();
+          return ok(await service().learning.save([{id:item.id,phone:item.phone,revision:'',label:item.label}],{operator:true,allowed:()=>!!access.session(sid)&&canSee(item.phone)}));
+        }
+        if(endpoint==='intent-learning'||endpoint==='intent-replay'){
+          if(!currentAdmin())return deny();
+          if(!account)return json(res,400,{error:'请先选择账号'});
+          if(method==='GET'&&endpoint==='intent-learning'){
+            if(q('id'))return ok(service().learning.detail(q('id'),q('phone')));
+            return ok(service().learning.list({view:q('view')||'queue',page:q('page')||1,lang:q('lang')||'',keyword:q('keyword')||''}));
+          }
+          if(method!=='POST')return deny();
+          const input=await body(req);
+          if(!currentAdmin()||accounts.find(accountId)!==account)return deny();
+          if(endpoint==='intent-replay')return ok(service().learning.replay());
+          return ok(await service().learning.save(input.items,{allowed:currentAdmin}));
+        }
+        return deny();
+      }catch(e){return json(res,400,{error:/^[一-龥]/.test(e.message)?e.message:'无法处理意向标注，请刷新后核对'});}
       if(route.startsWith('/api/')){
         if(method==='GET'){
           if(endpoint==='overview-view')return ok({summary:accounts.overview(scopedPhones),stats:account?service().stats(allowed):{},intentDistribution:account?service().intentDistribution(q('intentPeriod')||'all',allowed):null,dashboard:account?{trend:service().dashboardTrend(allowed),unread:service().unreadCount(allowed).messages,...service().pendingSummary(allowed)}:null});
@@ -541,11 +562,11 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         return ok({version:stamp(value),settings:value,defaults,items});
       }
       if(method==='POST'&&route==='/api/rule-audit'){const {rules}=await body(req);return ok(auditRules(rules??currentRules));}
-      if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard,presentation}));}
+      if(method==='POST'&&route==='/api/intent-preview'){const {rules,message}=await body(req);return ok(await previewIntent(rules??currentRules,message,config.intentRecognition,{cloudGuard,presentation,samples:account?service().learning.active:undefined}));}
       if(method==='POST'&&route==='/api/simulate'){
         const {rules,messages,advertisement,phone,compareAI}=await body(req);
         if(!currentAdmin())return deny();
-        return ok(await simulateConversation(rules??currentRules,messages,config.intentRecognition,{advertisement:advertisement===true,phone:phone??'',compareAI:compareAI===true,presentation,cloudGuard}));
+        return ok(await simulateConversation(rules??currentRules,messages,config.intentRecognition,{advertisement:advertisement===true,phone:phone??'',compareAI:compareAI===true,presentation,cloudGuard,samples:account?service().learning.active:undefined}));
       }
       if(method==='GET'&&route==='/api/avatar'){
         if(!account)return json(res,404,{error:'头像不可用'});

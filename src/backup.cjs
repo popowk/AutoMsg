@@ -50,7 +50,14 @@ function createBackups(db,{root,account,now=Date.now}){
     const expr=common.map(c=>c==='state'&&interruptedTables.includes(table)?"CASE WHEN state IN ('pending','sending') THEN 'interrupted' ELSE state END":c==='unread'&&table==='messages'?'0':c);
     restored+=Number(db.prepare('INSERT OR IGNORE INTO main.'+table+'('+common.join(',')+') SELECT '+expr.join(',')+' FROM recovery.'+table).run().changes);
    }
-   for(const table of OPTIONAL_TABLES)if(db.prepare("SELECT 1 FROM recovery.sqlite_schema WHERE type='table' AND name=?").get(table))db.exec('INSERT INTO main.outbound_receipts(phone,remote_id,level) SELECT phone,remote_id,level FROM recovery.outbound_receipts WHERE level IN (1,2) ON CONFLICT(phone,remote_id) DO UPDATE SET level=MAX(outbound_receipts.level,excluded.level)');
+   for(const table of OPTIONAL_TABLES)if(db.prepare("SELECT 1 FROM recovery.sqlite_schema WHERE type='table' AND name=?").get(table)){
+    if(table==='intent_reviews'){
+     // Restoring old data must not silently re-enable a removed sample.
+     db.exec("INSERT OR IGNORE INTO main.intent_reviews(id,revision,label,status,text,language,mode,embedding,scores,updated) SELECT id,revision,label,'labeled',text,language,mode,'','',updated FROM recovery.intent_reviews WHERE id IN (SELECT id FROM main.messages)");
+     continue;
+    }
+    db.exec('INSERT INTO main.outbound_receipts(phone,remote_id,level) SELECT phone,remote_id,level FROM recovery.outbound_receipts WHERE level IN (1,2) ON CONFLICT(phone,remote_id) DO UPDATE SET level=MAX(outbound_receipts.level,excluded.level)');
+   }
    // A restored contact remains in its previous paused state; opt-outs must never be undone.
    if(sourceColumns('contacts').includes('opted_out'))db.exec("UPDATE contacts SET opted_out=1,paused=1 WHERE phone IN (SELECT phone FROM recovery.contacts WHERE opted_out=1) AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.phone=contacts.phone AND m.state='opted_in' AND m.received>(SELECT COALESCE(MAX(r.received),0) FROM recovery.messages r WHERE r.phone=m.phone AND r.state='opted_out'))");
    const compatible=compatibleRules(db,rules);
