@@ -5,6 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
+const {onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -278,11 +279,13 @@ function contractorReply(matcher,message,options,decision,purchase){
  const text=norm(message).replace(/\s+/gu,' ');
  if(text.length>600||/[?？]|\b(?:not|no|never|cannot|can't|stopped|failed|broken|problems?|issues?|offline|repair|password|support|need|want|looking|buy|order|purchase|quote|pricing|price|catalog(?:ue)?|dealer|distributor|oem|odm|apply|jobs?|vacanc(?:y|ies))\b/iu.test(text))return null;
  const intro=/\b(?:we|i|our company|our team)\b/u.test(text)&&
-  /\b(?:cctv|video surveillance|security cameras?)\b/u.test(text)&&
+  /\b(?:cctv|video surveillance|security (?:cameras?|systems?)|surveillance systems?)\b/u.test(text)&&
   (/\b(?:work(?:ing|ed)?|install(?:ing|ed)?|experience|been in)\b/u.test(text)&&/\b(?:\d{1,2}\+?|one|two|three|five|ten|fifteen|twenty)\s*(?:years?|yrs?)\b/u.test(text)||
    /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
  const projects=/\b(?:projects?|tenders?|bids?)\b/u.test(text);
- if(!intro&&!state?.contractorIntro)return null;
+ const bidding=projects&&/\b(?:cctv|video surveillance|security cameras?|surveillance systems?)\b/u.test(text)&&
+  /\b(?:we|i|our (?:team|company)) (?:are |am |is |have |currently )*(?:bidding (?:on|for)|preparing (?:an? |our |the )?(?:bid|tender)|working on|won|undertaking|handling)\b/u.test(text);
+ if(!intro&&!bidding&&!state?.contractorIntro)return null;
  if(!intro&&!projects)return null;
  const intent='Commercial inquiry',rule={intent};
  if(projects){
@@ -321,12 +324,17 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry,phoneCountryCode);
  const reviewHandoff=kind=>{
-    const intent=semanticIntent==='support'?'Technical support':assistanceLabel(semanticIntent);
+    const intent=semanticIntent==='support'||kind==='ad_fault'?'Technical support':assistanceLabel(semanticIntent);
     const reply=pendingReply(lang);
     return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind}};
  };
  const adContext=advertisement||!!(valid&&state.adChoice);
  const choose=(rule,reason,prefill='')=>{
+  // A PDF request can share the sales action without claiming the visitor
+  // asked to buy. Preserve rule IDs, follow-up state and contact assignment.
+  if(rule.intent==='Purchase'&&(reason.kind==='catalogue_sales'||reason.kind==='cloud_intent'&&semanticIntent==='catalog')&&onlyCatalogue(message)){
+   reason={...reason,recognizedIntent:'Catalog'};
+  }
   if(rule.receptionMode==='quick'){
    const support=rule.intent==='Support', sales=['Purchase','Distributor'].includes(rule.intent);
    // A short request for a quotation gives an intent, not requirements.
@@ -427,6 +435,24 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
  const decision0=matcher.decide(message,clock),purchaseRule=matcher.purchaseFor?.(message,clock);
+ // A local free-text fallback must respect menu scope, custom matches,
+ // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
+ const capabilityOnly=decision0.match?.intent==='Support'&&matcher.find(decision0.match.id)?.receptionMode==='quick'&&
+  decision0.evidence?.length&&decision0.evidence.every(e=>e.kind==='alias'&&/^(?:remote viewing|mobile view)$/iu.test(e.matched));
+ if(!role&&(!decision0.match||capabilityOnly)&&!decision0.candidates.length&&!change&&(!valid||waiting)){
+  const available=rule=>eligible(rule,clock)&&(!waiting||state.menu.some(item=>item.id===rule.id&&item.label===label(rule,state.lang)));
+  const equipment=waiting&&state.equipmentUntil>clock;
+  if(faultReport(message,equipment)){
+   const support=matcher.quickFor?.('support',message,clock);
+   if(available(support))return choose(support,{kind:'device_fault'},message);
+   if(adContext&&support)return reviewHandoff('ad_fault');
+  }else if(!decision0.match&&asksForPerson(message)&&matcher.menu(clock).some(r=>r.handoff)){
+   return reviewHandoff('human_request');
+  }else if(!adContext&&!catalogueRequest(message)&&buyingRequest(message)){
+   const sales=matcher.semanticFor?.('purchase',message,clock);
+   if(available(sales)&&(!capabilityOnly||sales.receptionMode==='quick'))return choose(sales,{kind:'buying_request'},message);
+  }
+ }
  // A structured project inquiry already contains actionable detail. Keep the
  // original brief intact and only auto-handoff standard sales flows that
  // already enable human takeover. Never invent quantities or a company name.
@@ -445,7 +471,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(partner)return choose(partner,{kind:'catalogue_sales'},prefillInput||message);
   const salesDecision=matcher.decide(message,clock,rule=>!isCatalogueRule(rule));
   const matched=salesDecision.match&&matcher.find(salesDecision.match.id);
-  if(matched)return choose(matched,{kind:'match',evidence:salesDecision.evidence},prefillInput||message);
+  if(matched)return choose(matched,{kind:matched.id===purchaseRule?.id&&onlyCatalogue(message)?'catalogue_sales':'match',evidence:salesDecision.evidence},prefillInput||message);
   if(!salesDecision.candidates.length){
    const sales=role==='distributor'?matcher.semanticFor?.('distributor',message,clock):purchaseRule;
    if(sales)return choose(sales,{kind:'catalogue_sales'},prefillInput||message);
@@ -542,6 +568,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const rule={intent:'业务目录'};
   const draft=splitProductQuantity(message)?String(message).normalize('NFKC').trim():'';
   const next={...state};if(draft)next.purchaseDraft=draft;else delete next.purchaseDraft;
+  if(mentionsEquipment(message))next.equipmentUntil=clock+10*60000;
+  else delete next.equipmentUntil;
   return {rule,match:{intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state:next,fields:[],done:false,handoff:false,menu:true},reason:{kind:'menu_wait'}};
  }
  if(input&&first){
@@ -550,6 +578,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    // Remember a strictly parsed bare pair only until the customer chooses
    // the actual business. A new unrelated message discards the draft.
    if(splitProductQuantity(message))menu.plan.state.purchaseDraft=String(message).normalize('NFKC').trim();
+   if(mentionsEquipment(message))menu.plan.state.equipmentUntil=clock+10*60000;
    return {...menu,reason:{kind:'directory'}};
   }
  }
@@ -565,7 +594,7 @@ function imageTextRoute(matcher,message,options){
  }
  const input=norm(message);
  if(!input)return null;
- if(explicitRequestRole(message)==='support'&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
+ if((explicitRequestRole(message)==='support'||faultReport(message,valid&&state.equipmentUntil>clock))&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
  if(specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
  if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);

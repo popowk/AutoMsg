@@ -1,0 +1,44 @@
+'use strict';
+// Text-only evidence for the current turn. Never treat a customer category,
+// a reply from staff, or the content of a training label as a request.
+const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[’]/gu,"'").replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ').trim();
+const device=/\b(?:cameras?|cctv|[dnx]vrs?|recorders?|ipcs?|cloudsee|jvs-[a-z0-9-]+)\b|摄像[机头]|录像机|监控设备|ক্যামেরা|ডিভিআর|এনভিআর|क्यामेरा|كاميرا|kamera\b/iu;
+const owned=/\b(?:my|our|(?:i|we) (?:have|use)|using|installed|bought|purchased|already)\b|我的|我家|在用|已安装|আমার|আমাদের|ব্যবহার|কিনেছি|मेरो|saya\b/iu;
+const negative=/\b(?:don't|do not|not (?:interested|looking|wanting|buying|need|want)|no need|no longer|never)\b|不需要|不想|不要|无需|চাই না/u;
+const commercial=/\b(?:buy|purchase|order|prices?|pricing|rfq|quot(?:e|ation)|how much|dealer|distributor|oem|odm)\b|购买|采购|价格|多少钱|报价|代理|贴牌|দাম|মূল্য|কিনতে/u;
+const human=/\b(?:(?:talk|speak|chat) (?:to|with)|(?:connect|put|transfer|refer) (?:me|us) (?:through )?(?:to|with)|(?:need|want|would like) to (?:contact|call|reach)) (?:(?:a|an|your|the|real|live|regional|local) ){0,3}(?:agent|human|person|representative|sales(?:person| (?:manager|team|rep|representative|executive))?|someone)(?! (?:about|for) (?:a |an )?(?:job|vacancy))\b|^(?:please )?(?:call (?:me|us)(?: back)?|human (?:agent|assistance)|live agent)(?: please)?[.!?]*$|(?:转接?|联系|找)(?:一下)?(?:人工客服|人工服务|销售经理)|(?:সেলস|ম্যানেজার|প্রতিনিধি).{0,20}কথা বলতে চাই/u;
+
+function onlyCatalogue(message){
+ return !commercial.test(clean(message));
+}
+function asksForPerson(message){
+ const t=clean(message);
+ return t.length<=300&&!negative.test(t)&&!/\b(?:already|yesterday|earlier|told|said|asked|cannot|unable|not)\b/u.test(t)&&!/\b(?:if|vacanc(?:y|ies)|looking for (?:a )?job)\b/u.test(t)&&human.test(t);
+}
+// The sole retained detail about equipment is that a recent customer turn
+// referred to an installed device. Do not store or forward the earlier text.
+function mentionsEquipment(message){
+ const t=clean(message);
+ return t.length<=400&&device.test(t)&&owned.test(t)&&!commercial.test(t)&&!negative.test(t);
+}
+function faultReport(message,equipment=false){
+ const t=clean(message);
+ if(!t||t.length>700)return false;
+
+ if(/\b(?:want|need|looking for|would like|can i get)\b[^.!?]{0,65}\b(?:that|which|with|without)\b/u.test(t)&&!owned.test(t))return false;
+ if(/\b(?:if|in case|before buying|does it support|do you support|no problems?|no issues?|now works|works now|working (?:fine|now)|problem (?:is )?solved|now fixed|resolved)\b|如果|已经解决|কোন সমস্যা নেই/u.test(t))return false;
+ if(/\bdevice (?:is )?already (?:bound|linked|registered) to (?:another|a different|other) (?:user|account)\b/u.test(t))return true;
+ if(!device.test(t)&&!equipment)return false;
+ const failure=/\b(?:can(?:not|'t)|unable to|fails? to|won't|does(?:n't| not)|not|stopped|keeps?) (?:connect(?:ing)?|log(?:ging)? in|start(?:ing)?|record(?:ing)?|boot(?:ing)?|load(?:ing)?|play(?:ing)? back|work(?:ing)?|show(?:ing)? (?:up|video|images?)|add(?:ing)? (?:my|the|this) device|restarting|disconnecting)\b|\b(?:no (?:video|picture|signal|recordings?)|connection failed|device (?:is )?(?:already )?(?:bound|locked)|password (?:is )?(?:wrong|incorrect)|invalid password)\b/u;
+ const localFailure=/(?:无法|不能|没法)(?:观看|绑定|添加|连接|预览|回放|录像)|(?:连不[上到]|看不了|打不开|没有图像|不录像)|(?:দেখতে|চালাতে|যোগ করতে|লগইন করতে|অ্যাড করতে|খুলতে|দিতে|ঢুকতে)\s*(?:পারছি|পারতেছি|পারি)\s*না|(?:ভিডিও|ছবি|রেকর্ডিং|লাইভ)\s*(?:দেখা যাচ্ছে না|আসছে না|হচ্ছে না)|(?:चल्दैन|चलिरहेको छैन|जोडिँदैन)|لا (?:تعمل|تتصل)|(?:tidak|tak) (?:boleh|bisa|dapat) (?:sambung|terhubung|login)/u;
+ const error=/\b(?:getting|showing|displays?|says?|shows?|has|have) (?:an? |the |this )?(?:error|fault|problem)\b|\b(?:device|recorder|camera|[ndx]vr) (?:is )?(?:malfunctioning|stuck|unreachable)\b/u;
+ return failure.test(t)||localFailure.test(t)||((owned.test(t)||equipment)&&error.test(t));
+}
+function buyingRequest(message){
+ const t=clean(message);
+ if(!t||t.length>300||!device.test(t)||negative.test(t)||/\b(?:help|repair|support|problem|issue|already|installed|password|broken|warranty|replacement|service|used|jobs?)\b/u.test(t))return false;
+ if(/\b(?:bags?|cases?|cables?|adapters?|mounts?|chargers?|parts?|lenses|manuals?|installation|firmware|technicians?|software|apps?|accounts?|tutorials?|training|courses?|installers?|not|can't|cannot|failed|doesn't|trouble)\b/u.test(t))return false;
+ const action=/\b(?:looking (?:for|to source)|interested in (?:buying|purchasing)|would like to order|want to (?:order|get)|need(?: to source)?|where (?:can|do) (?:i|we) (?:get|order)|can (?:i|we) get|do you sell|are you selling) (?:(?:an?|the|some|this|that|your|new|more|[1-9]\d{0,4}|[1-9]\d?mp|security|surveillance|outdoor|indoor|solar|4g|wi-?fi|ip|poe|wireless|ptz|dome|bullet|analog|cctv|jovision) ){0,6}(?:ipcs?|cameras?|[ndx]vrs?|cctv systems?)\b(?=$|[.!?,]| (?:for|with|that|which|to|please|in|from)\b)/u;
+ return action.test(t)||/(?:ক্যামেরা|ডিভিআর|এনভিআর).{0,28}(?:কিনতে চাই|দাম কত|নিতে চাই)|(?:想买|哪里可以买|哪里有卖).{0,18}(?:摄像头|摄像机|录像机)/u.test(t);
+}
+module.exports={onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest};

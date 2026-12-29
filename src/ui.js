@@ -659,7 +659,7 @@ $('save').onclick=action(async()=>{
   rememberRuleVersion(result.version);render();$('error').textContent=current?'已保存并生效':'已保存提交的规则，之后的编辑未保存';
  }catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}
 });
-function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return (reason.from?(reason.from===reason.intent?'BGE-M3 复核一致':'BGE-M3 从 '+reason.from+' 调整'):'BGE-M3 语义匹配')+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',support_no_reply:'技术支持未回复',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',catalogue_sales:'索取产品目录 · 进入采购',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',peer_away_reply:'对方离线自动回复 · 未自动接待',contractor_intro:'安防从业背景 · 询问项目需求',contractor_project:'工程项目咨询 · 转销售跟进',intent_confirmation:'前后意图不同 · 等待确认',intent_confirmed:'客户已确认需求',confirmation_wait:'等待确认 · 未重复询问',confirmation_handoff:'需求仍不明确 · 转人工跟进',menu_handoff:'普通菜单 · BGE-M3 未确定可用选项 · 转人工跟进',ad_handoff:'广告菜单 · BGE-M3 未确定销售选项 · 转人工跟进',ad_choice:'广告客户 · 采购或代理确认',ad_wait:'等待客户说明需求 · 未重发菜单',ad_project:'广告客户 · 项目采购',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
+function intentReason(reason){if(!reason)return '';if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return (reason.from?(reason.from===reason.intent?'BGE-M3 复核一致':'BGE-M3 从 '+reason.from+' 调整'):'BGE-M3 语义匹配')+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({device_fault:'设备故障 · 技术支持',human_request:'客户要求转人工',buying_request:'设备采购需求',ad_fault:'广告菜单收到故障描述 · 转人工',explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',support_no_reply:'技术支持未回复',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',catalogue_sales:'索取产品目录 · 进入采购',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',peer_away_reply:'对方离线自动回复 · 未自动接待',contractor_intro:'安防从业背景 · 询问项目需求',contractor_project:'工程项目咨询 · 转销售跟进',intent_confirmation:'前后意图不同 · 等待确认',intent_confirmed:'客户已确认需求',confirmation_wait:'等待确认 · 未重复询问',confirmation_handoff:'需求仍不明确 · 转人工跟进',menu_handoff:'普通菜单 · BGE-M3 未确定可用选项 · 转人工跟进',ad_handoff:'广告菜单 · BGE-M3 未确定销售选项 · 转人工跟进',ad_choice:'广告客户 · 采购或代理确认',ad_wait:'等待客户说明需求 · 未重发菜单',ad_project:'广告客户 · 项目采购',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');}
 $('rule-audit').onclick=action(async()=>{const saved=snapshot(),control=$('rule-audit');control.disabled=true;try{const result=await api('rule-audit',{rules});if(!isCurrent(saved))return;$('result').textContent=result.issues.length?result.issues.map(x=>x.kind==='keyword_overlap'?(x.alias?'同义词冲突：':'关键词重叠：')+x.keyword+' · '+x.rule+' / '+x.other+(x.priorityTie?' · 优先级相同':''):x.kind==='missing_locale'?x.rule+' · 缺少语言话术：'+x.languages.join('、'):x.rule+' · 未关联产品 PDF').join('\n')+(result.truncated?'\n仅显示前 200 项':''):'未发现常见关键词重叠、缺失话术或 PDF 配置问题（仍建议模拟真实咨询）。';}finally{control.disabled=false;}});
 async function loadWA(view){
  const current=snapshot(),w=view?.whatsapp??await api('whatsapp');if(!isCurrent(current))return;
@@ -1001,7 +1001,7 @@ function chatDeliveryDetail(m){
  const ms=n=>Number.isSafeInteger(n)&&n>=0;
  const seconds=n=>Number((n/1000).toFixed(1))+' 秒';
  const times=[ms(m.auto_delay_ms)?'计划延迟 '+seconds(m.auto_delay_ms):'',ms(m.auto_queue_ms)?'本地排队 '+seconds(m.auto_queue_ms):''].filter(Boolean);
- if(m.decision_trace)try{const d=JSON.parse(m.decision_trace).diagnostic;if(d)times.push(learningUI.diagnosis(d));}catch{}
+ if(m.decision_trace)try{const trace=JSON.parse(m.decision_trace);if(trace.recognizedIntent==='Catalog')times.push('客户索取目录 · 由采购流程接待');if(trace.diagnostic)times.push(learningUI.diagnosis(trace.diagnostic));}catch{}
  if(!times.length)return null;
  const detail=element('details','','message-details');
  detail.append(element('summary','消息详情'),element('span',times.join(' · ')));
@@ -1812,7 +1812,7 @@ function renderSimulation(root,label,turns,comparison){
   const detail=[states[t.state],reason,lang,t.fields?.map(f=>f.field+'：'+f.value).join('，')].filter(Boolean).join(' · ');
   const row=entry(root,[
    element('strong',(i+1)+'. 客户：'+t.message),
-   element('div',['意向：'+(t.intent||'未判定'),sends(t)?'模拟回复':'不回复',transfer].join(' · '))
+   element('div',['意向：'+(t.reason?.recognizedIntent||t.intent||'未判定'),sends(t)?'模拟回复':'不回复',transfer].join(' · '))
   ]);
   if(detail)row.append(element('small',detail));
   if(sends(t))row.append(element('div',[t.mediaId?'[附件]':'',t.reply].filter(Boolean).join(' ')));
@@ -2416,14 +2416,14 @@ const learningUI=(()=>{
   const total=data.groups[0],ratio=(n,all)=>n+' / '+all+'（'+(n*100/all).toFixed(1)+'%）';
   const summary=element('div','','learn-summary');
   summary.append(metric('原判断正确',ratio(total.before,total.total)),metric('加入样本后正确',ratio(total.after,total.total)),metric('改对',total.gained),metric('改错',total.lost));
-  root.append(summary,element('p','按人工标注核对最终意向，未判定计入总数。菜单用问候重建，普通来信按单条测试，不复现完整历史流程。不会发送消息或调用云端。','muted'));
+  root.append(summary,element('p','按人工标注核对识别意向，未判定计入总数。单独索取目录按目录统计，仍由采购流程接待。普通菜单优先参考前一条开启菜单的设备或工程背景，其他菜单用问候重建。首条来信单独测试。不会发送消息或调用云端。','muted'));
   for(const r of data.groups.slice(1)){
    const [type,key]=r.group.split(':');
    root.append(element('p',(type==='lang'?'语言 · '+(key||'未知'):'意向 · '+role(key))+'　'+ratio(r.before,r.total)+' → '+ratio(r.after,r.total),'learn-group'));
   }
   for(const item of data.rows){
    const el=element('article','',item.before===item.target&&item.after!==item.target?'learn-regression':'learn-example');
-   el.append(element('p',item.text),element('small','标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers,'muted'));root.append(el);
+   el.append(element('p',item.text),element('small','标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers+(item.usedContext?'　·　已参考上文':''),'muted'));root.append(el);
   }
  }
  async function load(){

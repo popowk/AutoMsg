@@ -5,6 +5,7 @@ const {statement,transaction}=require('./sql.cjs');
 const {redact,vector,cosine,prepareExamples,assess,MIN_SCORE,MIN_MARGIN,LEARNED_MIN}=require('./cloud-intent.cjs');
 const {isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,language,semanticMode}=require('./intent-menu.cjs');
 const {runConversation}=require('./reception-tools.cjs');
+const {mentionsEquipment}=require('./intent-evidence.cjs');
 const labels=Object.freeze({purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog',technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'});
 const labelOf=name=>Object.keys(labels).find(k=>labels[k]===name)||(name==='Technical support'?'support':'');
 const plain=text=>text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,' ').trim();
@@ -50,10 +51,10 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  function present(m){
   const trace=parse(m.decision_trace),kind=trace.kind||'';
-  const mode=m.mode||trace.diagnostic?.mode||(/^ad_(wait|handoff)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
+  const mode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
   const body=mask(m.body,m.name);
   return {id:m.id,phone:m.phone,received:m.received,body,text:m.text||body,mode,language:m.language||trace.language||language(body,m.lang)||'',
-   original:m.intent||trace.intent||'',category:m.category,manual:!!m.intent_manual,kind,state:m.state,diagnostic:trace.diagnostic||null,
+   original:trace.recognizedIntent||m.intent||trace.intent||'',category:m.category,manual:!!m.intent_manual,kind,state:m.state,diagnostic:trace.diagnostic||null,
    status:m.status||'',revision:m.revision||'',label:m.label||'',suggestion:labelOf(m.category),optedOut:!!m.opted_out};
  }
  function detail(id,phone){
@@ -129,13 +130,30 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
      if(m.status==='disabled'){statement(db,"UPDATE intent_reviews SET status='disabled',revision=?,updated=? WHERE id=?").run(randomUUID(),now(),m.id);continue;}
      const bytes=m.embedding?Buffer.from(m.embedding.buffer,m.embedding.byteOffset,m.embedding.byteLength).toString('base64'):'';
      statement(db,'INSERT OR REPLACE INTO intent_reviews(id,revision,label,status,text,language,mode,embedding,scores,updated) VALUES(?,?,?,?,?,?,?,?,?,?)').run(m.id,randomUUID(),m.label,m.status,m.text,m.language,m.mode,bytes,m.scores?JSON.stringify(m.scores):'',now());
-     if(!operator&&(!current.status||current.status==='pending')&&m.intent)utilities.recordCorrection(m.intent,labels[m.label],parse(m.decision_trace));
+     if(!operator&&(!current.status||current.status==='pending')&&m.intent){
+      const trace=parse(m.decision_trace);
+      utilities.recordCorrection(trace.recognizedIntent||m.intent,labels[m.label],trace);
+     }
      if(m.sync)statement(db,'UPDATE contacts SET intent=?,intent_manual=1 WHERE phone=?').run(labels[m.label],m.phone);
     }
    });
    cache=null;epoch++;onChange();
    return {saved:batch.length};
   }finally{busy=false;onIdle();}
+ }
+ // Rebuild a normal menu only from the immediately preceding customer turn
+ // that actually opened it. Never use a later message, a label or staff text.
+ function menuOpener(item,ruleSet,options){
+  const previous=statement(db,`SELECT substr(p.body,1,601) AS body,p.state,p.decision_trace,
+    EXISTS(SELECT 1 FROM outgoing o WHERE o.phone=m.phone AND o.created BETWEEN p.received AND m.received) AS interrupted
+   FROM messages m JOIN messages p ON p.phone=m.phone
+   WHERE m.id=? AND p.received>m.received-600000 AND p.received<=m.received
+   AND (p.received<m.received OR p.rowid<m.rowid) ORDER BY p.received DESC,p.rowid DESC LIMIT 1`).get(item.id);
+  if(!previous||previous.interrupted||previous.state!=='sent'||!previous.body?.trim()||previous.body.length>600)return '';
+  const kind=parse(previous.decision_trace).kind;
+  if(kind!=='contractor_intro'&&(kind!=='directory'||!mentionsEquipment(previous.body)))return '';
+  const opening=runConversation(ruleSet,[previous.body],options)[0];
+  return opening.state==='directory'&&opening.reason?.kind===kind?previous.body:'';
  }
  // Replay uses the saved query and public scores. No provider call and no
  // changes to delivery state. Exclude this customer and duplicate wording.
@@ -146,16 +164,17 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
   const cases=heldOut?checks:library.slice(0,100);
   const rows=cases.map(item=>{
    const advertisement=item.mode==='ad',menu=advertisement||item.mode==='menu';
-   const messages=menu?['Hello',item.text]:[item.text];
    const options={clock,advertisement,preferSemantic:config?.priority==='ai'};
+   const opening=item.mode==='menu'?menuOpener(item,ruleSet,options):'';
+   const messages=menu?[opening||'Hello',item.text]:[item.text];
    const local=runConversation(ruleSet,messages,options).at(-1);
    const mode=semanticMode(ruleSet,item.text,clock,local.reason,options.preferSemantic);
    const peers=library.filter(s=>s.phone!==item.phone&&plain(s.text)!==plain(item.text));
    function predict(samples){
-    if(!mode||!config?.enabled||menu&&mode!==item.mode)return labelOf(local.intent);
+    if(!mode||!config?.enabled||menu&&mode!==item.mode)return labelOf(local.reason?.recognizedIntent||local.intent);
     const {result}=assess(item.embedding,item.base,samples);
     const turn=runConversation(ruleSet,messages,{...options,semantic:result,reviewIndex:menu?1:-1}).at(-1);
-    return labelOf(turn.intent);
+    return labelOf(turn.reason?.recognizedIntent||turn.intent);
    }
    const before=predict([]),after=predict(peers),target=item.label;
    for(const group of ['all','lang:'+item.lang,'intent:'+target]){
@@ -163,7 +182,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     const g=groups.get(group);g.total++;g.before+=Number(before===target);g.after+=Number(after===target);
     g.gained+=Number(before!==target&&after===target);g.lost+=Number(before===target&&after!==target);g.abstained+=Number(!after);
    }
-   return {text:item.text,lang:item.lang,mode:item.mode,target,before,after,peers:peers.length};
+   return {text:item.text,lang:item.lang,mode:item.mode,target,before,after,peers:peers.length,usedContext:!!opening};
   });
   return {heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()]};
  }
