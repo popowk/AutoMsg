@@ -74,6 +74,46 @@ test('project work requires sector and contractor or bidding evidence',()=>{
  }
  assert.equal(turn('We are CCTV installers','We work on projects').intent,'Commercial inquiry');
 });
+test('sample acquisition needs a concrete sourcing verb and a trial purpose',()=>{
+ for(const text of ['How many camera samples may we obtain for evaluation?', 'Could you provide a sample for a trial?', 'Can we get two samples to test?']){
+  assert.equal(turn(text).intent,'Purchase',text);
+  assert.equal(turn('Hi',text).intent,'Purchase',text);
+ }
+ for(const text of ['Samples for an evaluation','We provide samples for testing','How many samples should I take for a blood test?','Can I get some samples to test the software?', 'Can we get sample footage?', 'I do not need a sample for a trial']){
+  assert.equal(buyingRequest(text),false,text);
+ }
+});
+test('requests for the sales team are not contact databases, hiring or past events',()=>{
+ for(const text of ['Please send me your sales contact number','I need a sales contact for a meeting','Could you share the regional sales contact?']){
+  const r=turn(text);assert.equal(r.intent,'Human assistance',text);assert.equal(r.mediaId,'');
+ }
+ for(const text of ['We sell a sales contact list','I need a sales contact for a job','We already have a sales contact','I do not need a sales contact','Can I get your sales contact database?']){
+  assert.equal(asksForPerson(text),false,text);
+ }
+});
+test('reset spelling and Bengali unbinding variants need a device plus actual help evidence',()=>{
+ for(const text of ['Our DVR was resat','My recorder keeps resetting on its own','ক্যামেরা কীভাবে আনবাইন্ড করব?', 'dvrআন ভাইন করবো কিভাবে','NVR কি ভাবে আনভাই করবো']){
+  const r=turn('Hi',text);assert.equal(r.intent,'Support',text);assert.equal(r.mediaId,'');
+ }
+ for(const text of ['Our test was resat','My recorder was reset and now works','The camera has a reset button','How many cameras have a reset function?','আনবাইন্ড করবো কিভাবে', 'DVR কীভাবে কিনতে পারি?', 'NVR অনলাইন করবো কি ভাবে']){
+  assert.equal(faultReport(text),false,text);
+ }
+});
+test('project contract purpose guides an ordinary visitor and preserves the ad purchase action',()=>{
+ const text='For our CCTV project contract';
+ const r=turn(text);
+ assert.equal(r.reason.recognizedIntent,'Commercial inquiry');assert.equal(r.state,'directory');assert.equal(r.mediaId,'');
+ assert.match(r.reply,/need for the project/i);assert.doesNotMatch(r.reply,/how can we help/i);
+ assert.equal(semanticMode(matcher,text,clock,r.reason,true),'');
+ assert.equal(turn(text,'2').intent,'Distributor');
+ assert.equal(turn('Hi',text).intent,'Commercial inquiry');
+ const ad=runConversation(matcher,['Hello','Yes',text],{advertisement:true,clock}).at(-1);
+ assert.equal(ad.reason.recognizedIntent,'Commercial inquiry');assert.equal(ad.reason.kind,'ad_project');
+ assert.equal(ad.intent,'Purchase');assert.equal(ad.mediaId,'catalog-pdf');
+ for(const other of ['For a project','Not for a project contract','I need a job for a project contract','Our project contract was cancelled']){
+  assert.notEqual(turn(other).reason?.recognizedIntent,'Commercial inquiry',other);
+ }
+});
 test('fallback respects disabled, excluded, ambiguous, custom and out-of-menu rules',()=>{
  const text='My recorder keeps restarting',support=rules[3];
  for(const changed of [[{...support,enabled:false}],[{...support,exclusions:['restarting']}],[support,{...support,id:'other'}],[{...support,menu:false}]]){

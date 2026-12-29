@@ -51,7 +51,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  function present(m){
   const trace=parse(m.decision_trace),kind=trace.kind||'';
-  const mode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
+  const mode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff|project|choice|sales)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
   const body=mask(m.body,m.name);
   return {id:m.id,phone:m.phone,received:m.received,body,text:m.text||body,mode,language:m.language||trace.language||language(body,m.lang)||'',
    original:trace.recognizedIntent||m.intent||trace.intent||'',category:m.category,manual:!!m.intent_manual,kind,state:m.state,diagnostic:trace.diagnostic||null,
@@ -150,8 +150,8 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
    WHERE m.id=? AND p.received>m.received-600000 AND p.received<=m.received
    AND (p.received<m.received OR p.rowid<m.rowid) ORDER BY p.received DESC,p.rowid DESC LIMIT 1`).get(item.id);
   if(!previous||previous.interrupted||previous.state!=='sent'||!previous.body?.trim()||previous.body.length>600)return '';
-  const kind=parse(previous.decision_trace).kind;
-  if(kind!=='contractor_intro'&&(kind!=='directory'||!mentionsEquipment(previous.body)))return '';
+  const {kind,recognizedIntent}=parse(previous.decision_trace);
+  if(kind!=='contractor_intro'&&(kind!=='directory'||recognizedIntent!=='Commercial inquiry'&&!mentionsEquipment(previous.body)))return '';
   const opening=runConversation(ruleSet,[previous.body],options)[0];
   return opening.state==='directory'&&opening.reason?.kind===kind?previous.body:'';
  }

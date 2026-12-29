@@ -49,6 +49,7 @@ test('one-click anonymous cases use current draft rules and the local simulator 
    assert.match(summary.text,/3 轮 · 模拟回复 2 次 · 附件 1 次 · 第 3 轮转人工/);
    assert.match(rows[0].text,/模拟回复 · 不转人工/);
    assert.match(rows[1].text,/Yes.*不回复 · 不转人工.*未重发菜单/);
+   assert.match(rows[2].text,/项目合同咨询 · 接待意向：Purchase/);
    assert.match(rows[2].text,/广告客户 · 项目采购.*\[附件\]/);
   }
  }

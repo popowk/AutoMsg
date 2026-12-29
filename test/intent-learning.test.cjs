@@ -211,6 +211,19 @@ test('menu replay consults only a prior delivered opener and never sends or expo
  assert.equal(calls.length,n);assert.equal(sent.length,2);
  assert.equal(cfg.enabled,true);
 });
+test('a new trial or sales request cannot reopen a paused customer or change a manual category',async t=>{
+ const {s,send,sent,calls}=harness(t);
+ await send('Hello',other,false);
+ await send('1',other,false);
+ assert.equal(s.contactRow(other).paused,1);
+ s.classifyCustomer(other,'OEM/ODM',true);
+ const deliveries=sent.length,requests=calls.length;
+ for(const text of ['Could we get a sample for evaluation?', 'I need your regional sales contact']){
+  assert.equal((await send(text,other,false)).state,'paused');
+ }
+ assert.equal(s.contactRow(other).intent,'OEM/ODM');assert.equal(s.contactRow(other).intent_manual,1);
+ assert.equal(sent.length,deliveries);assert.equal(calls.length,requests);
+});
 test('a staff reply, expired menu or future device mention cannot supply replay evidence',async t=>{
  const {DatabaseSync}=require('node:sqlite');
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'intent-context-'));
