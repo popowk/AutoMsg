@@ -55,7 +55,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   const saveLead=statement(db,'INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const media=createMedia(db,now);
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='intent_manual'))db.exec("ALTER TABLE contacts ADD COLUMN intent_manual INTEGER NOT NULL DEFAULT 0");
-  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media});
+  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache});
   const putReceipt=statement(db,"INSERT INTO outbound_receipts(phone,remote_id,level) VALUES(?,?,?) ON CONFLICT(phone,remote_id) DO UPDATE SET level=excluded.level WHERE excluded.level>outbound_receipts.level");
   function recordReceipt(phone,id,level){
     if(closed||!(digits(phone)||lid(phone))||typeof id!=='string'||!id||id.length>256||![1,2].includes(level))return false;
@@ -498,6 +498,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     mediaFlight.set(key,pending);return checked(await pending);
   }
   function attachmentRow(id){
+    if(/^manual:[a-f0-9]{32}$/.test(id))return statement(db,"SELECT phone,attachment FROM outgoing WHERE id=? AND media_id LIKE 'local:%' AND attachment<>''").get(id.slice(7));
     return /^device-[a-f0-9]{64}$/.test(id)?statement(db,"SELECT phone,attachment FROM outgoing WHERE id=? AND state IN ('device_sent','device_history')").get(id):statement(db,'SELECT phone,attachment FROM messages WHERE id=?').get(id);
   }
   function restorePrefetch(){
@@ -1092,6 +1093,12 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
     if(closed||isDraining())throw Error('服务正在关闭或更新');
     const row=attachmentRow(id);
     if(!row?.attachment||callAsset(row.attachment))throw Error('附件不存在');
+    if(/^manual:[a-f0-9]{32}$/.test(id)){
+      const asset=JSON.parse(row.attachment);
+      const saved=asset.provider==='manual'&&chatCache.get('manual',id.slice(7)+':'+asset.digest);
+      if(!saved)throw Error('历史附件未缓存');
+      return saved;
+    }
     if(cacheRoot)return cachedDownload(id,JSON.parse(row.attachment),getSettings());
     if(downloads>=3)throw Error('附件下载任务过多');
     downloads++;

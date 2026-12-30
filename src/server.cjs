@@ -10,7 +10,7 @@ const {languages}=require('./localization.cjs');
 const {validatePresentation}=require('./reception-presentation.cjs');
 const {specialDefaults}=require('./special-requests.cjs');
 const {publicDelay}=require('./reply-delay.cjs');
-const {MAX}=require('./media.cjs');
+const {MAX,prepareReplyFile}=require('./media.cjs');
 const {simulateConversation,previewIntent,auditRules}=require('./reception-tools.cjs');
 const {readConfig,writeConfig}=require('./vault.cjs');
 const {createEvents}=require('./events.cjs');
@@ -63,6 +63,20 @@ async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) 
   return Buffer.concat(chunks);
 }
 async function body(req) {return JSON.parse((await rawBody(req)).toString('utf8'));
+}
+// Keep the JSON reply contract for text and library items. Only a bounded
+// multipart request can supply file bytes, never a path or a library handle.
+const replyUploadLimit=MAX+16384;
+async function readReplyUpload(req){
+ const type=req.headers['content-type'];
+ const bytes=await rawBody(req,replyUploadLimit,/^multipart\/form-data\s*;/i);
+ const form=await new Response(bytes,{headers:{'Content-Type':type}}).formData();
+ const file=form.get('file'),metadata=form.get('message');
+ if([...form.keys()].length!==2||typeof metadata!=='string'||metadata.length>8192||!file?.size||file.size>MAX)throw Error('无效附件');
+ const input=JSON.parse(metadata);
+ if(!input||typeof input.phone!=='string'||typeof input.id!=='string'||!/^[a-f0-9]{32}$/.test(input.id)||input.mediaId!==undefined)throw Error('无效消息');
+ const asset=prepareReplyFile(input.name,Buffer.from(await file.arrayBuffer()));
+ return {input,asset};
 }
 // Track the async handler as well as the HTTP response. A disconnected browser
 // does not cancel work already in progress (e.g. scrypt or backup import).
@@ -147,12 +161,13 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
   const accounts=createAccounts({dataDir,getConfig:()=>config,save,nativeLoader,transportFactory,vault,cloudGuard,issueNotificationLink:notificationLinks.issue,onChange:events.emit});
   const liveNotificationTarget=row=>{const a=row&&accounts.find(row.account);return !!a&&!a.archived&&!!accounts.service(row.account).contactRow(row.phone);};
   const manualRecovery=createManualRecovery(dataDir);
-  const requests=createRequestTracker();let portableBusy=false,draining=false;const bootId=crypto.randomUUID();
+  const requests=createRequestTracker();let portableBusy=false,draining=false,replyUploads=0;const bootId=crypto.randomUUID();
   const handle=async (req,res) => {
     const isStream=req.method==='GET'&&/^\/api\/events(?:\?|$)/.test(req.url||'');
     const isHealth=req.method==='GET'&&/^\/api\/(auth|status)(?:\?|$)/.test(req.url||'');
     if(draining)res.setHeader('Connection','close');
     if(draining&&!isHealth){res.setHeader('Retry-After','2');res.setHeader('Cache-Control','no-store');return json(res,503,{error:'正在安装更新，请稍后重试'});}
+    let fileSlot=false;
     const done=!isStream&&!(draining&&isHealth)?requests.begin(res):()=>{};
     try {
     res.setHeader('Cache-Control','no-store');
@@ -248,7 +263,15 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       const scopedPhones=admin?null:id=>access.phones(user.id,id);
       const allowed=admin?null:scopedPhones(accountId);
       const canSee=phone=>admin||access.allowed(user.id,accountId,phone);
-      let checkedInput;
+      let checkedInput,replyFile;
+      if(method==='POST'&&endpoint==='reply'&&/^multipart\/form-data\s*;/i.test(req.headers['content-type']||'')){
+        if(!account||!admin&&(account.archived||!allowed.length))return deny();
+        if(Number(req.headers['content-length'])>replyUploadLimit)return json(res,413,{error:'单个附件不能超过 16 MB',rejected:true});
+        if(replyUploads>=3)return json(res,429,{error:'同时发送的附件过多，请稍后重试',rejected:true});
+        fileSlot=true;replyUploads++;
+        try{const upload=await readReplyUpload(req);checkedInput=upload.input;replyFile=upload.asset;}
+        catch{return json(res,400,{error:'文件无效，请检查格式、文件名和大小。图片上限 5 MB，其他附件上限 16 MB。',rejected:true});}
+      }
       if(!admin){
         if(accountId&&(!account||account.archived||!allowed.length))return deny();
         if(method==='GET'&&customerReads.has(endpoint)){
@@ -256,7 +279,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         }else if(method==='GET'&&endpoint==='attachment'){
           if(!account||!canSee(accounts.service(accountId).attachmentOwner(url.searchParams.get('id')||'')))return deny();
         }else if(method==='POST'&&customerWrites.has(endpoint)){
-          checkedInput=await body(req);
+          checkedInput??=await body(req);
           if(!account||!access.session(sid)||!canSee(checkedInput?.phone))return deny();
         }else if(method!=='GET'||!operatorReads.has(endpoint))return deny();
       }
@@ -633,11 +656,16 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       }
       if(method==='POST'&&route==='/api/reply'){
         if(!account)return json(res,400,{error:'请先选择账号'});
-        const {phone,text,id,mediaId,takeover}=checkedInput??await body(req);
+        const input=checkedInput??await body(req),{phone,text,id,takeover}=input;
+        // Sessions and assignments can change during a long file upload.
+        const live=access.session(sid);
+        if(!live||live.id!==user.id||live.role!==user.role||!canSee(phone))return deny();
+        const mediaId=replyFile?replyFile.id:input.mediaId;
+        if(!replyFile&&typeof mediaId==='string'&&mediaId.startsWith('local:'))return json(res,400,{error:'请重新选择文件',rejected:true});
         if(takeover!==undefined&&typeof takeover!=='boolean')return json(res,400,{error:'无效消息',rejected:true});
         if(manualRecovery.cancelled(id))return json(res,409,{error:'旧发送请求已取消，请重新发起',rejected:true});
-        try{return ok(await service().manualReply(phone,text,id,mediaId,takeover===true,user.username));}
-        catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
+        try{return ok(await service().manualReply(phone,text,id,mediaId,takeover===true,live.username,replyFile));}
+        catch(e){const rejected=['无效消息','客户或账号不存在','请先人工接管','超过 24 小时服务窗口','已有消息正在发送','服务已关闭','素材不存在','客户已退订','账号已归档','扫码账号未连接','无效客户地址','无法保存聊天附件'].includes(e.message);return json(res,400,{error:rejected||e.message==='请求 ID 重复'?e.message:'发送失败',rejected});}
       }
       if(method==='POST'&&route==='/api/pause'){
         const {phone,paused}=checkedInput??await body(req);if(typeof phone!=='string'||typeof paused!=='boolean')return json(res,400,{error:'无效参数'});
@@ -677,7 +705,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
     } catch(e) {
       if(!res.headersSent) json(res,400,{error:'请求失败，请检查输入或本地配置'});
       else res.end();
-    } finally {done();}
+    } finally {if(fileSlot)replyUploads--;done();}
   };
   const server=http.createServer(handle);
   server.requestTimeout=30000;

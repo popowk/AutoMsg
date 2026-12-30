@@ -13,7 +13,9 @@ async function fixture(t){
  const boot=async()=>{server=createServer({nativeLoader:device.nativeLoader,dataDir:dir,port:0,bindHost:'127.0.0.1'});base='http://127.0.0.1:'+await server.listen();};
  const close=async()=>{server.stopEvents();await new Promise(r=>server.server.close(r));};
  t.after(async()=>{if(server.server.listening)await close();fs.rmSync(dir,{recursive:true,force:true});});
- const api=(route,cookie='',data)=>send(base+'/api/'+route,{method:data?'POST':'GET',headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const api=(route,cookie='',data)=>data instanceof FormData?
+  send(base+'/api/'+route,{method:'POST',headers:{Cookie:cookie,Origin:base},body:data}):
+  send(base+'/api/'+route,{method:data?'POST':'GET',headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:JSON.stringify(data)});
  const login=async credentials=>(await api('login','',credentials)).headers.get('set-cookie')?.split(';')[0];
  await boot();await api('setup','',{password:'original'});
  const admin=await login({password:'original'});
@@ -275,4 +277,67 @@ test('message labeling uses inbound ownership and a separate administrator decis
  assert.equal((await(await api(route('intent-replay'),admin,{source:'labeled'})).json()).summary.total,1);
  await api('assignments',admin,{...grant,enabled:false});
  assert.equal((await api(route('intent-propose'),op,item)).status,403);
+});
+
+test('chat uploads use the active sender, stay private and cannot be replayed with different bytes',async t=>{
+ const {api,admin,op,id,dir,close,boot,device}=await fixture(t);
+ const account=await require('./scan-fixture.cjs').createScan((r,v)=>api(r,admin,v));
+ await close();
+ const seeder=createReception({file:path.join(dir,'messages-'+account+'.sqlite'),getSettings:()=>({enabled:false}),getRules:()=>[]});
+ seeder.enqueue([phone,other].map((from,i)=>({from,name:'Test '+i,id:'drop-'+i,text:'Hi',timestamp:Date.now()-10000,history:true})));
+ seeder.close();await boot();
+ const grant={id,account,phone,enabled:true};
+ assert.equal((await api('assignments',admin,grant)).status,200);
+ assert.equal((await api('gateway-action?account='+account,admin,{command:'start'})).status,200);
+ device.open();
+ const requestId='a'.repeat(32),route='reply?account='+account,photo=Buffer.from([137,80,78,71,13,10,26,10,1]);
+ function upload(patch={},bytes=photo,cookie=op,duplicate=false){
+  const form=new FormData();
+  form.append('message',JSON.stringify({phone,id:requestId,name:'门店图.png',text:'For you\nfirst floor',takeover:true,sender:'admin',...patch}));
+  form.append('file',new Blob([bytes]),'attachment');
+  if(duplicate)form.append('file',new Blob([bytes]),'second');
+  return api(route,cookie,form);
+ }
+ assert.equal((await upload({phone:other})).status,403);
+ assert.equal((await upload({},photo,'')).status,401);
+ assert.equal((await upload({mediaId:'forged'})).status,400);
+ assert.equal((await upload({name:'fake.png'},'not a png')).status,400);
+ assert.equal((await upload({name:'../price.pdf'},'%PDF-1.4')).status,400);
+ assert.equal((await upload({text:'x'.repeat(1025)})).status,400);
+ assert.equal((await upload({},photo,op,true)).status,400);
+ assert.equal((await api(route,op,{id:requestId,phone,text:'caption',takeover:true,mediaId:'local:9:门店图.png'})).status,400);
+ assert.equal(device.sent.length,0);
+ const send=await upload();assert.equal(send.status,200);
+ const receipt=await send.json();assert.equal(receipt.state,'sent');assert.equal(receipt.sender,'Sales');
+ assert.equal(receipt.media_id,'local:9:门店图.png');
+ assert.equal((await upload()).status,200);
+ const replacement=Buffer.from(photo);replacement[8]++;
+ assert.equal((await upload({},replacement)).status,400);
+ assert.equal((await upload({text:'different'})).status,400);
+ assert.equal(device.sent.length,1);
+ assert.equal(device.sent[0].to,phone+'@s.whatsapp.net');
+ assert.deepEqual(device.sent[0].body.image,photo);
+ assert.equal(device.sent[0].body.caption,'For you\nfirst floor');
+ assert.equal(device.sent[0].body.mimetype,'image/png');
+ const docId='b'.repeat(32),pdf=Buffer.from('%PDF-1.4\nTest');
+ assert.equal((await upload({id:docId,name:'项目报价.pdf',text:''},pdf)).status,200);
+ assert.equal(device.sent.length,2);assert.deepEqual(device.sent[1].body.document,pdf);
+ assert.equal(device.sent[1].body.fileName,'项目报价.pdf');
+ const chat=await (await api('conversation?account='+account+'&phone='+phone+'&timeline=1&compact=1',op)).json();
+ assert.equal(chat.customer.paused,1);
+ const attachment=JSON.parse(chat.outgoing.find(r=>r.id===requestId).attachment);
+ assert.deepEqual(attachment,{name:'门店图.png',kind:'image',mime:'image/png',caption:'For you\nfirst floor'});
+ assert.deepEqual((await (await api('media?account='+account,admin)).json()).items,[]);
+ const url='attachment?account='+account+'&id=manual%3A'+requestId+'&inline=1';
+ const image=await api(url,op);assert.equal(image.status,200);assert.match(image.headers.get('content-disposition'),/^inline/);
+ assert.deepEqual(Buffer.from(await image.arrayBuffer()),photo);
+ assert.equal((await api('media-file?account='+account+'&id='+encodeURIComponent(receipt.media_id),op)).status,404);
+ assert.equal((await api('assignments',admin,{...grant,enabled:false})).status,200);
+ assert.equal((await api('assignments',admin,{...grant,phone:other})).status,200);
+ assert.equal((await api(url,op)).status,403);
+ assert.equal((await upload({id:'c'.repeat(32)})).status,403);
+ assert.equal(device.sent.length,2);
+ await close();await boot();
+ const saved=await api('attachment?account='+account+'&id=manual%3A'+docId,admin);
+ assert.equal(saved.status,200);assert.deepEqual(Buffer.from(await saved.arrayBuffer()),pdf);
 });

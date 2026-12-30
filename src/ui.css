@@ -1068,3 +1068,32 @@ body.operator [data-tab=learning]{display:none!important}
  #learn-filter>*{min-width:0;width:100%}
  #learn-dialog{padding:14px}
 }
+
+/* Chat attachments stay inside the composer, including in narrow split views. */
+#manual-form{grid-template-columns:minmax(0,1fr)}
+#conversation{position:relative}
+#conversation.file-drop::after{content:"松开添加到当前对话";position:absolute;inset:5px;z-index:8;display:grid;place-items:center;pointer-events:none;background:color-mix(in srgb,var(--selected) 92%,transparent);color:var(--accent);border:2px dashed var(--accent);border-radius:10px;font-weight:600}
+#reply-tools{grid-template-columns:minmax(0,200px) minmax(0,224px) auto}
+.reply-file-tools{display:flex;align-items:center;min-width:0;gap:4px}
+#reply-tools #pick-reply-files{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;color:var(--secondary);background:var(--subtle);border-color:transparent;box-shadow:none}
+#reply-tools #pick-reply-files:hover{background:var(--hover);color:var(--text)}
+#reply-tools #pick-reply-files svg{margin:0}
+#reply-files{min-width:0;padding:3px 4px 0}
+#reply-file-list{display:flex;gap:6px;overflow-x:auto;padding:1px 0 3px;scrollbar-width:thin}
+.reply-file{display:flex;align-items:center;flex:none;width:min(194px,94%);background:var(--subtle);border:1px solid var(--border);border-radius:8px}
+.reply-file button{border:0;background:transparent;box-shadow:none;color:var(--secondary);min-height:32px;padding:4px}
+.reply-file .reply-file-open{display:flex;align-items:center;text-align:left;min-width:0;gap:7px;flex:1}
+.reply-file img,.reply-file-icon{width:36px;height:36px;object-fit:cover;flex:none;border-radius:5px}
+.reply-file-icon{display:grid;place-items:center;font-size:10px;font-weight:600;color:var(--accent);background:var(--selected)}
+.reply-file-caption{display:grid;min-width:0;gap:2px}
+.reply-file-caption span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--text)}
+.reply-file-caption small,#reply-file-status{color:var(--muted);font-size:11px;line-height:1.4}
+.reply-file .reply-file-remove{flex:none;font-size:18px;width:30px}
+.reply-file button:hover{background:var(--hover)}
+@container(max-width:470px){
+ #reply-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px}
+ #reply-tools #pick-reply-files{width:32px;padding:0}
+ #pick-reply-files span{display:none}
+ #reply-tools #manual-send{padding-inline:8px}
+}
+@container(max-width:275px){#reply-tools{grid-template-columns:minmax(0,1fr) auto}.reply-quick-tools{grid-column:1/-1}}
