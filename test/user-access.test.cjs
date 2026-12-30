@@ -284,7 +284,7 @@ test('chat uploads use the active sender, stay private and cannot be replayed wi
  const account=await require('./scan-fixture.cjs').createScan((r,v)=>api(r,admin,v));
  await close();
  const seeder=createReception({file:path.join(dir,'messages-'+account+'.sqlite'),getSettings:()=>({enabled:false}),getRules:()=>[]});
- seeder.enqueue([phone,other].map((from,i)=>({from,id:'drop-'+i,text:'Hi',timestamp:Date.now()-10000,history:true})));
+ seeder.enqueue([phone,other].map((from,i)=>({from,name:'Test '+i,id:'drop-'+i,text:'Hi',timestamp:Date.now()-10000,history:true})));
  seeder.close();await boot();
  const grant={id,account,phone,enabled:true};
  assert.equal((await api('assignments',admin,grant)).status,200);

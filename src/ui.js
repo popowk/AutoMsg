@@ -1260,7 +1260,8 @@ function bindReplyFiles(){
   e.preventDefault();if(canDrop(e))accept(e.dataTransfer.files);
  });
  document.addEventListener('paste',e=>{
-  if(e.defaultPrevented||!available()||e.target!==input&&e.target!==document.body&&(!pane.contains(e.target)||e.target.isContentEditable||e.target.closest?.('input,textarea,select')))return;
+  // After selecting a customer, keyboard focus may still be on the contact button.
+  if(e.defaultPrevented||!available()||e.target!==input&&(e.target.isContentEditable||e.target.closest?.('input,textarea,select')))return;
   const data=e.clipboardData;
   const files=data?.files?.length?data.files:Array.from(data?.items||[]).filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);
   if(files.length){e.preventDefault();accept(files);}

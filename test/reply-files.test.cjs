@@ -25,6 +25,7 @@ function setup(){
   append(...children){this.children.push(...children);},remove(){this.removed=true;},querySelector(){return $('manual-send');}});
  function $(id){if(!controls.has(id))controls.set(id,el());return controls.get(id);}
  $('conversation').contains=t=>t===$('manual-text')||t===$('conversation');
+ $('history-search').closest=()=>$('history-search');
  const document={createElement:el,addEventListener:(k,fn)=>{events[k]=fn;},querySelector:()=>null,body:el()};
  const URL={createObjectURL:b=>'blob:'+b.size,revokeObjectURL:v=>revoked.push(v)};
  const fetch=async(url,opts)=>{
@@ -55,7 +56,7 @@ test('paste, drop and picker stage a private local draft and never send automati
  const h=setup();
  assert.equal(h.fire('paste',[]),false);
  assert.equal(h.fire('paste',[png()],h.$('history-search')),false);
- assert.equal(h.fire('paste',[png()]),true);
+ assert.equal(h.fire('paste',[png()],h.$('contact-button')),true);
  assert.ok(h.hasReplyDraft());assert.equal(h.$('manual-media').disabled,true);
  h.fire('drop',[pdf()]);h.choose([new File(['Hello'],'spec.txt')]);
  assert.equal(h.queue.items.length,3);assert.equal(h.calls.length,0);
