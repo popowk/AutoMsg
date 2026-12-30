@@ -8,6 +8,37 @@ const formats={
  'video/mp4':{kind:'video',max:MAX,ext:'.mp4',check:b=>b.length>12&&b.toString('ascii',4,8)==='ftyp'},
  'application/pdf':{kind:'document',max:MAX,ext:'.pdf',check:b=>b.toString('ascii',0,5)==='%PDF-'}
 };
+// One-off replies never go in the shared, account-wide media library.
+// Derive the wire type from the approved suffix and check the bytes independently.
+const officeTypes={
+ doc:['application/msword'],xls:['application/vnd.ms-excel'],ppt:['application/vnd.ms-powerpoint'],
+ docx:['application/vnd.openxmlformats-officedocument.wordprocessingml.document','word/document.xml'],
+ xlsx:['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','xl/workbook.xml'],
+ pptx:['application/vnd.openxmlformats-officedocument.presentationml.presentation','ppt/presentation.xml']
+};
+function prepareReplyFile(name,data){
+ const invalid=()=>{throw Error('文件格式、名称或大小不符');};
+ if(typeof name!=='string'||!name||name.length>120||name.trim()!==name||/[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name)||!Buffer.isBuffer(data)||!data.length||data.length>MAX)invalid();
+ const ext=/\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();
+ const type={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',mp4:'video/mp4',pdf:'application/pdf'}[ext];
+ let kind='document',mime=type;
+ if(Object.hasOwn(formats,type)){
+  const fmt=formats[type];
+  if(data.length>fmt.max||!fmt.check(data))invalid();
+  kind=fmt.kind;
+ }else if(Object.hasOwn(officeTypes,ext)){
+  const [contentType,entry]=officeTypes[ext];
+  if(entry){
+   if(data.length<4||data.readUInt32LE(0)!==0x04034b50||!data.includes('[Content_Types].xml')||!data.includes(entry))invalid();
+  }else if(!data.subarray(0,8).equals(Buffer.from('d0cf11e0a1b11ae1','hex')))invalid();
+  mime=contentType;
+ }else if(ext==='txt'||ext==='csv'){
+  if(data.includes(0)||!require('node:buffer').isUtf8(data))invalid();
+  mime=ext==='txt'?'text/plain':'text/csv';
+ }else invalid();
+ const digest=crypto.createHash('sha256').update(data).digest('hex');
+ return {id:'local:'+data.length+':'+name,name,kind,mime,size:data.length,data,digest};
+}
 function createMedia(db,now=Date.now){
  db.exec("CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,name TEXT NOT NULL,mime TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL,created INTEGER NOT NULL,data BLOB NOT NULL)");
  function list(){return statement(db,'SELECT id,name,mime,kind,size,created FROM media ORDER BY created DESC,id LIMIT 500').all();}
@@ -37,4 +68,4 @@ async function deliver({settings,phone,text,asset,canSend=()=>true}){
  if(settings?.kind!=='native'||!canSend())return {cancelled:true};
  return classifyDeliveryResult(await settings.nativeSend(phone,text,asset),asset);
 }
-module.exports={MAX,createMedia,deliver};
+module.exports={MAX,createMedia,prepareReplyFile,deliver};

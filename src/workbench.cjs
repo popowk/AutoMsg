@@ -11,7 +11,7 @@ function periods(clock=Date.now()){
  const month=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)-offset,lastMonth=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,1)-offset;
  return {all:[0,clock+1],today:[day,clock+1],week:[week,clock+1],lastWeek:[week-7*86400000,week],month:[month,clock+1],lastMonth:[lastMonth,month]};
 }
-function createWorkbench(db,{getSettings,fetchImpl,now,media}){
+function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache}){
  ensureAttributionColumns(db);
  const contactColumns=new Set(columns(db,'contacts').map(c=>c.name));
  if(contactColumns.size&&!contactColumns.has('takeover_reason'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_reason TEXT NOT NULL DEFAULT ''");
@@ -307,24 +307,33 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media}){
  }
  const receptionSnapshot=cachedQuery(db,readReceptionStats,(snapshot,clock)=>clock>=snapshot.clock&&clock<snapshot.until);
  function receptionStats(){return structuredClone(receptionSnapshot(now()).value);}
- async function reply(phone,text,id,mediaId='',takeover=false,sender=''){
+ async function reply(phone,text,id,mediaId='',takeover=false,sender='',file=null){
+  if(file&&(file.id!==mediaId||!/^[a-f0-9]{32}$/.test(id)))throw Error('无效消息');
   if(!(number(phone)||lid(phone))||typeof text!=='string'||(!text.trim()&&!mediaId)||text.length>(mediaId?1024:4096)||typeof mediaId!=='string'||typeof id!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(id))throw Error('无效消息');
   const prior=statement(db,'SELECT * FROM outgoing WHERE id=?').get(id);
-  if(prior){const storedText=prior.media_id?(prior.body.includes('\n')?prior.body.slice(prior.body.indexOf('\n')+1):''):prior.body;if(prior.phone!==phone||prior.media_id!==mediaId||storedText!==text)throw Error('请求 ID 重复');return prior;}
+  if(prior){const storedText=prior.media_id?(prior.body.includes('\n')?prior.body.slice(prior.body.indexOf('\n')+1):''):prior.body;if(prior.phone!==phone||prior.media_id!==mediaId||storedText!==text||file&&JSON.parse(prior.attachment||'{}').digest!==file.digest)throw Error('请求 ID 重复');return prior;}
   const c=statement(db,'SELECT * FROM contacts WHERE phone=?').get(phone),s=getSettings();
   if(!c||s?.kind!=='native')throw Error('客户或账号不存在');
   if(c.opted_out||pendingStop(db,phone))throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');if(s.kind==='native'&&s.nativeReady&&!s.nativeReady())throw Error('扫码账号未连接');
   if(!c.paused&&takeover!==true)throw Error('请先人工接管');
   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
-  const asset=mediaId?media.get(mediaId):null;if(mediaId&&!asset)throw Error('素材不存在');
+  const asset=file||(mediaId?media.get(mediaId):null);if(mediaId&&!asset)throw Error('素材不存在');
+  let attachment='';
+  if(file){
+   // The cache is bounded and private to the account. A chat entry is
+   // required for access, and the content digest binds retries to these bytes.
+   const {name,mime,kind,digest}=file;
+   if(!chatCache?.put('manual',id+':'+digest,file))throw Error('无法保存聊天附件');
+   attachment=JSON.stringify({provider:'manual',name,mime,kind,digest,caption:text});
+  }
   const body=asset?'[附件] '+asset.name+(text?'\n'+text:''):text;
   transaction(db,()=>{
    if(!c.paused){
     statement(db,"UPDATE contacts SET paused=1,takeover_reason='manual_send',takeover_at=? WHERE phone=?").run(now(),phone);
     statement(db,'DELETE FROM flows WHERE phone=?').run(phone);
    }
-   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id,sender) VALUES(?,?,?,?,'sending',?,?)").run(id,phone,body,now(),mediaId,sender);
+   statement(db,"INSERT INTO outgoing(id,phone,body,created,state,media_id,sender,attachment) VALUES(?,?,?,?,'sending',?,?,?)").run(id,phone,body,now(),mediaId,sender,attachment);
   });active++;
   const mark=(state,remote='',error='')=>statement(db,'UPDATE outgoing SET state=?,remote_id=?,error=? WHERE id=?').run(state,remote,error,id);
   try{
