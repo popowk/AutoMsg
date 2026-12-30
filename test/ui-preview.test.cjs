@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(path.join(__dirname,'../src/ui.js'),'utf8');
 const extract=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
 function setup(){
- const code=extract('async function fetchPreviewBlob(','function clearQR(){')+extract('function resetPreview(){','async function loadBackups(');
+ const code=extract('async function fetchPreviewBlob(','function clearQR(){')+extract('function clearPreviewTools(){','async function loadBackups(');
  return new Function(`
   let previewController=null,previewURL='',account='A',revision=0,panel='media',seq=0;
   const requests=[],revoked=[],controls=new Map();
@@ -35,4 +35,14 @@ test('account revision and tab changes invalidate stale attachment responses',as
  assert.equal(h.controls.get('preview-title'),undefined);
  const c=h.previewFile('/c','c');h.resetPreview();assert.equal(h.requests[2].signal.aborted,true);h.requests[2].resolve(response());await c;
  assert.equal(h.controls.get('preview-dialog').open,false);
+});
+
+test('image previews can show original pixels and download locally, then release their URL',async()=>{
+ const h=setup();
+ await h.previewFile(new Blob(['image'],{type:'image/png'}),'sample.png');
+ const image=h.controls.get('preview-content').children[0],zoom=h.controls.get('preview-zoom'),save=h.controls.get('preview-download');
+ assert.equal(image.className,'fit-size');assert.equal(save.href,'blob:1');assert.equal(save.download,'sample.png');
+ assert.equal(zoom.hidden,false);zoom.onclick();assert.equal(image.className,'original-size');
+ image.onclick();assert.equal(image.className,'fit-size');
+ h.resetPreview();assert.equal(zoom.hidden,true);assert.equal(save.hidden,true);assert.equal(save.href,'');assert.deepEqual(h.revoked,['blob:1']);
 });

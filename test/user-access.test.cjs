@@ -331,6 +331,15 @@ test('chat uploads use the active sender, stay private and cannot be replayed wi
  const url='attachment?account='+account+'&id=manual%3A'+requestId+'&inline=1';
  const image=await api(url,op);assert.equal(image.status,200);assert.match(image.headers.get('content-disposition'),/^inline/);
  assert.deepEqual(Buffer.from(await image.arrayBuffer()),photo);
+ const origin=new URL(image.url).origin;
+ const uploadMedia=await fetch(origin+'/api/media-upload?account='+account+'&name=photo.png&mime=image%2Fpng',{method:'POST',headers:{Origin:origin,Cookie:admin,'Content-Type':'application/octet-stream'},body:photo});
+ assert.equal(uploadMedia.status,200);
+ const key=(await uploadMedia.json()).id,libraryURL=origin+'/api/media-file?account='+account+'&id='+key;
+ const partial=await fetch(libraryURL+'&inline=1',{headers:{Cookie:op,Range:'bytes=1-4'}});
+ assert.equal(partial.status,206);assert.equal(partial.headers.get('content-range'),'bytes 1-4/9');
+ assert.match(partial.headers.get('content-disposition'),/^inline/);assert.deepEqual(Buffer.from(await partial.arrayBuffer()),photo.subarray(1,5));
+ const download=await fetch(libraryURL,{headers:{Cookie:op}});
+ assert.match(download.headers.get('content-disposition'),/^attachment/);assert.deepEqual(Buffer.from(await download.arrayBuffer()),photo);
  assert.equal((await api('media-file?account='+account+'&id='+encodeURIComponent(receipt.media_id),op)).status,404);
  assert.equal((await api('assignments',admin,{...grant,enabled:false})).status,200);
  assert.equal((await api('assignments',admin,{...grant,phone:other})).status,200);

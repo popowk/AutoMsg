@@ -52,6 +52,15 @@ function json(res,status,value) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(value));
 }
+function sendChatFile(req,res,result,allowInline){
+  const filename=encodeURIComponent(result.name.toWellFormed().replace(/[\r\n]/g,'_')).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
+  const {inlineTypes,mediaRange}=require('./chat-cache.cjs'),inline=allowInline&&inlineTypes.has(result.mime);
+  const headers={'Content-Type':result.mime,'Content-Disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+filename,'Cache-Control':'private, no-cache','Accept-Ranges':'bytes'};
+  const range=mediaRange(req.headers.range,result.data.length);
+  if(range===false){res.writeHead(416,{'Content-Range':'bytes */'+result.data.length});return res.end();}
+  if(range){const bytes=result.data.subarray(range.start,range.end+1);res.writeHead(206,{...headers,'Content-Range':'bytes '+range.start+'-'+range.end+'/'+result.data.length,'Content-Length':bytes.length});return res.end(bytes);}
+  res.writeHead(200,{...headers,'Content-Length':result.data.length});return res.end(result.data);
+}
 async function rawBody(req,max=1024*1024,expected=/^application\/json(?:;|$)/i) {
   if (!expected.test(req.headers['content-type'] || '')) throw Error('请求类型无效');
   const chunks = []; let size=0;
@@ -599,13 +608,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
         if(!account)return json(res,400,{error:'请先选择账号'});
         try{
           const result=await service().downloadAttachment(url.searchParams.get('id')||'');
-          const filename=encodeURIComponent(result.name.replace(/[\r\n]/g,'_')).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
-          const {inlineTypes,mediaRange}=require('./chat-cache.cjs'),inline=q('inline')==='1'&&inlineTypes.has(result.mime);
-          const headers={'Content-Type':result.mime,'Content-Disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+filename,'Cache-Control':'private, no-cache','Accept-Ranges':'bytes'};
-          const range=mediaRange(req.headers.range,result.data.length);
-          if(range===false){res.writeHead(416,{'Content-Range':'bytes */'+result.data.length});return res.end();}
-          if(range){const bytes=result.data.subarray(range.start,range.end+1);res.writeHead(206,{...headers,'Content-Range':'bytes '+range.start+'-'+range.end+'/'+result.data.length,'Content-Length':bytes.length});return res.end(bytes);}
-          res.writeHead(200,{...headers,'Content-Length':result.data.length});return res.end(result.data);
+          return sendChatFile(req,res,result,q('inline')==='1');
         }catch{return json(res,404,{error:'附件无法下载，可能已过期或超过大小限制'});}
       }
       if(method==='POST'&&route==='/api/validate-rules'){const {rules}=await body(req);return ok({rules:validateRules(rules)});}
@@ -630,7 +633,7 @@ function createServer({dataDir,port=8765,version='dev',getUpdate=()=>({state:'de
       if(method==='GET'&&route==='/api/media-file'){
         const asset=account?service().media.get(url.searchParams.get('id')||''):null;
         if(!asset)return json(res,404,{error:'素材不存在'});
-        res.writeHead(200,{'Content-Type':asset.mime,'Content-Disposition':'attachment','Content-Length':asset.size});return res.end(Buffer.from(asset.data));
+        return sendChatFile(req,res,asset,q('inline')==='1');
       }
       if(method==='POST'&&route==='/api/media-upload'){
         if(!account)return json(res,400,{error:'请先选择账号'});
