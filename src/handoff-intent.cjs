@@ -86,7 +86,9 @@ function handoffIntent(db,matcher,m,clock,resumedAt=0){
 // Carrying a topic forward can fill a gap, never displace another business.
 function pausedDecision(db,matcher,m,route,clock,resumedAt){
  const kind=route?.reason?.kind;
- if(!route||kind==='fallback'){
+ // A linked device may have asked the question before any inbound existed.
+ // In that case the normal router only proposes its unsent welcome menu.
+ if(!route||kind==='fallback'||kind==='directory'&&!route.reason.recognizedIntent){
   if(matcher.decide(m.body,clock).candidates.length)return null;
   const context=handoffIntent(db,matcher,m,clock,resumedAt);
   if(context)return {...context,replace:false};

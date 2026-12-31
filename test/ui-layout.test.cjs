@@ -400,13 +400,14 @@ test('all workspaces share one visible page heading and keep useful subsection l
 test('conversation trace deduplicates labels and suppresses direct reception during takeover',()=>{
  const vm=require('node:vm'),js=read('ui.js');
  const declaration=name=>js.match(new RegExp('function '+name+'\\([^\\n]*?\\)\\{[\\s\\S]*?\\n\\}'))?.[0];
- const reason=js.split('function intentReason(')[1].split('\n')[0];
+ const reason=declaration('intentReason');
  const context={replyLanguages:[['en','English']]};
- vm.runInNewContext('function intentReason('+reason+'\n'+declaration('conversationDecision')+'\n'+declaration('chatInboundResult'),context);
+ vm.runInNewContext(reason+'\n'+declaration('conversationDecision')+'\n'+declaration('chatInboundResult'),context);
  const trace=JSON.stringify({kind:'explicit_request',intent:'Support',quick:true,language:'en'});
  assert.equal(context.conversationDecision(trace,'sent'),'Support · 明确需求 · 直接接待 · English');
  assert.equal(context.conversationDecision(trace,'paused'),'Support · 明确需求 · English');
  assert.equal(context.conversationDecision('{"kind":"unmatched"}','paused'),'');
+ assert.equal(context.conversationDecision('{"kind":"handoff_context","intent":"Purchase","context":"quantity"}','paused'),'Purchase · 人工接管 · 回复采购数量');
  assert.equal(context.chatInboundResult({state:'paused',error:'人工接管中 · 未自动回复'}),'人工接管 · 未自动回复');
  assert.equal(context.chatInboundResult({state:'paused',error:'其他设备已发送消息 · 自动回复已暂停'}),'其他设备接管 · 未自动回复');
  assert.match(js,/draft.value=suggestion;draft.focus\(\)/);
