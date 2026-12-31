@@ -388,3 +388,19 @@ test('advertising checks require a real opening and never treat greetings or uni
  const switched=runConversation(matcher,['Hello','Can u speak manderin?','2'],{advertisement:true,clock});
  assert.equal(switched[1].language,'zh');assert.equal(switched[2].intent,'Distributor');
 });
+
+test('an empty album envelope is transparent only beside an image and a device note',()=>{
+ const photo=previous('','',2000,{state:'paused',media:1,kind:'image'});
+ const marker=previous('','',3000,{state:'unsupported'}),support=previous('Support');
+ const caption='Fecha 04/06/2026';
+ assert.equal(follow(caption,[photo,marker,support]),'Support');
+ assert.equal(follow('Offline',[photo,marker,support]),undefined);
+ assert.equal(follow(caption,[photo,marker,marker,support]),undefined);
+ assert.equal(follow(caption,[marker,photo,support]),undefined);
+ assert.equal(follow(caption,[photo,marker,previous('Purchase')]),undefined);
+ assert.equal(follow(caption,[photo,marker,support],asked('Do you want a quote?','sent',5000)),undefined);
+ assert.equal(follow(caption,[{...photo,kind:'media'},marker,support]),undefined);
+ for(const changed of [{received:clock-6000},{body:'help'},{intent:'Purchase'},{media:1},{state:'opted_out'}]){
+  assert.equal(follow(caption,[photo,{...marker,...changed},support]),undefined);
+ }
+});

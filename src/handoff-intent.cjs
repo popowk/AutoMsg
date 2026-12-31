@@ -34,9 +34,18 @@ function continuation(body,{prior,staff,received}){
  }
  // Read through a short burst of photos and diagnostic captions only.
  // Never take a category from the contact record, staff prose or a review label.
- let media=false;
+ let media=false,newer;
  for(const p of prior){
-  if(p.received>received||staff&&p.received<=staff.created||!['sent','paused','unmatched'].includes(p.state))break;
+  if(p.received>received||staff&&p.received<=staff.created)break;
+  // An image album can have an empty unsupported envelope just before the
+  // pictures. Only bridge that adjacent pair for an equipment caption.
+  if(p.state==='unsupported'&&!p.body&&!p.intent&&!p.media&&deviceNote.test(t)&&
+     newer?.kind==='image'&&newer.media&&newer.received>=p.received&&newer.received-p.received<=2000){
+   newer=null;
+   continue;
+  }
+  if(!['sent','paused','unmatched'].includes(p.state))break;
+  newer=p;
   if(p.kind==='handoff_context'){
    if(deviceNote.test(clean(p.body)))continue;
    break;
@@ -70,7 +79,8 @@ function handoffIntent(db,matcher,m,clock,resumedAt=0){
  const prior=statement(db,`SELECT received,state,intent,substr(body,1,601) body,attachment<>'' media,
    CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END kind
    FROM messages WHERE phone=? AND received>? AND received<=? AND (received<? OR rowid<?)
-   ORDER BY received DESC,rowid DESC LIMIT 8`).all(m.phone,start,m.received,m.received,m.seq);
+   ORDER BY received DESC,rowid DESC LIMIT ?`).all(m.phone,start,m.received,m.received,m.seq,
+    deviceNote.test(clean(m.body))?20:8);
  const staff=statement(db,`SELECT created,state,substr(body,1,201) body FROM outgoing
    WHERE phone=? AND created>? AND created<=? ORDER BY created DESC,rowid DESC LIMIT 1`).get(m.phone,start,m.received);
  const found=continuation(m.body,{prior,staff,received:m.received});

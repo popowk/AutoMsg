@@ -490,3 +490,26 @@ test('a missing legacy ad mode is recovered only after a delivered, unexpired an
  assert.equal(replay().rows[0].mode,'first');assert.deepEqual([calls.length,sent.length],before);
  assert.equal(db.prepare('SELECT mode FROM intent_reviews WHERE id=?').get(reply.id).mode,'first');
 });
+
+test('a burst of image albums retains the original support request across short diagnostic captions',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'image-context-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'test.sqlite'),{send,advance,calls,sent}=harness(t,{file}),db=new DatabaseSync(file);
+ t.after(()=>db.close());
+ const start=await send('I need technical support',phone,false);
+ const counts=[calls.length,sent.length];
+ const add=db.prepare('INSERT INTO messages(id,phone,name,body,received,state,attachment,decision_trace) VALUES(?,?,?,?,?,?,?,?)');
+ for(let i=0;i<3;i++){
+  const ts=start.received+(i+1)*20000;
+  add.run('marker'+i,phone,'','',ts,'unsupported','','{}');
+  for(let j=0;j<3;j++)add.run('photo'+i+j,phone,'','',ts+1000,'paused','{"type":"image"}','{"kind":"image"}');
+ }
+ advance(90000);
+ for(const body of ['Este es mi equipo','Fecha 02/07/2026','Jovisión']){
+  const row=await send(body,phone,false);
+  assert.equal(row.state,'paused');assert.equal(row.intent,'Support');
+  assert.equal(JSON.parse(row.decision_trace).context,'equipment');
+  advance(10000);
+ }
+ assert.deepEqual([calls.length,sent.length],counts);
+});
