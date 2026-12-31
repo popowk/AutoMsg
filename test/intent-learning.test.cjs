@@ -402,8 +402,8 @@ test('priority review is bounded before filtering, retains the full queue and pa
  t.after(()=>db.close());
  const msg=await h.send('First question');
  db.exec('BEGIN');
- const add=db.prepare("INSERT INTO messages(id,phone,name,body,received,state,decision_trace) VALUES(?,?,?, ?,?,'paused',?)");
- for(let i=0;i<501;i++)add('case'+i,phone,'','Screen question '+i,msg.received,'{"kind":"unmatched"}');
+ const add=db.prepare("INSERT INTO messages(id,phone,name,body,received,state,decision_trace) SELECT ?,phone,name,?,received,'paused',? FROM messages WHERE id=?");
+ for(let i=0;i<501;i++)add.run('case'+i,'Screen question '+i,'{"kind":"unmatched"}',msg.id);
  db.exec('COMMIT');
  const first=h.learning.list({view:'priority'}),second=h.learning.list({view:'priority',page:2});
  assert.equal(first.review.scanned,500);assert.equal(first.review.capped,true);assert.equal(first.review.total,500);
