@@ -29,7 +29,7 @@ function briefRole(message){
 function technologyTransfer(message){
  const t=clean(message);
  const designOnly=/(?:不是|不需要|不找)\s*(?:oem|odm|代工|贴牌)/u.test(t)&&
-  /(?:原理图|电路图|pcb\s*(?:文件|图纸))/.test(t)&&/(?:授权费|方案费|生产资料)/u.test(t);
+  /(?:原理图|电路图|pcb\s*(?:文件|图纸))/u.test(t)&&/(?:授权费|方案费|生产资料)/u.test(t);
  return t.length<=1500&&(designOnly||/(?:设计|平台|技术)授权|(?:技术|工艺)转移/u.test(t))&&
   /(?:平台|方案|图纸|技术资料|授权费|主板|电路图|原理图|专利|量产)/u.test(t)&&
   !/(?:委托|需要|想做|希望|同时|也要)\s*(?:贵司|你们)?\s*(?:oem|odm|贴牌|代工)|不需要(?:设计|技术|平台)授权|维修|报修|无法登录|密码/u.test(t);

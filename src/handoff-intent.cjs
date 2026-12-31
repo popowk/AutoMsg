@@ -68,6 +68,22 @@ function staffAnswer(body,t,previous,age){
  return null;
 }
 
+// A staff reply about availability may separate two product questions.
+// Require the customer's delivered OEM choice and the same concrete feature
+// on both sides of the reply. Never infer OEM from the staff reply alone.
+function sameManufacturingThread(t,prior,staff,received){
+ const [question,choice]=prior;
+ if(!choice||choice.state!=='sent'||choice.kind!=='selection'||choice.intent!=='OEM/ODM'||
+    question.state!=='paused'||question.intent||question.media||question.received<=choice.received||
+    choice.received<=received-720*minute||staff.created<=received-240*minute||
+    !origin(t)||!/\b(?:sell|supply|ship|available|availability)\b/u.test(clean(staff.body)))return false;
+ const earlier=clean(question.body);
+ if(earlier.length>600||faultReport(earlier)||/\b(?:repair|broken|instead|different|other|refund|dealer|distributor|price|order|support|problem)\b/u.test(t+' '+earlier))return false;
+ const spec=text=>/\b(?:camera|recorder|[dnx]vr) with (?:[\p{L}\p{N}()-]+ ){1,5}(?:recognition|detection|tracking|analytics|compression|recording|monitoring)\b/u.exec(text)?.[0];
+ const feature=spec(earlier);
+ return !!feature&&feature===spec(t);
+}
+
 function continuation(body,{prior,staff,received}){
  const t=clean(body);
  if(!t||t.length>600)return null;
@@ -77,7 +93,10 @@ function continuation(body,{prior,staff,received}){
  const previous=prior[0],lastStaff=staff&&(!previous||staff.created>=previous.received);
  if(lastStaff){
   if(!['sent','device_sent'].includes(staff.state)||staff.created>=received||staff.created<=received-1440*minute||staff.created===previous?.received)return null;
-  return staffAnswer(staff.body,t,previous,received-staff.created);
+  const direct=staffAnswer(staff.body,t,previous,received-staff.created);
+  if(direct)return direct;
+  if(sameManufacturingThread(t,prior,staff,received))return result('OEM/ODM','origin');
+  return null;
  }
  // Read through a short burst of photos and diagnostic captions only.
  // Never take a category from the contact record, staff prose or a review label.

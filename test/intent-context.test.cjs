@@ -554,3 +554,18 @@ test('negative product feedback alone is not a price enquiry',()=>{
  assert.equal(route(msg,{},prices),null);
  assert.equal(route(msg+' 请给我新款报价。',{},prices).match.intent,'Purchase');
 });
+
+test('a delayed origin question needs a delivered choice and the same equipment feature',()=>{
+ const maker=previous('OEM/ODM','3',600*60000,{kind:'selection'});
+ const item=previous('','Do you sell this camera with automatic vehicle tracking?',510*60000,{state:'paused'});
+ const reply=asked('This model is currently not available for export.','device_sent',150*60000);
+ const q='Does your company manufacture this camera with automatic vehicle tracking?';
+ assert.equal(follow(q,[item,maker],reply),'OEM/ODM');
+ for(const change of [{kind:'match'},{state:'failed'},{intent:'Purchase'},{received:clock-721*60000}]){
+  assert.equal(follow(q,[item,{...maker,...change}],reply),undefined);
+ }
+ assert.equal(follow(q.replace('vehicle','animal'),[item,maker],reply),undefined);
+ assert.equal(follow(q,[item,maker],{...reply,state:'uncertain'}),undefined);
+ assert.equal(follow(q,[item,maker],{...reply,created:clock-241*60000}),undefined);
+ assert.equal(follow(q,[item,maker],asked('Please choose a country')),undefined);
+});
