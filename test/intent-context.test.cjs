@@ -290,3 +290,13 @@ test('spaces before terminal punctuation preserve device evidence and menu restr
  assert.notEqual(turn('Please ship me two samples ?').intent,'Purchase');
  assert.equal(turn('Do you have 16CH AI box manuals ?').mediaId,'');
 });
+
+test('explicit local agency applications stay distinct from lookups, jobs and customer support',()=>{
+ for(const text of ['How do I become a local agent?', 'Can we apply as your regional agent?', 'I would like to become an authorized agent for Jovision.']){
+  assert.equal(turn(text).intent,'Distributor',text);
+  assert.equal(runConversation(matcher,['Hello',text],{clock,advertisement:true}).at(-1).intent,'Distributor',text);
+ }
+ for(const text of ['I am a local agent','Are you hiring a local agent?', 'I do not want to become your agent', 'How do I become a local agent for an insurance company?', 'Please connect me to your agent']){
+  assert.notEqual(turn(text).intent,'Distributor',text);
+ }
+});
