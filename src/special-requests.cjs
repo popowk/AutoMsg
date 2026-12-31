@@ -119,6 +119,9 @@ function localDealerRequest(raw,lang='en'){
  // A named importer address is a lookup for an existing partner, not an application.
  const importer=String(raw).normalize('NFKC').trim().match(/^where\s+(?:is|are)\s+(?:(?:your|the)\s+)?(?:importer|distributor|dealer)(?:['’]s)?\s+(?:(?:location|address|located)\s+)?(?:in|near)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?！!.\s]*$/iu);
  if(importer){const place=importer[1].trim().replace(/[.!,]+$/u,'').trim();if(place)return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.en,lang:'en',place};}
+ if(/^(?:(?:where (?:are|can i find)|do you have) (?:your |any )?local (?:agents|dealers|distributors|resellers)|(?:your )?local (?:agents?|dealers?|distributors?|resellers?)[ ,:.-]+where(?: (?:are they|can i find them))?)$/u.test(t)){
+  return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy[lang]||dealerCopy.en,lang,place:''};
+ }
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country)|(?:do you|does (?:jovision|your company)) have (?:a |an |any |your )?(?:local )?(?:dealers?|distributors?|agents?|resellers?)|(?:i|we) (?:need|want|am looking for|are looking for) (?:a |an |your |local )?(?:dealer|distributor|agent|reseller)|(?:buy|purchase|order) from (?:your|a|the) (?:local )?(?:dealer|distributor|agent|reseller))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|有无|怎么找|想找|需要|寻找)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)|(?:有|有没有)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|位于)[\p{L}\p{M}]{2,25}(?:有|是否有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?/u],
@@ -241,7 +244,17 @@ function technicalParameterRequest(raw,t,preferred){
 }
 function specialRequest(message,lang='en'){
  const raw=String(message??'').normalize('NFKC').trim(),t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
- if(!t||t.length>500||/[\r\n]/.test(t)||t.includes('@'))return null;
+ if(!t||t.length>500||t.includes('@'))return null;
+ // Product information only. Do not invent a release number or a hardware limit.
+ const info=t.replace(/\s+/gu,' ');
+ const appVersion=/\b(?:(?:jovision|cloudsee|your) (?:mobile |desktop )?(?:app|application|software)|mobile app)\b/u.test(info)&&
+  /\b(?:current|latest|newest|which|what) (?:app |software )?version\b/u.test(info);
+ const memoryLimit=/\b(?:ram|memory)\b/u.test(info)&&/\b(?:max(?:imum)?|limit|capacity)\b/u.test(info)&&/\b(?:per|each) (?:ram |memory )?slot\b/u.test(info);
+ if((appVersion||memoryLimit)&&/\b(?:is|which|what|how|please|pls|can|could|tell|confirm|check|let me know)\b/u.test(info)&&
+    !/\b(?:not|can['’]t|cannot|unable|failed|stuck|problems?|issues?|errors?|crash(?:es|ing)?|broken|password|support|repair|buy|order|prices?|quote|quotation|cost|oem|odm|dealer|distributor|catalog(?:ue)?|license|log ?in|won['’]t|doesn['’]t|missing|stopped|working)\b/u.test(info)){
+  return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang:'en',reply:followup.en,handoff:true,manualOnly:true};
+ }
+ if(/[\r\n]/.test(t))return null;
  // A single request for both verified contact channels must not be
  // mistaken for a product answer in an active purchase flow.
  const channels=/^(?:(?:(?:what (?:is|are)|what's|can you|could you|please|may i|can i|could i) )?(?:(?:send|share|provide|give|get|have) (?:me )?)?(?:your |the |company |official )?(?:e-?mail(?: address| id)?\s*(?:and|&|,)\s*(?:your |official |company )?(?:website|web site)(?: (?:address|link))?|(?:website|web site)(?: (?:address|link))?\s*(?:and|&|,)\s*(?:your |company )?e-?mail(?: address| id)?)(?: please| pls)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方)?(?:邮箱(?:地址)?(?:和|及|、|与)官网(?:地址)?|官网(?:地址)?(?:和|及|、|与)邮箱(?:地址)?))$/iu;

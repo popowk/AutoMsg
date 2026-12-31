@@ -31,8 +31,21 @@ const join=" FROM messages m JOIN contacts c ON c.phone=m.phone LEFT JOIN intent
 const confirmed="EXISTS(SELECT 1 FROM outgoing o WHERE o.phone=m.phone AND o.state IN ('sent','device_sent','device_history') AND o.created>=m.received)";
 const aiMiss="EXISTS(SELECT 1 FROM task_log t WHERE t.event_id=m.id AND t.stage='intent' AND t.state='unresolved')";
 const reviewable="m.body<>'' AND m.quiet_ack=0 AND m.state NOT IN ('pending','sending','opted_out','opted_in','opted_out_hold','call_received','peer_away_reply')";
+// Keep unclassified replies visible even when a paused conversation stores
+// "paused" in state or a maintenance run has already pruned its task logs.
+const lowConfidence=['low_score','close_scores','disagreement'];
+function reviewReason(m){
+ if(m.status==='pending')return 'suggested';
+ if(m.optedOut||m.status||!useful(m.body))return '';
+ if(m.manual&&m.suggestion&&labelOf(m.original)&&m.suggestion!==labelOf(m.original))return 'manual';
+ if(['intent_confirmation','conflict'].includes(m.kind))return 'conflict';
+ if(lowConfidence.includes(m.diagnostic?.reason))return 'uncertain';
+ if(['ad_handoff','menu_handoff'].includes(m.kind))return 'handoff';
+ if(m.kind==='unmatched'||m.state==='unmatched')return m.state==='paused'?'paused':'unmatched';
+ return '';
+}
 const filters={
- queue:"r.status='pending' OR (r.id IS NULL AND (c.intent_manual=1 OR (c.intent='' AND "+confirmed+") OR m.state='unmatched' OR "+aiMiss+" OR CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.kind') IN ('intent_confirmation','conflict','menu_handoff','ad_handoff') END))",
+ queue:"r.status='pending' OR (r.id IS NULL AND (c.intent_manual=1 OR (c.intent='' AND "+confirmed+") OR m.state='unmatched' OR "+aiMiss+" OR CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.kind') IN ('intent_confirmation','conflict','menu_handoff','ad_handoff','unmatched') OR json_extract(m.decision_trace,'$.diagnostic.reason') IN ('low_score','close_scores','disagreement') END))",
  manual:'c.intent_manual=1',uncategorized:"c.intent='' AND "+confirmed,miss:"m.state='unmatched' OR "+aiMiss,all:'1',
  pending:"r.status='pending'",labeled:"r.status='labeled'",library:"r.status IN ('active','disabled','labeled','validation')",active:"r.status='active'",validation:"r.status='validation'"
 };
@@ -51,7 +64,8 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  function present(m){
   const trace=parse(m.decision_trace),kind=trace.kind||'';
-  const mode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff|project|choice|sales)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
+  const storedMode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff|project|choice|sales)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
+  const mode=['menu','ad'].includes(storedMode)?storedMode:'first';
   const body=mask(m.body,m.name);
   return {id:m.id,phone:m.phone,received:m.received,body,text:m.text||body,mode,language:m.language||trace.language||language(body,m.lang)||'',
    original:trace.recognizedIntent||m.intent||trace.intent||'',category:m.category,manual:!!m.intent_manual,kind,state:m.state,diagnostic:trace.diagnostic||null,
@@ -62,17 +76,53 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
   item.context=statement(db,"SELECT body FROM messages WHERE phone=? AND received>=? AND received<? AND body<>'' ORDER BY received DESC,rowid DESC LIMIT 2").all(phone,m.received-1800000,m.received).reverse().map(r=>mask(r.body,m.name).slice(0,300));
   return item;
  }
+ // Bound work per request. Read the newest messages before filtering to
+ // avoid scanning the entire chat archive or issuing per-message lookups.
+ function priorityRows(lang,keyword){
+  const clock=now(),limit=500,days=7;
+  const rows=statement(db,'SELECT '+columns+join+'WHERE m.received BETWEEN ? AND ? AND '+reviewable+
+   ' ORDER BY m.received DESC,m.rowid DESC LIMIT ?').all(clock-days*86400000,clock,limit+1);
+  const rank=['suggested','manual','conflict','uncertain','handoff','unmatched','paused'];
+  const reviewed=new Set(),groups=new Map(),key=m=>JSON.stringify([m.phone,m.mode,plain(m.body)]);
+  const recent=rows.slice(0,limit).map(present);
+  for(const m of recent)if(m.status&&m.status!=='pending')reviewed.add(key(m));
+  const search=keyword.toLowerCase();
+  let repeats=0;
+  for(const m of recent){
+   if(lang&&m.language!==lang||search&&![m.body,m.text].some(t=>t.toLowerCase().includes(search)))continue;
+   const reason=reviewReason(m);
+   if(!reason)continue;
+   // Keep operator suggestions distinct. A different customer, menu or
+   // locked classification can change the meaning of the same wording.
+   const id=m.status==='pending'?m.id:key(m);
+   if(!m.status&&reviewed.has(id)){repeats++;continue;}
+   const prior=groups.get(id);
+   if(prior)repeats++;
+   const count=(prior?.repeatCount||0)+1;
+   if(prior&&rank.indexOf(prior.reviewReason)<=rank.indexOf(reason))prior.repeatCount=count;
+   else groups.set(id,{...m,reviewReason:reason,repeatCount:count});
+  }
+  const items=[...groups.values()].sort((a,b)=>rank.indexOf(a.reviewReason)-rank.indexOf(b.reviewReason)||b.repeatCount-a.repeatCount||b.received-a.received);
+  return {items,review:{days,limit,scanned:recent.length,capped:rows.length>limit,total:items.length,repeats,customers:new Set(items.map(m=>m.phone)).size}};
+ }
  function list({view='queue',page=1,lang='',keyword=''}={}){
   page=Number(page);
-  if(!Number.isSafeInteger(page)||page<1||page>100000||!Object.hasOwn(filters,view)||typeof lang!=='string'||lang.length>16||typeof keyword!=='string'||keyword.length>100)throw Error('筛选条件无效');
-  const cond=' WHERE '+reviewable+' AND ('+filters[view]+')'+(lang?" AND COALESCE(r.language,CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.language') END,c.language)=?":'')+(keyword?' AND (instr(lower(m.body),lower(?))>0 OR instr(lower(r.text),lower(?))>0)':'');
-  const args=[...(lang?[lang]:[]),...(keyword?[keyword,keyword]:[])];
-  const order=view==='queue'?"(r.status IS 'pending') DESC,c.intent_manual DESC,":['library','active','validation','labeled'].includes(view)?'r.updated DESC,':'';
-  const rows=statement(db,'SELECT '+columns+join+cond+' ORDER BY '+order+'m.received DESC,m.rowid DESC LIMIT 13 OFFSET ?').all(...args,(page-1)*12);
+  if(!Number.isSafeInteger(page)||page<1||page>100000||(view!=='priority'&&!Object.hasOwn(filters,view))||typeof lang!=='string'||lang.length>16||typeof keyword!=='string'||keyword.length>100)throw Error('筛选条件无效');
+  let rows,review;
+  if(view==='priority'){
+   const check=priorityRows(lang,keyword);
+   review=check.review;
+   rows=check.items.slice((page-1)*12,page*12+1);
+  }else{
+   const cond=' WHERE '+reviewable+' AND ('+filters[view]+')'+(lang?" AND COALESCE(r.language,CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.language') END,c.language)=?":'')+(keyword?' AND (instr(lower(m.body),lower(?))>0 OR instr(lower(r.text),lower(?))>0)':'');
+   const args=[...(lang?[lang]:[]),...(keyword?[keyword,keyword]:[])];
+   const order=view==='queue'?"(r.status IS 'pending') DESC,c.intent_manual DESC,":['library','active','validation','labeled'].includes(view)?'r.updated DESC,':'';
+   rows=statement(db,'SELECT '+columns+join+cond+' ORDER BY '+order+'m.received DESC,m.rowid DESC LIMIT 13 OFFSET ?').all(...args,(page-1)*12);
+  }
   const counts=statement(db,"SELECT count(*) total,sum(status='active') active,sum(status='validation') checks,sum(status='pending') pending FROM intent_reviews").get();
   const summary=statement(db,"SELECT count(*) total,sum(state='matched') matched,sum(state='unresolved') unresolved FROM task_log WHERE stage='intent' AND state IN ('matched','unresolved')").get();
   const signals=statement(db,"SELECT t.time,t.state,t.duration_ms,t.detail,CASE WHEN json_valid(m.decision_trace) THEN json_extract(m.decision_trace,'$.diagnostic') END AS signal FROM task_log t LEFT JOIN messages m ON m.id=t.event_id WHERE t.stage='intent' AND t.state IN ('matched','unresolved') ORDER BY t.id DESC LIMIT 100").all().map(({signal,...r})=>({...r,diagnostic:parse(signal)}));
-  return {items:rows.slice(0,12).map(present),more:rows.length>12,page,counts,summary,signals,thresholds:[MIN_SCORE,MIN_MARGIN,LEARNED_MIN]};
+  return {items:review?rows.slice(0,12):rows.slice(0,12).map(present),...(review?{review}:{}),more:rows.length>12,page,counts,summary,signals,thresholds:[MIN_SCORE,MIN_MARGIN,LEARNED_MIN]};
  }
  function proposed(m,entry,operator){
   if(entry.revision!==(m.revision||''))throw Error('标注已变更，请刷新后再试');

@@ -45,3 +45,17 @@ test('operators submit only the assigned incoming ID and label for review',async
  assert.equal(calls[0].name,'intent-propose');assert.deepEqual(calls[0].data,{id:item.id,phone:item.phone,label:'purchase'});
  calls[0].resolve({saved:1});await request;assert.equal(calls.length,1);
 });
+
+test('priority review shows the filter, scope and reason, and retains explicit label consent',async()=>{
+ const {$,ui,calls}=harness();
+ const req=ui.open('queue');
+ assert.equal(calls[0].query.view,'priority');
+ calls[0].resolve({...page,items:[{...item,reviewReason:'uncertain',repeatCount:3}],review:{days:7,total:1,customers:1,scanned:50,repeats:2,capped:false}});
+ await req;
+ assert.match($('learn-status').textContent,/50 条.*1 条.*1 位.*2 条/);
+ const line=$('learn-results').children[0],tags=line.children[1].children[0].children;
+ assert.ok(tags.some(t=>t.textContent==='模型未判定'));assert.ok(tags.some(t=>t.textContent.includes('重复 3 次')));
+ const check=line.children[0];check.checked=true;check.onchange();$('learn-selected').onclick();
+ assert.equal($('learn-mode').value,'labeled');assert.equal($('learn-consent').checked,false);
+ assert.equal(calls.length,1);
+});

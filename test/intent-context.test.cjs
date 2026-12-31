@@ -188,3 +188,80 @@ test('an expired ad cannot swallow a returning captionless image',()=>{
  const r=routeImage(matcher,'',{...opts,first:false,state,clock:state.expires});
  assert.equal(r.plan.menu,true);assert.ok(!r.plan.state.adChoice);assert.match(r.plan.reply,/image|photo/i);
 });
+
+test('equipment supply briefs and price sheets survive secondary support and dealer words',()=>{
+ const commercial=rules.map((r,i)=>({...r,keywords:[...r.keywords,...[['price','quote'],['wholesale'],[],[]][i]]}));
+ const project='We need the supply of video surveillance equipment for a school project. Please prepare a quotation with unit prices. Can you support us with this project?';
+ const prices='Please send the price catalogue with wholesale and dealer prices for the new cameras.';
+ const play=(messages,rs=commercial)=>runConversation(compileRules(rs),messages,{clock,preferSemantic:true}).at(-1);
+ for(const [text,kind] of [[project,'project'],[prices,'price_catalogue']]){
+  for(const input of [[text],['Hello',text]]){
+   const r=play(input);
+   assert.equal(r.intent,'Purchase');assert.equal(r.reason.kind,kind);assert.equal(r.mediaId,'catalog-pdf');
+  }
+  assert.notEqual(play([text],[{...commercial[0],exclusions:['please']},...commercial.slice(1)]).reason?.kind,kind);
+  assert.notEqual(play([text],[...commercial,{id:'custom',mode:'exact',keywords:[text],priority:100,intent:'Special',reply:'Custom'}]).reason?.kind,kind);
+ }
+ assert.equal(play(['I want to become an authorized dealer. '+prices]).intent,'Distributor');
+ for(const extra of [' I forgot my password.', ' Our existing camera is broken.', ' We need technical support.']){
+  assert.notEqual(play([project+extra]).intent,'Purchase');
+ }
+ for(const extra of [' We are looking for a dealership.', ' What are your distributor terms?', ' I need a repair.']){
+  assert.notEqual(play([prices+extra]).reason?.kind,'price_catalogue');
+ }
+});
+test('a counted product sample is a purchase only in the active sales menu',()=>{
+ const ad=(input,m=matcher)=>runConversation(m,['Hello',input],{clock,advertisement:true}).at(-1);
+ for(const text of ['Would you please send me three samples?', 'Can you plz ship us 2 camera samples?','Kindly provide us one sample']){
+  assert.equal(ad(text).intent,'Purchase');assert.equal(ad(text).reason.kind,'ad_sales');
+  assert.notEqual(turn(text).intent,'Purchase');
+ }
+ for(const text of ['I only need a video sample','Will you please send two samples of video?','Two samples','Do not send us 2 samples','Can you send me two sample reports?', 'Will you send us two samples of water?']){
+  assert.equal(ad(text).mediaId,'',text);
+ }
+ const excluded=compileRules([{...rules[0],exclusions:['samples']},...rules.slice(1)]);
+ assert.equal(ad('Could you send us two samples?',excluded).mediaId,'');
+});
+test('unbind requests and split password spelling require device evidence',()=>{
+ for(const text of ['Please help us unbound our camera','I need to unbound my device','DVR pass word reset plz']){
+  assert.equal(turn(text).intent,'Support',text);
+  assert.equal(turn('Hi',text).mediaId,'');
+ }
+ for(const text of ['I have unbound my camera', 'I want to unbound my bank card','Does this device support unbinding?', 'The unit is now unbound']){
+  assert.equal(faultReport(text),false,text);
+ }
+});
+test('local agents, app versions and RAM limits get human review without a price list',()=>{
+ for(const message of ['Where can I find your local agents?', 'Local dealers, where?', 'Local agents where?']){
+  assert.equal(turn(message).intent,'Local distributor inquiry');
+  assert.equal(turn(message).mediaId,'');
+ }
+ for(const text of ['Has your mobile app been updated? Please tell me the current version.','Which version is the latest for the CloudSEE app?', 'Can you confirm the maximum RAM capacity per slot?']){
+  const t=turn(text);assert.equal(t.intent,'Technical parameter inquiry',text);
+  assert.equal(t.mediaId,'');assert.equal(t.state,'handoff');
+  assert.equal(routeImage(matcher,text,opts).rule.intent,'Technical parameter inquiry');
+ }
+ for(const text of ['The latest version of your app is not working', 'What is the latest version of the banking software?', 'Please quote 100 memory modules.','I want to become your local dealer']){
+  assert.notEqual(turn(text).reason?.kind,'technical_parameters',text);
+ }
+ assert.equal(turn('I want to become your local dealer').intent,'Distributor');
+});
+test('new sourcing phrases keep clear manufacturing requests separate from equipment purchases',()=>{
+ for(const text of ['We need a manufacturing partner to develop a new CCTV camera line.', 'Looking for a production partner to help launch a security camera series']){
+  assert.equal(turn(text).intent,'OEM/ODM',text);
+ }
+ for(const text of ['We are looking for suppliers of network cameras', 'Do you have an 8CH AI box?', 'Have you got 16-channel AI boxes in stock?']){
+  assert.equal(turn('Hi',text).intent,'Purchase',text);
+ }
+ for(const text of ['We already have a manufacturing partner', 'We are seeking a new job with a manufacturing partner', 'Can an AI box support 16 channels?', 'Do you have 16-channel sample footage?', 'Looking for suppliers of camera accessories']){
+  assert.notEqual(turn(text).reason?.kind,'buying_request',text);
+  assert.notEqual(turn(text).intent,'OEM/ODM',text);
+ }
+});
+test('combined Spanish greetings do not spend a semantic lookup or hide a concrete request',()=>{
+ const {isGreeting}=require('../src/intent-menu.cjs');
+ for(const s of ['Hola buenos dias', 'Hola, buenas tardes!', 'Hola buen día']){
+  assert.equal(isGreeting(s),true);assert.equal(semanticMode(matcher,s,clock,{kind:'directory'},true),'');
+ }
+ assert.equal(isGreeting('Hola buenas tardes, necesito ayuda con mi cámara'),false);
+});

@@ -66,14 +66,19 @@ function publicScores(query,reference){
 // with a public example, but it cannot lower the required lead over a rival.
 function assess(query,base,samples=[]){
  const scores=new Map(Object.entries(base).map(([intent,score])=>[intent,{intent,score,source:'public'}]));
+ const rivalScores=new Map();
  for(const {label,embedding} of samples){
   const score=cosine(query,embedding);
   // Even a near miss can be evidence against a competing class. Do not
   // demote an otherwise valid public match of the same class.
+  rivalScores.set(label,Math.max(rivalScores.get(label)??-1,score));
   const current=scores.get(label);
   if(score>(current?.score??-1)&&(score>=LEARNED_MIN||!current||current.score<MIN_SCORE))scores.set(label,{intent:label,score,source:'sample'});
  }
- const [best,second]=[...scores.values()].sort((a,b)=>b.score-a.score);
+ const [best,...others]=[...scores.values()].sort((a,b)=>b.score-a.score);
+ // A sub-threshold sample cannot promote its class, but it can make
+ // another class too close to call even if its public score was eligible.
+ const [second]=others.map(r=>({...r,score:Math.max(r.score,rivalScores.get(r.intent)??-1)})).sort((a,b)=>b.score-a.score);
  const margin=best.score-second.score;
  const reason=best.score<(best.source==='sample'?LEARNED_MIN:MIN_SCORE)?'low_score':margin<MIN_MARGIN?'close_scores':'matched';
  const diagnostic={reason,source:best.source,first:best.intent,score:round(best.score),second:second.intent,runner:round(second.score),margin:round(margin)};
