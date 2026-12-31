@@ -43,6 +43,9 @@ function mentionsEquipment(message){
 function faultReport(message,equipment=false){
  const t=clean(message);
  if(!t||t.length>700)return false;
+ // Unbound is often used as a verb. A device already unbound is not a request.
+ if(/^(?:(?:hi|hello)[, ]+)?(?:(?:i|we) (?:want|need|would like) to |(?:please|pls|plz|kindly) (?:help (?:me|us) (?:to )?)?|how (?:do|can) (?:i|we) |(?:can|could) you (?:please )?)(?:unbind|unbound|unlink) (?:my|our|this|the) (?:jovision )?(?:devices?|cameras?|[dnx]vr|recorder)(?: from (?:my|the|an?) (?:old |previous )?account)?(?: please)?[.!?]*$/u.test(t))return true;
+ if(/^(?:my |our |the )?(?:[dnx]vr|camera|recorder) pass word (?:reset|resetting|recovery|forgot(?:ten)?)(?: pl[sz]| please)?[.!?]*$/u.test(t))return true;
  // A short report of a failed login is actionable even without a model
  // number. A question about a feature or an unrelated account is not.
  if(/^(?:(?:i|we) )?(?:still )?(?:cannot|can't|can not|unable to) (?:log ?in|sign ?in)(?: (?:to|into|on|in) (?:(?:my|our|the|your) )?(?:account|app|cloudsee|jovision|device|[dnx]vr|camera))?(?: (?:anymore|again|now))?[.!]*$/u.test(t))return true;
@@ -68,10 +71,38 @@ function faultReport(message,equipment=false){
  const error=/\b(?:getting|showing|displays?|says?|shows?|has|have) (?:an? |the |this )?(?:error|fault|problem)\b|\b(?:device|recorder|camera|[ndx]vr) (?:is )?(?:malfunctioning|stuck|unreachable)\b/u;
  return failure.test(t)||localFailure.test(t)||((owned.test(t)||equipment)&&error.test(t));
 }
+// Short, explicit actions matter more than a mention of a product or partner.
+// These narrow forms never override exclusions, forms, or a custom route.
+function directSampleOrder(message){
+ const t=clean(message);
+ return /^(?:(?:hi|hello)[, ]+)?(?:(?:will|would|can|could) you (?:please |pl[sz] |kindly )?|(?:please|pl[sz]|kindly) )(?:send|provide|ship) (?:me|us) (?:one|two|three|four|five|[1-9]|10) (?:(?:camera|product) )?samples?(?: please)?[.?!]*$/u.test(t);
+}
+function commercialBrief(message){
+ const t=clean(message);
+ if(!t||t.length>2400||negative.test(t)||/\b(?:not(?! required\b)|no|without|decline|rejected|cancel(?:led)?|job|vacancy|hiring|broken|repairs?|servicing|claims?|faults?|errors?|failed|offline|can(?:not|'t)|issues?|problems?|password|not working|stopped|trouble|technical (?:support|assistance)|after.sales|refund|un(?:bind|link)|oem|odm|private label|dealership|distributorship|become|apply|partnership)\b/u.test(t))return '';
+ if(/\b(?:we|i|our (?:company|team)) (?:require|request|need|are looking for|seek) (?:the )?supply of (?:[\w-]+ ){0,4}(?:cctv equipment|surveillance (?:equipment|systems?)|cameras?|nvrs?)\b/u.test(t)&&
+    /\b(?:project|tender)\b/u.test(t)&&/\b(?:quotation|quote|rfq)\b/u.test(t)&&
+    /\b(?:unit prices?|equipment list|bill of quantities)\b/u.test(t))return 'project';
+ // Wholesale/dealer prices describe the requested price sheet. An actual
+ // application, program question or another business is handled separately.
+ if(/\b(?:share|send|give|provide|request|do you have|need|want)\b/u.test(t)&&
+    /\b(?:price catalog(?:ue)?|catalog(?:ue)? (?:with|including) (?:[\w-]+ ){0,2}prices?)\b/u.test(t)&&
+    /\b(?:dealers?|distributors?|wholesale) (?:prices?|pricing)\b/u.test(t)&&
+    !/\b(?:terms|policy|program|requirements?|rights|application|registration|join|sign up|fees?|exclusive|certified|authorized|authorised|local|nearby|contact|find|locate)\b/u.test(t))return 'price_catalogue';
+ return '';
+}
+function manufacturingPartner(message){
+ const t=clean(message);
+ return t.length<=400&&!negative.test(t)&&!/\b(?:not|no|already|job|employee|hiring|maintenance|repair|issue|problem|looking for work)\b/u.test(t)&&
+  /\b(?:looking for|seeking|need) (?:an? |your )?(?:reliable |experienced )?(?:manufacturing|production) partner\b/u.test(t)&&
+  /\b(?:launch|produce|manufacture|develop|build|design) (?:[\w-]+ ){0,5}(?:security cameras?|cctv cameras?|camera (?:line|range|series)|video recorders?)\b/u.test(t);
+}
 function buyingRequest(message){
  const t=clean(message);
  if(!t||t.length>300||negative.test(t)||/\b(?:help|repairs?|repaired|fixed|fix|support|problems?|issues?|already|installed|password|broken|warranty|replacement|service|used|jobs?|if|malfunction)\b/u.test(t))return false;
  if(/\b(?:bags?|cases?|cables?|adapters?|mounts?|chargers?|parts?|lenses|manuals?|installation|firmware|technicians?|software|apps?|accounts?|tutorials?|training|courses?|installers?|not|can't|cannot|failed|doesn't|trouble)\b/u.test(t))return false;
+ if(/\b(?:looking for|seeking|need) (?:a |an |reliable |new ){0,2}suppliers? (?:of|for) (?:(?:ai|network|ip|outdoor|indoor|surveillance|security|cctv|poe|wireless|solar|4g) ){0,5}(?:cameras?|nvrs?|dvrs?)\b(?=[.?!]*$| (?:in|for|from) )/u.test(t)&&!/\b(?:become|apply|spares?|accessories|supply us with leads|list|job|recruit)\b/u.test(t))return true;
+ if(/^(?:do you have|do you sell|have you got) (?:(?:an?|any|the) )?(?:4|8|16|24|32|64|128|256)[ -]?(?:ch|channels?) ai box(?:es)?(?: in stock| available)?[.?!]*$/u.test(t))return true;
  // Trial units require a sourcing request and a purpose. A lone mention
  // of testing or samples (e.g. sample footage) is insufficient.
  const sample=/\b(?:how many (?:product |camera )?samples? (?:can|could|may) (?:i|we) (?:get|take|order|request|obtain|receive)|(?:(?:can|could|may) (?:we|i) (?:get|have|order|obtain|receive)|(?:can|could) you (?:send|provide)(?: me| us)?|(?:i|we) (?:need|would like to order)) (?:(?:a|some|one|two|three|a few|[1-9]\d?) )?(?:product |camera )?samples?) (?:for (?:a |an )?(?:test(?:ing)?|trial|evaluation)|to (?:test|evaluate|try))\b/u;
@@ -86,4 +117,4 @@ function buyingRequest(message){
  const action=/\b(?:looking (?:for|to source)|interested in (?:buying|purchasing)|would like to order|want to (?:order|get)|need(?: to source)?|where (?:can|do) (?:i|we) (?:get|order)|can (?:i|we) get|do you sell|are you selling) (?:(?:an?|the|some|this|that|your|new|more|[1-9]\d{0,4}|[1-9]\d?mp|security|surveillance|outdoor|indoor|solar|4g|wi-?fi|ip|poe|wireless|ptz|dome|bullet|analog|cctv|jovision) ){0,6}(?:ipcs?|cameras?|[ndx]vrs?|cctv systems?)\b(?=$|[.!?,]| (?:for|with|that|which|to|please|in|from)\b)/u;
  return action.test(t)||/(?:ক্যামেরা|ডিভিআর|এনভিআর).{0,28}(?:কিনতে চাই|দাম কত|নিতে চাই)|(?:想买|哪里可以买|哪里有卖).{0,18}(?:摄像头|摄像机|录像机)/u.test(t);
 }
-module.exports={onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing};
+module.exports={onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing,commercialBrief,directSampleOrder,manufacturingPartner};

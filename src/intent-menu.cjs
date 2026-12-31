@@ -5,7 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
-const {onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest}=require('./intent-evidence.cjs');
+const {onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -95,7 +95,7 @@ function adPrefillReplyLanguage(message,{first,ad,previousLanguage,region}={}){
  return /\b(?:looking for|wanted|become (?:a|our)|buy (?:our|from)|shop (?:now|our)|request a quote|wholesale prices)\b/iu.test(headline)?'en':'';
 }
 function isGreeting(message){
- return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|buenos días|buenas tardes|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
+ return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
  return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
@@ -451,6 +451,22 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
  const capabilityOnly=decision0.match?.intent==='Support'&&matcher.find(decision0.match.id)?.receptionMode==='quick'&&
   decision0.evidence?.length&&decision0.evidence.every(e=>e.kind==='alias'&&/^(?:remote viewing|mobile view)$/iu.test(e.matched));
+ // Resolve only specific overlaps between the standard quick routes.
+ // A request for help on a tender is different from a device fault.
+ if(!role&&!change&&!adContext&&(!valid||waiting)){
+  const brief=commercialBrief(message);
+  if(brief&&!faultReport(message)){
+   const sale=matcher.quickFor?.('purchase',message,clock);
+   const competing=brief==='project'?'Support':'Distributor';
+   const hits=decision0.match?[decision0.match]:decision0.candidates;
+   const standard=hits.every(hit=>{
+    const r=matcher.find(hit.id);
+    return r?.mode==='contains'&&r.receptionMode==='quick'&&(r.id===sale?.id||r.intent===competing||isCatalogueRule(r));
+   });
+   if(standard&&eligible(sale,clock)&&(!waiting||state.menu.some(e=>e.id===sale.id&&e.label===label(sale,state.lang)))&&
+      (brief==='project'||catalogueRequest(message)))return choose(sale,{kind:brief},prefillInput||message);
+  }
+ }
  if(!role&&(!decision0.match||capabilityOnly)&&!decision0.candidates.length&&!change&&(!valid||waiting)){
   const available=rule=>eligible(rule,clock)&&(!waiting||state.menu.some(item=>item.id===rule.id&&item.label===label(rule,state.lang)));
   const equipment=waiting&&state.equipmentUntil>clock;
@@ -460,6 +476,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    if(adContext&&support)return reviewHandoff('ad_fault');
   }else if(!decision0.match&&asksForPerson(message)&&matcher.menu(clock).some(r=>r.handoff)){
    return reviewHandoff('human_request');
+  }else if(!decision0.match&&!adContext&&manufacturingPartner(message)){
+   const oem=matcher.quickFor?.('oem',message,clock);
+   if(available(oem))return choose(oem,{kind:'explicit_request',role:'oem'},message);
   }else if(!adContext&&!catalogueRequest(message)&&buyingRequest(message)){
    const sales=matcher.semanticFor?.('purchase',message,clock);
    if(available(sales)&&(!capabilityOnly||sales.receptionMode==='quick'))return choose(sales,{kind:'buying_request'},message);
@@ -514,6 +533,12 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
   }
   if(valid&&state.adChoice){
+   // A concrete shipment request in the sales menu can omit the trial purpose.
+   // Never treat a sample file, vague interest or a bare quantity as a purchase.
+   if(!decision.candidates.length&&directSampleOrder(message)){
+    const order=matcher.semanticFor?.('purchase',message,clock);
+    if(eligible(order,clock)&&sales[0]?.id===order.id&&state.menu[0]?.id===order.id)return choose(order,{kind:'ad_sales'},message);
+   }
    // For a misspelled one-word answer, resolve only an eligible option
    // from the menu that was actually sent. Keep the original for exclusions.
    if(!decision.candidates.length&&distributorTypo(input.replace(/[.!?]+$/u,''))){

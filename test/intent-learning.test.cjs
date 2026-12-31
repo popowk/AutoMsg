@@ -334,3 +334,81 @@ test('ad cross-check counts the actual menu and does not turn an out-of-menu res
  assert.deepEqual(report.coverage,{first:0,menu:0,ad:1});
  assert.equal(report.rows[0].after,'dealer');assert.equal(h.calls.length,n);
 });
+
+test('a near miss on a second eligible intent cannot inflate the winning margin',()=>{
+ const q=vector(unit(0)),v=unit(0);v[0]=.83;v[1]=Math.sqrt(1-v[0]**2);
+ const rival={label:'support',embedding:vector(v)};
+ const close=assess(q,{purchase:.9,support:.78,technical:.79},[rival]);
+ assert.equal(close.result,null);assert.equal(close.diagnostic.reason,'close_scores');
+ assert.equal(close.diagnostic.second,'support');assert.equal(close.diagnostic.margin,.07);
+ assert.equal(assess(q,{support:.78,purchase:.21},[rival]).result.intent,'support');
+ assert.equal(assess(q,{support:.74,purchase:.21},[rival]).result,null);
+});
+test('priority review keeps actionable misses after log cleanup, deduplicates within a customer and leaves decisions untouched',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'review-queue-'));
+ t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const file=path.join(tmp,'test.sqlite'),h=harness(t,{file}),db=new DatabaseSync(file);
+ t.after(()=>db.close());
+ const trace=db.prepare('UPDATE messages SET state=?,intent=?,decision_trace=? WHERE id=?');
+ const add=async(body,who,kind,options={})=>{
+  const msg=await h.send(body,who);
+  trace.run(options.state||'sent',options.intent||'',JSON.stringify({kind,language:'en',...options.trace}),msg.id);
+  return msg;
+ };
+ const old=await add('Older incomplete request',other,'conflict');
+ h.advance(8*86400000);
+ const a=await add('Please find this equipment Private Customer',phone,'conflict');
+ const b=await add('Please find this equipment Private Customer',phone,'conflict',{state:'paused'});
+ const different=await add(a.body,other,'conflict');
+ const menu=await add(a.body,phone,'menu_handoff',{trace:{menuMode:'menu'}});
+ const miss=await add('The mobile screen is blank',phone,'unmatched',{state:'paused'});
+ const low=await add('Can I ask about fitting this?',other,'directory',{trace:{diagnostic:{reason:'low_score',mode:'unmatched'}}});
+ const locked=await add('The picture is distorted',phone,'match',{intent:'Purchase'});
+ const suggestion=await add('A new proposal',other,'match');
+ await h.learning.save([h.record(suggestion)],{operator:true});
+ h.s.classifyCustomer(phone,'Support',true);
+ for(const value of ['Hello','ok','1','Hola buenos días','+441234567890'])await add(value,phone,'conflict');
+ const off=await add('Device firmware question','188800000','conflict');
+ db.prepare('UPDATE contacts SET opted_out=1 WHERE phone=?').run(off.phone);
+ h.s.utilities.clean(true);
+ const before=JSON.stringify(h.s.summary()),unread=h.s.unreadCount();
+ const page=()=>h.learning.list({view:'priority'});
+ const r=page();assert.equal(r.review.total,7);assert.equal(r.review.repeats,1);assert.equal(r.review.customers,2);
+ assert.deepEqual(r.items.slice(0,2).map(m=>m.id),[suggestion.id,locked.id]);
+ assert.equal(r.items.find(m=>m.id===b.id).repeatCount,2);
+ for(const [item,reason] of [[different,'conflict'],[menu,'handoff'],[miss,'paused'],[low,'uncertain']]){
+  assert.equal(r.items.find(m=>m.id===item.id)?.reviewReason,reason);
+ }
+ assert.equal(r.items.find(m=>m.id===low.id).mode,'first');
+ assert.ok(!r.items.some(m=>m.id===old.id||m.id===off.id));
+ assert.doesNotMatch(JSON.stringify(r),/Private Customer|441234567890|mock-key/);
+ assert.equal(h.learning.list({view:'priority',keyword:'screen',lang:'en'}).review.total,1);
+ assert.equal(h.learning.list({view:'priority',lang:'zh'}).items.length,0);
+ assert.equal(h.learning.list({view:'priority',page:2}).items.length,0);
+ assert.deepEqual(h.s.unreadCount(),unread);assert.equal(JSON.stringify(h.s.summary()),before);
+ assert.equal(h.sent.length,0);assert.equal(h.calls.length,0);
+ await h.learning.save([h.record(a,{status:'labeled'})]);
+ const ids=page().items.map(m=>m.id);
+ assert.ok(!ids.includes(b.id));assert.ok(ids.includes(menu.id)&&ids.includes(different.id));
+ assert.equal(h.s.contactRow(phone).intent_manual,1);
+ assert.equal(h.learning.detail(b.id,phone).status,'');
+});
+test('priority review is bounded before filtering, retains the full queue and paginates deterministically',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'review-cap-'));
+ t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+ const file=path.join(tmp,'test.sqlite'),h=harness(t,{file}),db=new DatabaseSync(file);
+ t.after(()=>db.close());
+ const msg=await h.send('First question');
+ db.exec('BEGIN');
+ const add=db.prepare("INSERT INTO messages(id,phone,name,body,received,state,decision_trace) SELECT ?,phone,name,?,received,'paused',? FROM messages WHERE id=?");
+ for(let i=0;i<501;i++)add.run('case'+i,'Screen question '+i,'{"kind":"unmatched"}',msg.id);
+ db.exec('COMMIT');
+ const first=h.learning.list({view:'priority'}),second=h.learning.list({view:'priority',page:2});
+ assert.equal(first.review.scanned,500);assert.equal(first.review.capped,true);assert.equal(first.review.total,500);
+ assert.equal(first.items[0].id,'case500');assert.equal(first.items.length,12);assert.equal(first.more,true);
+ assert.equal(second.items[0].id,'case488');
+ assert.equal(h.learning.list({view:'queue',page:42}).items.length,9);
+ assert.equal(h.learning.list({view:'all',keyword:'First question'}).items[0].id,msg.id);
+});

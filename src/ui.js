@@ -2638,7 +2638,8 @@ const learningUI=(()=>{
  const labels={purchase:'采购',distributor:'申请代理',oem:'OEM/ODM',support:'技术支持',catalog:'产品目录',dealer:'寻找当地经销商',project:'工程项目咨询',technical:'售前技术参数',human:'其他 / 转人工'};
  const states={pending:'待审核',labeled:'已标注',active:'学习中',disabled:'已停用',validation:'验证集'};
  const reasons={low_score:'相似度不足',close_scores:'前两名分差不足',matched:'达到阈值',disagreement:'全文和请求句冲突',empty:'有效文本不足',busy:'并发已满',cancelled:'状态已变化',provider:'接口返回错误',invalid_response:'返回格式异常',rate_limit:'服务限流',quota:'服务额度不足',network:'请求超时或网络异常',cooldown:'服务冷却中',credentials:'认证失败',budget:'本地预算限制',disabled:'未启用'};
- const views={queue:[['queue','待复核来信'],['pending','人工建议'],['miss','未匹配或模型未判定']],all:[['all','全部来信'],['manual','客户已人工分类'],['uncategorized','人工回复后仍未分类'],['miss','未匹配或模型未判定']],library:[['library','全部标注'],['labeled','仅保存标注'],['active','已启用'],['validation','验证集']]};
+ const reviewReasons={suggested:'人工建议',manual:'与锁定分类不同',conflict:'意向冲突',uncertain:'模型未判定',handoff:'菜单转人工',unmatched:'未匹配',paused:'接管后未匹配'};
+ const views={queue:[['priority','优先复核 · 近 7 天'],['queue','全部待复核'],['pending','人工建议'],['miss','未匹配或模型未判定']],all:[['all','全部来信'],['manual','客户已人工分类'],['uncategorized','人工回复后仍未分类'],['miss','未匹配或模型未判定']],library:[['library','全部标注'],['labeled','仅保存标注'],['active','已启用'],['validation','验证集']]};
  const dialog=$('learn-dialog'),form=$('learn-form'),root=$('learn-results'),status=$('learn-status'),selected=new Map();
  const admin=()=>signedUser?.role==='admin';
  let view='queue',page=1,sequence=0,editSequence=0,saving=false,replaySource='samples';
@@ -2662,6 +2663,8 @@ const learningUI=(()=>{
  function rowHeader(m){
   const h=element('div','','learn-meta');
   h.append(element('time',beijingTime(m.received)),tag(m.language||'未知语言'));
+  if(m.reviewReason&&m.status!=='pending')h.append(tag(reviewReasons[m.reviewReason]||'待复核','enabled'));
+  if(m.repeatCount>1)h.append(tag('同一客户重复 '+m.repeatCount+' 次'));
   if(m.status)h.append(tag(states[m.status]||m.status,m.status==='active'?'enabled':''));
   if(m.manual)h.append(tag('锁定 · '+m.category));
   if(m.mode==='ad'||m.mode==='menu')h.append(tag(m.mode==='ad'?'广告菜单':'普通菜单'));
@@ -2672,7 +2675,10 @@ const learningUI=(()=>{
   for(const m of items){
    const line=element('article','','learn-row'),box=element('div','','learn-copy'),check=element('input'),actions=element('div','','learn-ops');
    check.type='checkbox';check.disabled=archivedAccount;check.setAttribute('aria-label','选择 '+beijingTime(m.received)+' 的来信');
-   check.onchange=()=>{if(check.checked)selected.set(m.id,m);else selected.delete(m.id);updateSelection();};
+   check.onchange=()=>{
+    if(check.checked&&selected.size>=12){check.checked=false;$('error').textContent='每批最多标注 12 条';return;}
+    if(check.checked)selected.set(m.id,m);else selected.delete(m.id);updateSelection();
+   };
    const body=element('p',m.text,'learn-body');body.dir='auto';
    box.append(rowHeader(m),body,element('small',['原判断 '+(m.original||'未分类'),m.label?'人工标注 '+role(m.label):'',m.diagnostic?diagnosis(m.diagnostic):''].filter(Boolean).join(' · '),'muted'));
    const edit=button(m.status==='pending'?'审核':m.status?'编辑':'标注',action(()=>correct(m)),{disabled:archivedAccount});
@@ -2749,9 +2755,11 @@ const learningUI=(()=>{
    const [type,key]=r.group.split(':');
    root.append(element('p',(type==='lang'?'语言 · '+(key||'未知'):'意向 · '+role(key))+'　'+ratio(r.before,r.total)+' → '+ratio(r.after,r.total),'learn-group'));
   }
-  for(const item of data.rows){
+  const severity=r=>r.after===r.target?3:r.before===r.target?0:r.after?1:2;
+  for(const item of data.rows.slice().sort((a,b)=>severity(a)-severity(b))){
    const el=element('article','',item.before===item.target&&item.after!==item.target?'learn-regression':'learn-example');
-   el.append(element('p',item.text),element('small',contexts[item.mode]+'　·　标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers+(item.usedContext?'　·　已参考上文':''),'muted'));root.append(el);
+   const outcome=item.after===item.target?item.before===item.target?'一致':'改对':item.before===item.target?'改错':item.after?'意向不同':'未判定';
+   el.append(tag(outcome),element('p',item.text),element('small',contexts[item.mode]+'　·　标注 '+role(item.target)+'　·　'+role(item.before)+' → '+role(item.after)+'　·　可参考样本 '+item.peers+(item.usedContext?'　·　已参考上文':''),'muted'));root.append(el);
   }
  }
  async function load(){
@@ -2775,6 +2783,11 @@ const learningUI=(()=>{
    $('learn-metrics').replaceChildren(metric('待审核建议',counts.pending),metric('已启用样本',counts.active),metric('验证集',counts.checks),metric('模型明确判断 / 任务',(summary.matched||0)+' / '+summary.total));
    if(view==='signals'){status.textContent='按保留日志统计，展示最近 100 次意向判断。';renderSignals(data);return;}
    status.textContent=archivedAccount?'账号已归档，仅可查看。':view==='queue'?'优先复核人工建议、已锁定分类、未匹配及意向冲突的来信。':view==='library'?'启用的样本会参与本账号的语义判断。标注和向量独立于诊断日志保存。':'历史消息仅供复核。选择有明确业务需求的客户来信。';
+   if(data.review&&!archivedAccount){
+    const r=data.review;
+    status.textContent='近 '+r.days+' 天'+(r.capped?'最近 ':'共 ')+r.scanned+' 条可复核来信，筛出 '+r.total+' 条，涉及 '+r.customers+' 位客户。'+
+     (r.repeats?'已合并或略过 '+r.repeats+' 条重复来信。':'')+'复核提示不改变客户分类。';
+   }
    $('learn-actions').hidden=archivedAccount||!data.items.length;
    $('learn-pages').hidden=page===1&&!data.more;$('learn-page').textContent='第 '+page+' 页';$('learn-prev').disabled=page===1;$('learn-next').disabled=!data.more;renderRows(data.items);
   }catch(error){if(valid())status.textContent=error.message;}
