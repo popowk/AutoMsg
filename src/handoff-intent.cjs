@@ -15,6 +15,13 @@ const help=/^(?:(?:please|pl[sz]|pless) help(?: me| us)?|help me(?: please)?|请
 const deviceNote=/^(?:[^\p{L}\p{N}]*este es mi equipo|fecha\s+(?:\[number\]|[\d./ -]{4,20})|jovisi[oó]n)$/u;
 const translation=/^(?:(?:please|pl[sz]) )?(?:send|sent)(?: (?:it|this|that|me))?(?: in| to)? english translation$/u;
 const accessory=/^do you (?:sell|sale|supply|have) (?:your own |a |any )?(?:power ?banks?|solar panels?|batter(?:y|ies)|power supplies|poe switches)$/u;
+const availability=/^(?:he|she|they|the technician) (?:is|was|are|were) not (?:online|available)(?: yet)?$/u;
+// Declining bundled storage while comparing the current offer with
+// a previous order is different from reporting a fault in that order.
+const repeatOrder=t=>t.length<350&&/\b(?:hdd|ssd|hard drives?)\b/u.test(t)&&
+ /\b(?:we|i) (?:will|can) (?:put|install|supply|fit) (?:them |it |the drives? )?(?:ourselves|myself)\b/u.test(t)&&
+ /\b(?:is|are)\b.{1,48}\b(?:the )?same as (?:what |the one )?(?:we|i) (?:purchased|ordered|bought) (?:last time|before|previously)\b/u.test(t)&&
+ !/\b(?:repair|broken|refund|failed|faulty|replacement|error|password|support|return|damage|problem|cannot|not working)\b/u.test(t);
 const origin=t=>t.length<=600&&/\b(?:camera|recorder|[dnx]vr)s?\b/u.test(t)&&
  /\b(?:is (?:this|the) (?:product|camera) manufactured by|(?:do you|your company) (?:actually )?manufactures? (?:or (?:supply|supplies) )?(?:this|these|such))\b/u.test(t)&&
  !/\b(?:not|no|cannot|can't|broken|problem|failure|refund|replacement)\b/u.test(t);
@@ -94,9 +101,15 @@ function continuation(body,{prior,staff,received}){
   if(age<30*minute&&p.intent==='OEM/ODM'&&/\b(?:can|could|would) you (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&!/\b(?:not|no|failed|cannot|defect|repair)\b/u.test(t))return result('OEM/ODM','compatibility');
   if(age<120*minute&&p.intent==='OEM/ODM'&&origin(t))return result('OEM/ODM','origin');
   if(age>=30*minute)break;
+  // A short burst of photos can include a diagnostic caption even
+  // when the old reception version saved no category for the image.
+  if(age<10*minute&&!p.intent&&(p.media||media)&&availability.test(t)&&
+     /\b(?:model (?:number|no\.?) and (?:the )?error code|error code and (?:the )?model number)\b/u.test(clean(p.body))&&
+     faultReport(p.body))return result('Support','symptom');
+  if(age<5*minute&&!p.intent&&/^(?:the|this|that) (?:camera|recorder|model) is (?:not here|not available|unavailable)$/u.test(clean(p.body))&&
+     /^(?:it|this|that) (?:has|needs) to be (?:produced?|made|built|manufactured) (?:personally|specially|to order|for (?:me|us))$/u.test(t))return result('OEM/ODM','custom_order');
   if(p.intent==='Support'||p.intent==='Technical support'){
-   if(help.test(t)||offline.test(t)||faultReport(t,true)||supportFollowup(t,{intent:'Support'})||
-      /^(?:he|she|they|the technician) (?:is|was|are|were) not (?:online|available)(?: yet)?$/u.test(t))return result('Support','symptom');
+   if(help.test(t)||offline.test(t)||faultReport(t,true)||supportFollowup(t,{intent:'Support'})||availability.test(t))return result('Support','symptom');
    if(media&&deviceNote.test(t))return result('Support','equipment');
   }
   if(mentionsEquipment(p.body)&&(offline.test(t)||faultReport(t,true)))return result('Support','symptom');
@@ -149,6 +162,10 @@ function pausedDecision(db,matcher,m,route,clock,resumedAt){
   // A manufacturer / supply enquiry without an OEM brief is commercial.
   // It does not imply either a private-label order or a sales attachment.
   const t=clean(m.body);
+  if(repeatOrder(t)){
+   const sale=matcher.quickFor?.('purchase',m.body,clock);
+   if(sale?.intent==='Purchase'&&sale.menu!==false)return {intent:'Purchase',context:'repeat_order',replace:false};
+  }
   if(origin(t)&&/\b(?:suppl(?:y|ies)|currently sell|cooperation|available for sale)\b/u.test(t)){
    return {intent:'Commercial inquiry',context:'supplier',replace:false};
   }

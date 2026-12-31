@@ -5,7 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
-const {productInterest,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
+const {productInterest,briefRole,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -310,7 +310,7 @@ function contractorReply(matcher,message,options,decision,purchase){
  const next=state||guide(matcher,clock,account,false,null,lang)?.plan.state;
  if(!next)return null;
  const reply=state?.contractorIntro?'':'Thanks for sharing your background. Are you sourcing equipment for a current project or exploring a longer-term partnership? For a project, could you share the equipment list or specifications?';
- return {rule,match:{intent,reply},reason:{kind:'contractor_intro'},plan:{reply,state:{...next,contractorIntro:true},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
+ return {rule,match:{intent,reply},reason:{kind:'contractor_intro',recognizedIntent:intent},plan:{reply,state:{...next,contractorIntro:true},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
 }
 function assistanceLabel(role){
  return ({technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'})[role]||'Human assistance';
@@ -380,8 +380,16 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // Route explicit requests before secondary keywords such as warranty or
  // password configuration. A project quote already includes product detail.
  const role=explicitRequestRole(message);
- const strong=role&&matcher.quickFor?.(role,message,clock)||
-  (!current&&role==='distributor'&&matcher.semanticFor?.(role,message,clock));
+ // Inferred priorities in a multi-topic brief only resolve ties among
+ // built-in quick routes. Leave configured decisions and forms intact.
+ const standard=hit=>{
+  const rule=matcher.find(hit.id);
+  return rule?.mode==='contains'&&rule.receptionMode==='quick'&&businesses.includes(rule.intent);
+ };
+ const standardOnly=check=>(!check.match||standard(check.match))&&check.candidates.every(standard);
+ const inferred=role&&role!=='support'&&briefRole(message);
+ const strong=role&&(!inferred||standardOnly(matcher.decide(message,clock)))&&
+  (matcher.quickFor?.(role,message,clock)||(!current&&role==='distributor'&&matcher.semanticFor?.(role,message,clock)));
  if(strong&&(!current||current.receptionMode==='quick')){
   if(preferSemantic&&role==='support'&&['purchase','support'].includes(semanticIntent)&&mixedSalesSupport(message)){
    const reviewed=matcher.quickFor(semanticIntent,message,clock);
@@ -395,19 +403,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const topic=businessContext(message),echo=adContext&&echoedQuote(message);
   if(topic||echo){
    const check=matcher.decide(message,clock);
-   const standard=hit=>{
-    const rule=matcher.find(hit.id);
-    return rule?.mode==='contains'&&rule.receptionMode==='quick'&&businesses.includes(rule.intent);
-   };
-   const compatible=(!check.match||standard(check.match))&&check.candidates.every(standard);
-   if(compatible&&matcher.menu(clock).some(r=>r.handoff)){
+   if(standardOnly(check)&&matcher.menu(clock).some(r=>r.handoff)){
     if(echo||topic==='contractor'||topic==='project_background'){
      const sales=adContext?matcher.adSales(clock):[];
      const buyer=matcher.quickFor?.('purchase',message,clock);
      const opening=valid?null:!adContext?guide(matcher,clock,account,false,null,lang):
       sales.length===2?adGuide(sales,clock,account,lang,''):null;
      const next=valid?state:opening?.plan.state;
-     if(next?.menu?.some(item=>item.id===buyer?.id)&&(echo||!check.match&&!check.candidates.length)){
+     if(buyer&&next?.menu?.some(item=>item.id===buyer.id)&&(echo||!check.match&&!check.candidates.length)&&
+         !(topic==='project_background'&&valid&&state.contractorIntro&&!state.adChoice)){
       if(echo&&opening)return opening;
       const intent=echo?'广告销售接待':'Commercial inquiry',reply=opening?.plan.reply||'';
       const reason=echo?{kind:'ad_prefill'}:{kind:'contractor_intro',recognizedIntent:intent};
@@ -415,7 +419,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
      }
     }else if(topic==='integration'){
      const maker=matcher.quickFor?.('oem',message,clock);
-     if(eligible(maker,clock)&&(!valid||state.menu.some(e=>e.id===maker.id))){
+     if(maker?.handoff&&eligible(maker,clock)&&(!valid||state.menu.some(e=>e.id===maker.id))){
       const intent=maker.intent,reply=pendingReply(lang);
       return {rule:{intent},match:{intent,reply},reason:{kind:'integration'},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
      }
@@ -503,6 +507,11 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  // A local free-text fallback must respect menu scope, custom matches,
  // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
+ // A pricing assessment without any request should not send a catalog.
+ if(!role&&!change&&!valid&&!adContext&&decision0.match?.intent==='Purchase'&&standard(decision0.match)&&
+    /(?:价格|价钱)(?:上)?(?:没|没有|不具备)(?:什么|任何)?优势/u.test(input)&&
+    /(?:没(?:怎么)?出货|滞销|卖不动|过时|老掉牙)/u.test(input)&&
+    !/[?？]|请|想|需要|采购|购买|询价|报价|多少钱|怎么卖|能否|能不能|能给|要买|给我|发我/u.test(input))return null;
  const capabilityOnly=decision0.match?.intent==='Support'&&matcher.find(decision0.match.id)?.receptionMode==='quick'&&
   decision0.evidence?.length&&decision0.evidence.every(e=>e.kind==='alias'&&/^(?:remote viewing|mobile view)$/iu.test(e.matched));
  // Resolve only specific overlaps between the standard quick routes.

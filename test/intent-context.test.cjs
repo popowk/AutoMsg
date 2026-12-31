@@ -512,3 +512,45 @@ test('short requests retain boundaries for products, credentials and support',()
  for(const s of ['Recorder pass wor resate please','PWD error: 3f09e2','Here are the model number and error code'])assert.equal(turn(s).intent,'Support',s);
  for(const s of ['Please send the image files','My payment failed','Need DVRs for repair','The password reset was successful'])assert.equal(faultReport(s),false);
 });
+
+test('separate sourcing from historic manufacturing and present design licensing',()=>{
+ const order='Have you supplied any OEM products here before? This product is not well known. Could you send us a price list for a sample order?';
+ assert.equal(turn(order).intent,'Purchase');
+ assert.equal(turn(order+' We need an OEM partner.').intent,'OEM/ODM');
+ assert.equal(turn('我们不是找代工，想付方案费，拿到主板的 PCB 文件和原理图。').intent,'Commercial inquiry');
+ assert.equal(turn('我们需要代工，请问主板方案费和 PCB 文件交接怎么办？').intent,'OEM/ODM');
+ const custom=compileRules([...rules,{id:'mine',intent:'Contract review',mode:'exact',keywords:[order],priority:100,reply:'OK'}]);
+ assert.equal(route(order,{},custom).match.intent,'Contract review');
+ const visit=turn('Hello how are you could you share for us your office location?');
+ assert.equal(visit.intent,'Commercial inquiry');assert.equal(visit.mediaId,'');
+ assert.equal(turn('I would like to know whether you can make our recorders compatible with our software.').intent,'OEM/ODM');
+});
+test('short follow-ups about unavailable equipment and technicians require matching context',()=>{
+ const item=previous('','This model is unavailable.',5000,{state:'paused'});
+ const request='It needs to be made to order.';
+ assert.equal(follow(request,[item]),'OEM/ODM');
+ assert.equal(follow(request,[{...item,received:clock-310000}]),undefined);
+ assert.equal(follow(request,[previous('','Our manager is not here')]),undefined);
+ const caption=previous('','Here are the model number and error code',10000,{state:'paused',media:1});
+ assert.equal(follow('She is not available yet',[caption]),'Support');
+ assert.equal(follow('She is not available yet',[{...caption,body:'See my invoice'}]),undefined);
+ const opening=turn('We have been working with CCTV for five years.');
+ assert.equal(opening.reason.recognizedIntent,'Commercial inquiry');
+ assert.equal(opening.mediaId,'');
+});
+test('a comparison with a repeat order stays local and respects disabled routes',()=>{
+ const {pausedDecision}=require('../src/handoff-intent.cjs');
+ const body='We will install the drives ourselves. Is this SSD the same as the one we ordered before?';
+ const stub={prepare:()=>({all:()=>[],get:()=>null})};
+ const check=(body,m=matcher)=>pausedDecision(stub,m,{body,received:clock,seq:1,phone:'demo'},null,clock)?.intent;
+ assert.equal(check(body),'Purchase');
+ assert.equal(check(body+' The last one was faulty.'),undefined);
+ assert.equal(check(body,compileRules(rules.slice(1))),undefined);
+ assert.equal(check('Is this the same model that we bought before?'),undefined);
+});
+test('negative product feedback alone is not a price enquiry',()=>{
+ const prices=compileRules([{...rules[0],keywords:['价格']}]);
+ const msg='型号已经过时，也没怎么出货，价格没有优势。';
+ assert.equal(route(msg,{},prices),null);
+ assert.equal(route(msg+' 请给我新款报价。',{},prices).match.intent,'Purchase');
+});

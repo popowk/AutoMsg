@@ -12,7 +12,7 @@ const human=/\b(?:(?:talk|speak|chat) (?:to|with)|(?:connect|put|transfer|refer)
 // Give precedence to a concrete action, never to a mention in a feature list.
 function briefRole(message){
  const t=clean(message);
- if(t.length>3200||t.length<28||negative.test(t)||/\b(?:not|never|broken|forgot|locked|repair|failed|fault|malfunction|cannot connect|password|job|vacancy)\b/u.test(t))return '';
+ if(t.length>3200||t.length<28||negative.test(t)||/\b(?:not(?! (?:yet )?(?:familiar|well known)\b)|never|broken|forgot|locked|repair|failed|fault|malfunction|cannot connect|password|job|vacancy)\b/u.test(t))return '';
  if(/\b(?:looking for|seeking|need) (?:an? )?(?:reliable )?(?:manufacturing|production) partner\b/u.test(t)&&
     /\b(?:launch|develop|produce|build) (?:\w+ ){0,6}(?:cameras?|cctv|recorders?)\b.{0,65}\bunder (?:our|the|my) (?:[\w-]+ ){0,3}brand\b/u.test(t))return 'oem';
  if(/\b(?:own brand|custom(?:i[sz]ed)? (?:logo|packaging|firmware)|under (?:our|my) brand|oem (?:partner|order))\b/u.test(t))return '';
@@ -22,12 +22,15 @@ function briefRole(message){
     /\b(?:interested in purchasing|want to buy|looking to purchase) (?:\w+ ){0,4}(?:cameras?|cctv|recorders?)\b/u.test(t)&&
     /\b(?:wholesale prices?|bulk order discounts?)\b/u.test(t)&&/\b(?:like to know about|information (?:about|on)|details (?:of|on))\b/u.test(t)||
     /\b(?:did you|have you) (?:ever )?suppl(?:y|ied)\b.{0,90}\b(?:oem|odm)\b.{0,75}\bbefore\b/u.test(t)&&
-    /\b(?:sample[s]? order|order (?:some )?samples?)\b/u.test(t)))return 'purchase';
+    /\b(?:samples? order|order (?:some )?samples?|(?:send|share|provide) (?:us )?(?:a |the |your )?price list)\b/u.test(t)&&
+    !/\b(?:also|now|we) (?:need|request|want|seek|require) (?:an? )?(?:oem|odm|custom)\b/u.test(t)))return 'purchase';
  return '';
 }
 function technologyTransfer(message){
  const t=clean(message);
- return t.length<=1500&&/(?:设计|平台|技术)授权|(?:技术|工艺)转移/u.test(t)&&
+ const designOnly=/(?:不是|不需要|不找)\s*(?:oem|odm|代工|贴牌)/u.test(t)&&
+  /(?:原理图|电路图|pcb\s*(?:文件|图纸))/.test(t)&&/(?:授权费|方案费|生产资料)/u.test(t);
+ return t.length<=1500&&(designOnly||/(?:设计|平台|技术)授权|(?:技术|工艺)转移/u.test(t))&&
   /(?:平台|方案|图纸|技术资料|授权费|主板|电路图|原理图|专利|量产)/u.test(t)&&
   !/(?:委托|需要|想做|希望|同时|也要)\s*(?:贵司|你们)?\s*(?:oem|odm|贴牌|代工)|不需要(?:设计|技术|平台)授权|维修|报修|无法登录|密码/u.test(t);
 }
@@ -40,9 +43,9 @@ function businessContext(message){
  const t=clean(message);
  if(!t||t.length>2200||faultReport(t)||/\b(?:do not|don't|no longer|cancelled|not interested|jobs?|vacancy|password|broken|faulty|cannot|warranty claim|failed)\b/u.test(t))return '';
  if(technologyTransfer(t))return 'licensing';
- if(t.length<500&&/\b(?:can|could|would) you (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&/\b(?:platform|system|mobile app|application|software|firmware|sdk|vms)\b/u.test(t)&&!/\b(?:not|no|already|trouble|install|repair|use|support)\b/u.test(t))return 'integration';
+ if(t.length<500&&/\b(?:(?:can|could|would) you|(?:know|ask|check) (?:if|whether) you (?:can|could)) (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&/\b(?:platform|system|mobile app|application|software|firmware|sdk|vms)\b/u.test(t)&&!/\b(?:not|no|already|trouble|install|repair|use|support)\b/u.test(t))return 'integration';
  if(/^(?:没有[, ]*|沒有[, ]*)?(?:我|我们|我們|本公司)(?:这边|這邊)?(?:是|主要)?(?:从事|從事|做|承接)(?:安防|监控|監控)?工程(?:项目|項目|的)?[。.!！]*$/u.test(t))return 'contractor';
- if(/^(?:(?:hi|hello)[, ]+(?:how (?:are )?(?:u|you)[, ]+)?)?(?:(?:can|could|would) you (?:please )?(?:send|share)(?: me| us)? your (?:office |company )?(?:address|location)|(?:i|we) (?:want|would like) to visit your (?:place|office|company|factory|showroom))[?.!]*$/u.test(t))return 'visit';
+ if(/^(?:(?:hi|hello)[, ]+(?:how (?:are )?(?:u|you)[, ]+)?)?(?:(?:can|could|would) you (?:please )?(?:send|share)(?: (?:for )?(?:me|us))? your (?:office |company )?(?:address|location)|(?:i|we) (?:want|would like) to visit your (?:place|office|company|factory|showroom))[?.!]*$/u.test(t))return 'visit';
  if(!/\b(?:want|need|ordering|buy|purchase|seeking|interested in|looking to|please quote|quotation|i am looking for)\b/u.test(t)&&(
     /(?:我们|我司).{0,30}(?:找海外买家|获客|推广服务)/u.test(t)&&/\bseo\b|独立站|营销服务/u.test(t)||
     /\bwe (?:are )?(?:providing|provide|offer) (?:air |sea )?(?:cargo|freight|logistics)\b/u.test(t)&&/\b(?:services?|shipping|ticketing)\b/u.test(t)||
