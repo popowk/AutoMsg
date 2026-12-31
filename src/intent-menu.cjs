@@ -338,9 +338,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return result('',{...state,lang});
  }
  if(state?.postAttachment===true&&state.account===account)return postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry,phoneCountryCode);
- const reviewHandoff=kind=>{
-    const intent=semanticIntent==='support'||kind==='ad_fault'?'Technical support':assistanceLabel(semanticIntent);
-    const reply=pendingReply(lang);
+ const reviewHandoff=(kind,role=semanticIntent)=>{
+    const intent=role==='support'||kind==='ad_fault'?'Technical support':assistanceLabel(role);
+    const reply=kind==='technical_parameters'?receptionText(matcher.presentation,lang,kind,pendingReply(lang)):pendingReply(lang);
     return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:true,sideReply:true},reason:{kind}};
  };
  const adContext=advertisement||!!(valid&&state.adChoice);
@@ -547,11 +547,18 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
   }
   if(valid&&state.adChoice){
-   // A concrete shipment request in the sales menu can omit the trial purpose.
-   // Never treat a sample file, vague interest or a bare quantity as a purchase.
-   if(!decision.candidates.length&&directSampleOrder(message)){
+   // Only a narrow question about available lens configurations is a
+   // specification inquiry. Keep price, order, and fault reports separate.
+   const answer=input.replace(/\s+/gu,' ');
+   if(!decision.candidates.length&&/^do you (?:have|offer|carry) (?:the |a |any |both )?(?:(?:dual|double|triple)(?:[ -]lens(?:es)?)? (?:and|or) )?(?:dual|double|triple)[ -]lens(?:es)?(?: (?:models?|cameras?))?[.?!]*$/u.test(answer)){
+    return reviewHandoff('technical_parameters','technical');
+   }
+   // Traditional Chinese purchase replies must be affirmative, tied to
+   // the delivered option and checked against its original exclusions.
+   const purchaseAnswer=/^(?:我(?:們|们)?(?:想|要|打算|希望|需要)?|想|要|需要)?先?(?:採購|購買)(?:(?:一批|一台|幾台|一些|一套)?(?:產品|攝影機|監控設備|攝像機|樣機|商品)|一台|一批|一套)?(?:吧|好了|就好)?[.!。]*$/u.test(answer);
+   if(!decision.candidates.length&&(purchaseAnswer||directSampleOrder(message))){
     const order=matcher.semanticFor?.('purchase',message,clock);
-    if(eligible(order,clock)&&sales[0]?.id===order.id&&state.menu[0]?.id===order.id)return choose(order,{kind:'ad_sales'},message);
+    if(eligible(order,clock)&&sales[0]?.id===order.id&&state.menu[0]?.id===order.id)return choose(order,{kind:'ad_sales'},purchaseAnswer&&state.purchaseDraft||message);
    }
    // For a misspelled one-word answer, resolve only an eligible option
    // from the menu that was actually sent. Keep the original for exclusions.

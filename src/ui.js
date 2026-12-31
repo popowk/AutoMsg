@@ -2751,6 +2751,7 @@ const learningUI=(()=>{
   }
   const detail=element('details'),rows=checks.rows;
   const names={Purchase:'采购',Distributor:'申请代理',Support:'技术支持','Local distributor inquiry':'寻找当地经销商',
+   'Technical parameter inquiry':'技术参数咨询',
    language_preference:'切换语言',acknowledgement:'礼貌确认',ad_wait:'等待补充'};
   const display=key=>names[key]||key||'未判定';
   detail.append(element('summary','广告菜单模拟验证 · '+rows.filter(r=>r.passed).length+' / '+rows.length+' 通过'),

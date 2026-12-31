@@ -4,6 +4,12 @@ const {runConversation}=require('./reception-tools.cjs');
 // Synthetic scenarios, separate from customer holdouts and never embedded.
 // Check the actual two-choice menu and the configured outgoing media.
 const scenarios=[
+ ['1','Purchase'],
+ ['2','Distributor'],
+ ['我想先購買一台攝影機','Purchase'],
+ ['暫時不想採購產品','ad_wait'],
+ ['Do you offer dual-lens cameras?','Technical parameter inquiry'],
+ ['Do you have both dual and triple lens models?','Technical parameter inquiry'],
  ['I would like to purchase CCTV cameras','Purchase'],
  ['Please ship us three camera samples','Purchase'],
  ['I want to become your regional distributor','Distributor'],

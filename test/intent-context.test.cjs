@@ -377,7 +377,7 @@ test('separate service offers from channel applications and preserve explicit re
 });
 test('advertising checks require a real opening and never treat greetings or units as menu selections',()=>{
  const report=verifyAdMenu(matcher,clock);
- assert.equal(report.available,true);assert.equal(report.rows.length,12);
+ assert.equal(report.available,true);assert.equal(report.rows.length,18);
  assert.deepEqual(report.rows.filter(r=>!r.passed),[]);
  assert.equal(verifyAdMenu(compileRules([rules[0]]),clock).available,false);
  for(const text of ['U can talk manderin?','Can you communicate in English?','Thank u','4 pic','5 pcs']){
@@ -402,5 +402,26 @@ test('an empty album envelope is transparent only beside an image and a device n
  assert.equal(follow(caption,[{...photo,kind:'media'},marker,support]),undefined);
  for(const changed of [{received:clock-6000},{body:'help'},{intent:'Purchase'},{media:1},{state:'opted_out'}]){
   assert.equal(follow(caption,[photo,{...marker,...changed},support]),undefined);
+ }
+});
+
+test('ad choices respect traditional Chinese exclusions and separate lens configurations from purchases',()=>{
+ const ad=(text,m=matcher)=>runConversation(m,['Hello',text],{clock,advertisement:true}).at(-1);
+ for(const t of ['我先採購一批產品吧！','購買攝影機','我們需要購買一套監控設備']){
+  assert.equal(ad(t).intent,'Purchase');assert.equal(ad(t).mediaId,'catalog-pdf');
+ }
+ const excluded=compileRules([{...rules[0],exclusions:['攝影機']},...rules.slice(1)]);
+ assert.equal(ad('購買攝影機',excluded).mediaId,'');
+ for(const t of ['先不採購產品','想了解採購流程','我不想購買','是否可以購買？','不採購，想做代理','採購產品嗎？']){
+  assert.notEqual(ad(t).intent,'Purchase',t);
+ }
+ for(const t of ['Do you have any double lens or triple lens cameras?', 'Do you offer dual-lens models?', 'Do you carry triple lenses?']){
+  const a=ad(t);
+  assert.equal(a.intent,'Technical parameter inquiry',t);
+  assert.equal(a.mediaId,'');assert.equal(a.state,'handoff');
+  assert.equal(semanticMode(matcher,t,clock,a.reason,true),'');
+ }
+ for(const t of ['Do you have dual lens cameras for repair?', 'My dual-lens camera is offline','Do you have a price list for dual lens models?', 'I want to buy triple lens cameras']){
+  assert.notEqual(ad(t).intent,'Technical parameter inquiry',t);
  }
 });
