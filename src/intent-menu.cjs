@@ -5,7 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
-const {onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
+const {productInterest,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -389,6 +389,44 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
   return choose(strong,{kind:role==='purchase'?'project':'explicit_request',role},prefillInput||message);
  }
+ // Do not turn a seller's prefilled question or a contractor introduction
+ // into a purchase. Forms, custom rules and explicit actions take precedence.
+ if(!current&&!role&&!change&&(!valid||Array.isArray(state.menu))){
+  const topic=businessContext(message),echo=adContext&&echoedQuote(message);
+  if(topic||echo){
+   const check=matcher.decide(message,clock);
+   const standard=hit=>{
+    const rule=matcher.find(hit.id);
+    return rule?.mode==='contains'&&rule.receptionMode==='quick'&&businesses.includes(rule.intent);
+   };
+   const compatible=(!check.match||standard(check.match))&&check.candidates.every(standard);
+   if(compatible&&matcher.menu(clock).some(r=>r.handoff)){
+    if(echo||topic==='contractor'||topic==='project_background'){
+     const sales=adContext?matcher.adSales(clock):[];
+     const buyer=matcher.quickFor?.('purchase',message,clock);
+     const opening=valid?null:!adContext?guide(matcher,clock,account,false,null,lang):
+      sales.length===2?adGuide(sales,clock,account,lang,''):null;
+     const next=valid?state:opening?.plan.state;
+     if(next?.menu?.some(item=>item.id===buyer?.id)&&(echo||!check.match&&!check.candidates.length)){
+      if(echo&&opening)return opening;
+      const intent=echo?'广告销售接待':'Commercial inquiry',reply=opening?.plan.reply||'';
+      const reason=echo?{kind:'ad_prefill'}:{kind:'contractor_intro',recognizedIntent:intent};
+      return {rule:{intent},match:{intent,reply},reason,plan:{reply,mediaId:'',state:echo?next:{...next,contractorIntro:true},fields:[],menu:true,done:false,handoff:false}};
+     }
+    }else if(topic==='integration'){
+     const maker=matcher.quickFor?.('oem',message,clock);
+     if(eligible(maker,clock)&&(!valid||state.menu.some(e=>e.id===maker.id))){
+      const intent=maker.intent,reply=pendingReply(lang);
+      return {rule:{intent},match:{intent,reply},reason:{kind:'integration'},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
+     }
+    }else{
+     const result=reviewHandoff(topic,'project');
+     if(topic==='licensing'||topic==='visit')result.plan.sideReply=false;
+     return result;
+    }
+   }
+  }
+ }
  const special=specialCopy(matcher,specialRequest(message,lang),lang);
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
@@ -459,7 +497,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
     !/\b(?:need|want|seeking|looking for|buy|purchase|quote|order|repair|password|fault|failed)\b/u.test(input)&&
     matcher.menu(clock).some(r=>r.handoff)&&!decision0.candidates.length&&
     (!decision0.match||decision0.match.intent==='Distributor'&&matcher.find(decision0.match.id)?.receptionMode==='quick')){
-   return reviewHandoff('service_offer');
+   const offer=reviewHandoff('service_offer');
+   offer.reason.recognizedIntent='Commercial inquiry';
+   return offer;
  }
  // A local free-text fallback must respect menu scope, custom matches,
  // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
@@ -525,9 +565,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    if(route)return {...route,reason:{kind:'conflict',candidates:salesDecision.candidates.slice(0,20).map(r=>label(r,lang))}};
   }
  }
- if(!role&&!adContext&&(waiting||first&&!valid)){
+ if(!role&&!adContext&&(waiting||!valid)){
   const contractor=contractorReply(matcher,message,{state:waiting?state:null,clock,account,lang},decision0,purchaseRule);
-  if(contractor)return contractor;
+  if(contractor&&(first||waiting||contractor.reason.kind!=='directory'))return contractor;
  }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
@@ -585,7 +625,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(!sales.length)return null;
   if(decision.candidates.length&&decision.candidates.some(rule=>!sales.some(r=>r.id===rule.id)))return null;
   if(sales.length===1)return choose(sales[0],{kind:'ad_sales'},prefillInput||message);
-  return adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:'');
+  const opening=adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:'');
+  // Product interest identifies the topic, not a completed menu choice.
+  if(productInterest(message)&&matcher.quickFor?.('purchase',message,clock)?.id===sales[0].id)opening.reason.recognizedIntent='Purchase';
+  return opening;
  }
  if(waiting){
   const n=/^\d{1,2}$/.test(input)?Number(input):null;

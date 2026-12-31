@@ -1,6 +1,7 @@
 'use strict';
 const {statement}=require('./sql.cjs');
 const {isCountryName}=require('./customer-attribution.cjs');
+const {supportFollowup}=require('./support-followup.cjs');
 const {faultReport,mentionsEquipment}=require('./intent-evidence.cjs');
 
 const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim().replace(/[.!?。！？।]+$/u,'').trim();
@@ -18,6 +19,48 @@ const origin=t=>t.length<=600&&/\b(?:camera|recorder|[dnx]vr)s?\b/u.test(t)&&
  /\b(?:is (?:this|the) (?:product|camera) manufactured by|(?:do you|your company) (?:actually )?manufactures? (?:or (?:supply|supplies) )?(?:this|these|such))\b/u.test(t)&&
  !/\b(?:not|no|cannot|can't|broken|problem|failure|refund|replacement)\b/u.test(t);
 
+// Parse only an actual numbered staff menu. Require distinct options and
+// unambiguous per-line labels, including translated labels with English glosses.
+function staffOption(text,answer){
+ if(!/^[1-4]$/u.test(answer)||text.length>900)return '';
+ const choices=new Map();
+ for(const line of text.normalize('NFKC').split(/\r?\n/u)){
+  const parts=/^\s*([1-4১-৪])[.)、:]\s*(.{1,65})$/u.exec(line);
+  if(!parts)continue;
+  const index=parts[1].replace(/[১-৪]/u,c=>String(c.charCodeAt(0)-0x9e6));
+  const label=clean(parts[2]).replace(/^[^a-z]{1,42}\((purchase|distributor|support|oem\/odm)\)$/u,'$1');
+  const intent=({'purchase':'Purchase','buy products':'Purchase','采购询价':'Purchase','distributor':'Distributor','代理合作':'Distributor','oem/odm':'OEM/ODM','support':'Support','technical support':'Support','技术支持':'Support'})[label];
+  if(typeof intent!=='string'||choices.has(index)||[...choices.values()].includes(intent))return '';
+  choices.set(index,intent);
+ }
+ return choices.size>=2&&Array.from(choices.keys()).join('')==='1234'.slice(0,choices.size)?choices.get(answer)||'':'';
+}
+function staffAnswer(body,t,previous,age){
+ const prompt=clean(body);
+ if(age<30*minute){
+  const choice=staffOption(body,t);
+  if(choice)return {intent:choice,context:'staff_menu'};
+  if(equipmentPrompt.test(prompt)&&offline.test(t))return {intent:'Support',context:'status'};
+  const oem=/^(?:oem(?:\/odm)?|odm|private label|your own brand|贴牌|定制)$/u;
+  if(oem.test(prompt)&&/^(?:can (?:your company|you)|does your company) (?:do|make|produce) (?:it|that|this)\b/u.test(t)&&!/\b(?:not|instead|repair|problem)\b/u.test(t))return {intent:'OEM/ODM',context:'custom_order'};
+ }
+ if(previous&&['Support','Technical support'].includes(previous.intent))return null;
+ if(amountPrompt.test(prompt)&&quantity.test(t))return {intent:'Purchase',context:'quantity'};
+ if(prompt.length>200||age>=120*minute)return null;
+ if(/\b(?:how many (?:pcs|units|pieces) (?:do|would) (?:u|you) (?:need|want)|which model do you need and (?:how|hoe) many (?:pcs|pieces))$/u.test(prompt)&&
+    !/\b(?:repair|replace|photos?|images?|pictures?|failed|faulty|broken|not|defective)\b/u.test(prompt)&&
+    (quantity.test(t)||/^(?:i|we) (?:need|want) (?:one|two|three|\d{1,4}) \d{1,3}\s?ch$/u.test(t)))return {intent:'Purchase',context:'quantity'};
+ if(/^(?:yes|correct|yes please|是的|对的)$/u.test(t)&&
+    /\bare you looking (?:for|to buy) (?:an? |the )?(?:[dnx]vr|camera|recorder) (?:with (?:the )?)?model (?:number |no\.? )?[\w-]{3,35}$/u.test(prompt)&&
+    !/\b(?:or|not|repair|problem|support|fault|broken|instead)\b/u.test(prompt.slice(prompt.lastIndexOf('are you looking'))))return {intent:'Purchase',context:'model_confirmation'};
+ if(/\b(?:nearest|local) (?:branch|dealer|distributor)\b/u.test(prompt)&&/\b(?:location|address|city|country)\b/u.test(prompt)&&
+    /^(?:[\p{L}.-]{2,30}[, ]+){0,2}[\p{L}.-]{2,30}$/u.test(t)&&isCountryName(t.split(/[, ]+/u).at(-1))&&
+    !/\b(?:not|from|except|outside|instead|no|never|in|but)\b/u.test(t))return {intent:'Local distributor inquiry',context:'region'};
+ const person=/^what(?:'s| is) (?:the )?(\p{L}{2,24})(?:'s)? (?:phone |whatsapp )?number$/u.exec(t);
+ if(person&&prompt.split(/[^\p{L}]+/u).includes(person[1])&&/\b(?:will|can) (?:contact|provide|send|give)\b/u.test(prompt)&&/\b(?:quote|quotation|pricing|price)\b/u.test(prompt))return {intent:'Human assistance',context:'staff_contact'};
+ return null;
+}
+
 function continuation(body,{prior,staff,received}){
  const t=clean(body);
  if(!t||t.length>600)return null;
@@ -27,10 +70,7 @@ function continuation(body,{prior,staff,received}){
  const previous=prior[0],lastStaff=staff&&(!previous||staff.created>=previous.received);
  if(lastStaff){
   if(!['sent','device_sent'].includes(staff.state)||staff.created>=received||staff.created<=received-1440*minute||staff.created===previous?.received)return null;
-  const prompt=clean(staff.body);
-  if(amountPrompt.test(prompt)&&quantity.test(t)&&(!previous||!['Support','Technical support'].includes(previous.intent)))return result('Purchase','quantity');
-  if(received-staff.created<30*minute&&equipmentPrompt.test(prompt)&&offline.test(t))return result('Support','status');
-  return null;
+  return staffAnswer(staff.body,t,previous,received-staff.created);
  }
  // Read through a short burst of photos and diagnostic captions only.
  // Never take a category from the contact record, staff prose or a review label.
@@ -51,10 +91,12 @@ function continuation(body,{prior,staff,received}){
    break;
   }
   const age=received-p.received;
+  if(age<30*minute&&p.intent==='OEM/ODM'&&/\b(?:can|could|would) you (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&!/\b(?:not|no|failed|cannot|defect|repair)\b/u.test(t))return result('OEM/ODM','compatibility');
   if(age<120*minute&&p.intent==='OEM/ODM'&&origin(t))return result('OEM/ODM','origin');
   if(age>=30*minute)break;
   if(p.intent==='Support'||p.intent==='Technical support'){
-   if(help.test(t)||offline.test(t)||faultReport(t,true))return result('Support','symptom');
+   if(help.test(t)||offline.test(t)||faultReport(t,true)||supportFollowup(t,{intent:'Support'})||
+      /^(?:he|she|they|the technician) (?:is|was|are|were) not (?:online|available)(?: yet)?$/u.test(t))return result('Support','symptom');
    if(media&&deviceNote.test(t))return result('Support','equipment');
   }
   if(mentionsEquipment(p.body)&&(offline.test(t)||faultReport(t,true)))return result('Support','symptom');
@@ -81,7 +123,7 @@ function handoffIntent(db,matcher,m,clock,resumedAt=0){
    FROM messages WHERE phone=? AND received>? AND received<=? AND (received<? OR rowid<?)
    ORDER BY received DESC,rowid DESC LIMIT ?`).all(m.phone,start,m.received,m.received,m.seq,
     deviceNote.test(clean(m.body))?20:8);
- const staff=statement(db,`SELECT created,state,substr(body,1,201) body FROM outgoing
+ const staff=statement(db,`SELECT created,state,substr(body,1,901) body FROM outgoing
    WHERE phone=? AND created>? AND created<=? ORDER BY created DESC,rowid DESC LIMIT 1`).get(m.phone,start,m.received);
  const found=continuation(m.body,{prior,staff,received:m.received});
  if(!found)return null;
@@ -98,10 +140,12 @@ function pausedDecision(db,matcher,m,route,clock,resumedAt){
  const kind=route?.reason?.kind;
  // A linked device may have asked the question before any inbound existed.
  // In that case the normal router only proposes its unsent welcome menu.
- if(!route||kind==='fallback'||kind==='directory'&&!route.reason.recognizedIntent){
+ if(kind==='service_offer'||kind==='licensing'||kind==='visit'||kind==='contractor_intro'&&route.reason.recognizedIntent==='Commercial inquiry')return {intent:'Commercial inquiry',context:kind,replace:false};
+ if(!route||kind==='fallback'||kind==='directory'&&!route.reason.recognizedIntent||kind==='human_request'){
   if(matcher.decide(m.body,clock).candidates.length)return null;
   const context=handoffIntent(db,matcher,m,clock,resumedAt);
   if(context)return {...context,replace:false};
+  if(kind==='human_request')return null;
   // A manufacturer / supply enquiry without an OEM brief is commercial.
   // It does not imply either a private-label order or a sales attachment.
   const t=clean(m.body);
@@ -114,7 +158,7 @@ function pausedDecision(db,matcher,m,route,clock,resumedAt){
  const intent=route.match.intent;
  if(!roles.has(intent)&&!['Local distributor inquiry','Technical parameter inquiry','Commercial inquiry'].includes(intent))return null;
  const replace=['explicit_request','device_fault','local_dealer','project','buying_request'].includes(kind);
- if(!replace&&!['match','product','product_list','technical_parameters','contractor_project'].includes(kind))return null;
+ if(!replace&&!['match','product','product_list','technical_parameters','contractor_project','integration'].includes(kind))return null;
  return {intent,replace};
 }
 module.exports={handoffIntent,continuation,pausedDecision};

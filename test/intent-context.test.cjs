@@ -425,3 +425,90 @@ test('ad choices respect traditional Chinese exclusions and separate lens config
   assert.notEqual(ad(t).intent,'Technical parameter inquiry',t);
  }
 });
+
+test('operator menus need explicit numbered roles in the last confirmed send',()=>{
+ const menu='How can we help?\n1. Distributor\n2. Technical support\n3. Purchase';
+ assert.equal(follow('2',[],asked(menu)),'Support');
+ assert.equal(follow('3',[],asked(menu,'device_sent')),'Purchase');
+ assert.equal(follow('2',[],asked('১. পণ্য (Purchase)\n২. সহায়তা (Support)')),'Support');
+ for(const prompt of ['1. Camera\n2. Support','2. Support','1. Purchase\n2. Purchase','1. Purchase\n2. OEM or Support','1. Purchase\n2. Distributor (Support)']){
+  assert.equal(follow('2',[],asked(prompt)),undefined,prompt);
+ }
+ for(const state of ['uncertain','failed','device_history','pending'])assert.equal(follow('2',[],asked(menu,state)),undefined);
+ assert.equal(follow('2',[],asked(menu,'sent',1800000)),undefined);
+ assert.equal(follow('2',[previous('','hello',10)],asked(menu)),undefined);
+ assert.equal(follow('2',[],asked('How many pieces do you need?')),undefined);
+});
+test('adjacent quantity, location and model questions require matching answer types',()=>{
+ assert.equal(follow('16 pcs',[],asked('Hi, which model do you need and how many pcs?')),'Purchase');
+ assert.equal(follow('12 pcs',[],asked('How many pcs do u need?')),'Purchase');
+ assert.equal(follow('I need one 64ch',[],asked('For this order how many pcs do u need?')),'Purchase');
+ assert.equal(follow('2 pcs',[],asked('How many faulty pcs do you need?')),undefined);
+ const model='Just to confirm, are you looking for a camera with the model number TEST-42?';
+ assert.equal(follow('Yes',[],asked(model)),'Purchase');
+ for(const q of ['Need a camera?','Are you looking for a technician?','Is the device online?', 'Are you looking for a camera with model XYZ or a recorder?']){
+  assert.equal(follow('Yes',[],asked(q)),undefined);
+ }
+ assert.equal(follow('Yes',[],asked(model,'sent',7200000)),undefined);
+ const place='Please tell me your city so we can locate your nearest dealer.';
+ assert.equal(follow('Kumasi, Ghana',[],asked(place)),'Local distributor inquiry');
+ assert.equal(follow('Not Ghana',[],asked(place)),undefined);
+ assert.equal(follow('Ghana',[],asked('What are your requirements?')),undefined);
+});
+test('context-only hints are not evidence after a topic change',()=>{
+ assert.equal(follow('He was not available',[previous('Support')]),'Support');
+ assert.equal(follow('She is not online yet',[previous('Purchase')]),undefined);
+ assert.equal(follow('What is the Alex number?',[],asked('Alex will send you our quote.')),'Human assistance');
+ assert.equal(follow('What is the order number?',[],asked('Alex will send a quote.')),undefined);
+ assert.equal(follow('Can your company make that for me?',[],asked('OEM?')),'OEM/ODM');
+ assert.equal(follow('Can your company make that for me?',[],asked('Can you share a quantity?')),undefined);
+});
+test('seller quote prompts only open the ad menu and never become purchase orders',()=>{
+ const quote='Could you briefly describe your requirements? We can provide a quotation for you.';
+ const a=runConversation(matcher,[quote,quote,'2'],{advertisement:true,clock});
+ assert.equal(a[0].reason.kind,'ad_choice');
+ assert.equal(a[1].reason.kind,'ad_prefill');
+ for(const r of a.slice(0,2))assert.equal(r.mediaId,'');
+ assert.equal(a[1].reply,'');assert.equal(a[2].intent,'Distributor');
+ assert.equal(runConversation(matcher,[quote+' I want to buy 12 cameras.'],{advertisement:true,clock})[0].intent,'Purchase');
+});
+test('a list of optional services does not outweigh concrete wholesale sourcing',()=>{
+ const buy='We are interested in purchasing outdoor cameras at wholesale prices. We would also like to know about OEM, warranty and technical support.';
+ assert.equal(turn(buy).intent,'Purchase');
+ assert.equal(turn(buy+' I lost my NVR password.').intent,'Support');
+ assert.equal(turn('We are looking for a production partner to launch a new camera range under our brand with ONVIF support.').intent,'OEM/ODM');
+ assert.equal(turn('We are seeking a business partnership. Please send reseller pricing, authorized dealer opportunities, OEM and warranty terms.').intent,'Distributor');
+ assert.equal(turn('请问你们做平台设计授权和工艺转移吗？我们自行量产。').intent,'Commercial inquiry');
+ assert.equal(turn('请问需要你们贴牌定制并提供平台技术授权').intent,'OEM/ODM');
+});
+test('pre-sales integration requests need an action and receive no sales file',()=>{
+ const q='Could you make our devices compatible with another mobile platform?';
+ const intent=turn(q);
+ assert.equal(intent.intent,'OEM/ODM');assert.equal(intent.mediaId,'');
+ assert.notEqual(turn('Are the cameras compatible with our mobile platform?').intent,'OEM/ODM');
+ assert.notEqual(turn('Can you make our devices compatible with this platform? I forgot my password.').intent,'OEM/ODM');
+});
+test('do not route third-party promotions to sales or device support',()=>{
+ for(const s of ['We provide logistics and freight services for importers.','我们帮客户找海外买家，也有独立站服务。','Camera available! Features include remote viewing. For sales inquiries please contact us.']){
+  const r=turn(s);assert.equal(r.intent,'Commercial inquiry',s);assert.equal(r.mediaId,'');assert.equal(r.state,'handoff');
+ }
+ assert.equal(turn('We provide logistics services. I need to buy cameras.').intent,'Purchase');
+});
+test('project backgrounds, site visits and language-specific requests are distinct',()=>{
+ for(const s of ['我们是做安防工程的','我這邊是做工程的','We are currently working on construction projects.','Tenders, schools and hospitals projects.']){
+  const r=turn(s);assert.equal(r.reason.recognizedIntent||r.intent,'Commercial inquiry',s);assert.equal(r.mediaId,'');
+ }
+ const b=runConversation(matcher,['我們是做工程的。','1'],{clock,advertisement:true});
+ assert.equal(b[1].intent,'Purchase');
+ assert.equal(turn('Could you share your office address?').intent,'Commercial inquiry');
+ assert.equal(turn('Anyone there?').intent,'Human assistance');
+ assert.equal(turn('My camera is not working. Please help me.').intent,'Support');
+ assert.equal(turn('Which software do we use?\nPlease show the interface.').intent,'Technical parameter inquiry');
+});
+test('short requests retain boundaries for products, credentials and support',()=>{
+ for(const s of ['We require multiple NVRs with 4K','This is the type of camera that we want','Could you check? We need the products within 4 days.','Please send us the pro forma invoice.']){
+  assert.equal(turn(s).intent,'Purchase',s);
+ }
+ for(const s of ['Recorder pass wor resate please','PWD error: 3f09e2','Here are the model number and error code'])assert.equal(turn(s).intent,'Support',s);
+ for(const s of ['Please send the image files','My payment failed','Need DVRs for repair','The password reset was successful'])assert.equal(faultReport(s),false);
+});
