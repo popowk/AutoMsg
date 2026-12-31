@@ -43,6 +43,11 @@ function mentionsEquipment(message){
 function faultReport(message,equipment=false){
  const t=clean(message);
  if(!t||t.length>700)return false;
+ // Account recovery on a replacement phone needs both a device and an
+ // explicit unlink request. A pre-sales question about unbinding is not one.
+ if(device.test(t)&&/\b(?:lost my phone|(?:a|my) new phone|changed my phone)\b/u.test(t)&&
+   /\b(?:please|kindly|want to|need to|could you) (?:unbind|unlink) (?:my|our|the) (?:previous|old) account\b/u.test(t)&&
+   !commercial.test(t)&&!negative.test(t)&&!/\b(?:if|already|before buying|resolved)\b/u.test(t))return true;
  // Unbound is often used as a verb. A device already unbound is not a request.
  if(/^(?:(?:hi|hello)[, ]+)?(?:(?:i|we) (?:want|need|would like) to |(?:please|pls|plz|kindly) (?:help (?:me|us) (?:to )?)?|how (?:do|can) (?:i|we) |(?:can|could) you (?:please )?)(?:unbind|unbound|unlink) (?:my|our|this|the) (?:jovision )?(?:devices?|cameras?|[dnx]vr|recorder)(?: from (?:my|the|an?) (?:old |previous )?account)?(?: please)?[.!?]*$/u.test(t))return true;
  if(/^(?:my |our |the )?(?:[dnx]vr|camera|recorder) pass wor(?:d)? (?:reset|resset|resett|resetting|recovery|recover|forgot(?:ten)?|forget|change)(?: pl[sz]| please)?[.!?]*$/u.test(t))return true;

@@ -94,8 +94,8 @@ function distributorApplication(t){
  // Only an explicit agency application is a distribution request. An
  // existing agent, a vacancy, or a request to speak to one is insufficient.
  if(/^(?:(?:hi|hello)[, ]+)?(?:(?:how (?:can|do)|can|could) (?:i|we) |(?:i|we) (?:want|wish|would like) to )(?:become|apply (?:as|to be|to become)) (?:your (?:(?:local|regional|authorized|authorised) )?|(?:a|an) (?:local|regional|authorized|authorised) )agent(?: for (?:jovision|your products))?[ .!?]*$/u.test(t))return true;
- const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|regional|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
- if(rights.test(t))return true;
+ const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|formal|regional|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
+ if(rights.test(t)&&!/\b(?:not|never|no longer) (?:interested in|seeking|looking for) (?:an? |the |your )?(?:formal |exclusive |local |official |regional )?(?:distributorship|dealership|distribution rights|distribution partnership)\b/u.test(t))return true;
  // A menu heading on its own is not enough to outweigh a support request.
  return /^(?:distributor|dealer|reseller)[ \t]*[:\r\n]/u.test(t)&&
   /\b(?:distributor|dealer|reseller)\s+(?:target|policy|program|requirements?|terms|price list)\b/u.test(t)&&

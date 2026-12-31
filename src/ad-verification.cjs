@@ -1,0 +1,36 @@
+'use strict';
+const {runConversation}=require('./reception-tools.cjs');
+
+// Synthetic scenarios, separate from customer holdouts and never embedded.
+// Check the actual two-choice menu and the configured outgoing media.
+const scenarios=[
+ ['I would like to purchase CCTV cameras','Purchase'],
+ ['Please ship us three camera samples','Purchase'],
+ ['I want to become your regional distributor','Distributor'],
+ ['Saya ingin menjadi pengedar','Distributor'],
+ ['我们希望成为你们的代理商','Distributor'],
+ ['Where is your local distributor in Kenya?','Local distributor inquiry'],
+ ['আমি ডিভিআর পাসওয়ার্ড ভুলে গেছি','Support'],
+ ['I cannot log in','Support'],
+ ['Can u speak manderin?','language_preference'],
+ ['Thank u!','acknowledgement'],
+ ['9','ad_wait'],
+ ['4 pic','ad_wait']
+];
+function verifyAdMenu(matcher,clock){
+ const options={clock,advertisement:true};
+ const opening=runConversation(matcher,['Hello'],options)[0];
+ if(opening.reason?.kind!=='ad_choice'||opening.state!=='directory')return {available:false,rows:[]};
+ const rows=scenarios.map(([text,expected])=>{
+  const turn=runConversation(matcher,['Hello',text],options)[1];
+  const kind=turn.reason?.kind;
+  const actual=turn.state==='directory'?kind:turn.intent==='Technical support'?'Support':turn.intent;
+  const attachment=!!turn.mediaId;
+  const passed=actual===expected&&(!attachment||['Purchase','Distributor'].includes(expected))&&
+   (expected!=='language_preference'||turn.language==='zh')&&
+   (!['acknowledgement','ad_wait'].includes(expected)||!turn.reply);
+  return {text,expected,actual:actual||'',attachment,passed};
+ });
+ return {available:true,rows};
+}
+module.exports={verifyAdMenu};

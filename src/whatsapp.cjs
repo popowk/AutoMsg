@@ -18,6 +18,7 @@ const {captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-
 const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
 const {classifyDetailed}=require('./cloud-intent.cjs');
 const {createLearning}=require('./intent-learning.cjs');
+const {pausedDecision}=require('./handoff-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {lid}=require('./message-address.cjs');
 const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
@@ -804,6 +805,15 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
             .all(m.phone,m.received,m.received,m.seq,m.received+30000).map(row=>row.body):[];
           route=confirmConflict(rules,m.body,options,route,prior?.ruleId,following);
         }
+        // Classification is local and separate from delivery. Keep the existing
+        // opt-in support follow-up path, never resume a flow or send a file here.
+        const paused=c.paused&&s?.enabled&&!s.archived&&!supportRoute&&!followup&&!cloud&&
+          !m.attachment&&!m.quiet_ack&&!state&&!advertisement&&m.received>c.automation_resumed_at&&
+          m.received+999>=c.takeover_at&&!pendingStop(db,m.phone)&&
+          pausedDecision(db,rules,m,route,clock,c.automation_resumed_at);
+        if(paused?.context){
+          route={reason:{kind:'handoff_context',context:paused.context},match:{intent:paused.intent},plan:{}};
+        }
         const {rule,match,plan}=route||{},switching=route?.reason?.kind==='switch';
         // Record the actual local decision, not a guessed confidence or a
         // successful-delivery claim. Never include raw attachment locators.
@@ -812,6 +822,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
           if(activeMenu&&!state.confirmIntent&&!state.postAttachment)trace.menuMode=state.adChoice?'ad':'menu';
           if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
+          if(reason.kind==='handoff_context')trace.context=reason.context;
           if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};
           if(cloud?.result&&['cloud_intent','ad_handoff','menu_handoff'].includes(reason.kind)){trace.semantic={intent:cloud.result.intent,score:Number(cloud.result.score.toFixed(3)),margin:Number(cloud.result.margin.toFixed(3))};}
           if(reason.from)trace.from=String(reason.from).slice(0,120);
@@ -821,6 +832,12 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           saveDecision.run(JSON.stringify(trace),m.id);
         }
         if(!s?.enabled||s.archived||(c.paused&&!supportRoute)){
+          if(paused&&!c.intent_manual&&paused.intent!==c.intent){
+            statement(db,`UPDATE contacts SET intent=? WHERE phone=? AND paused=1 AND opted_out=0 AND intent_manual=0
+              AND (intent IN ('','Human assistance') OR ?=1)
+              AND NOT EXISTS(SELECT 1 FROM messages WHERE phone=? AND (received>? OR (received=? AND rowid>?)))`)
+              .run(paused.intent,m.phone,Number(paused.replace),m.phone,m.received,m.received,m.seq);
+          }
           if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(match.intent,m.phone);
           set(c.paused?'paused':'disabled',followup?'Support':plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
