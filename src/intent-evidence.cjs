@@ -30,8 +30,10 @@ function technologyTransfer(message){
  const t=clean(message);
  const designOnly=/(?:不是|不需要|不找)\s*(?:oem|odm|代工|贴牌)/u.test(t)&&
   /(?:原理图|电路图|pcb\s*(?:文件|图纸))/u.test(t)&&/(?:授权费|方案费|生产资料)/u.test(t);
- return t.length<=1500&&(designOnly||/(?:设计|平台|技术)授权|(?:技术|工艺)转移/u.test(t))&&
-  /(?:平台|方案|图纸|技术资料|授权费|主板|电路图|原理图|专利|量产)/u.test(t)&&
+ // A manufacturing brief can include technology transfer. A licensing
+ // conversation additionally needs proof of in-house production or fees.
+ const inHouse=/(?:自建|自有|自己|自行|本地化).{0,15}(?:量产|组装|制造|产线|生产)|授权费|按台提成/u.test(t);
+ return t.length<=1500&&(designOnly||inHouse&&/(?:设计|平台|技术)授权|(?:技术|工艺)转移/u.test(t))&&
   !/(?:委托|需要|想做|希望|同时|也要)\s*(?:贵司|你们)?\s*(?:oem|odm|贴牌|代工)|不需要(?:设计|技术|平台)授权|维修|报修|无法登录|密码/u.test(t);
 }
 // Prefilled seller-side copy can come back as inbound text. Only the
@@ -43,15 +45,16 @@ function businessContext(message){
  const t=clean(message);
  if(!t||t.length>2200||faultReport(t)||/\b(?:do not|don't|no longer|cancelled|not interested|jobs?|vacancy|password|broken|faulty|cannot|warranty claim|failed)\b/u.test(t))return '';
  if(technologyTransfer(t))return 'licensing';
- if(t.length<500&&/\b(?:(?:can|could|would) you|(?:know|ask|check) (?:if|whether) you (?:can|could)) (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&/\b(?:platform|system|mobile app|application|software|firmware|sdk|vms)\b/u.test(t)&&!/\b(?:not|no|already|trouble|install|repair|use|support)\b/u.test(t))return 'integration';
+ if(t.length<500&&/\b(?:(?:can|could|would) you|(?:(?:know|ask|check) |^)(?:if|whether) you (?:can|could)) (?:please )?make (?:these|those|your|the|our) (?:cameras|products|devices|recorders) compatible with\b/u.test(t)&&/\b(?:platform|system|mobile app|application|software|firmware|sdk|vms)\b/u.test(t)&&!/\b(?:not|no|already|trouble|install|repair|use|support)\b/u.test(t))return 'integration';
  if(/^(?:没有[, ]*|沒有[, ]*)?(?:我|我们|我們|本公司)(?:这边|這邊)?(?:是|主要)?(?:从事|從事|做|承接)(?:安防|监控|監控)?工程(?:项目|項目|的)?[。.!！]*$/u.test(t))return 'contractor';
  if(/^(?:(?:hi|hello)[, ]+(?:how (?:are )?(?:u|you)[, ]+)?)?(?:(?:can|could|would) you (?:please )?(?:send|share)(?: (?:for )?(?:me|us))? your (?:office |company )?(?:address|location)|(?:i|we) (?:want|would like) to visit your (?:place|office|company|factory|showroom))[?.!]*$/u.test(t))return 'visit';
  if(!/\b(?:want|need|ordering|buy|purchase|seeking|interested in|looking to|please quote|quotation|i am looking for)\b/u.test(t)&&(
     /(?:我们|我司).{0,30}(?:找海外买家|获客|推广服务)/u.test(t)&&/\bseo\b|独立站|营销服务/u.test(t)||
     /\bwe (?:are )?(?:providing|provide|offer) (?:air |sea )?(?:cargo|freight|logistics)\b/u.test(t)&&/\b(?:services?|shipping|ticketing)\b/u.test(t)||
     /\b(?:cctv|camera|[dnx]vr)\b.{0,18}\bavailable\b/u.test(t)&&/\bfeatures\b/u.test(t)&&/\b(?:dealer|sales|trade) inquir(?:y|ies)\b.{0,30}\bcontact\b/u.test(t)))return 'service_offer';
- if(/^(?:we|i) (?:am |are )?(?:currently )?work(?:ing)? (?:for|on) (?:[a-z-]+ ){0,2}projects[.!]*$/u.test(t)||
-    /^(?:bids?|tenders?)[, ]+(?:(?:public|government|private|schools?|commercial|hotels?|and|hospitals?)[, ]+){1,5}projects?[.!]*$/u.test(t)||
+ // An industry list needs a previous contractor introduction. A statement
+ // about the sender's own project work can open a menu without a sale.
+ if(/^(?:we|i) (?:am |are )?(?:currently )?work(?:ing)? (?:for|on) (?:(?:cctv|surveillance|security|installation) )?projects[.!]*$/u.test(t)||
     /^(?:new|ongoing|current) (?:cctv |security )?project (?:with|using) (?:jovision|your cameras|your products)(?: continue[sd]?)?[.!]*$/u.test(t))return 'project_background';
  return '';
 }

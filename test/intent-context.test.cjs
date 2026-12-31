@@ -478,6 +478,7 @@ test('a list of optional services does not outweigh concrete wholesale sourcing'
  assert.equal(turn(buy+' I lost my NVR password.').intent,'Support');
  assert.equal(turn('We are looking for a production partner to launch a new camera range under our brand with ONVIF support.').intent,'OEM/ODM');
  assert.equal(turn('We are seeking a business partnership. Please send reseller pricing, authorized dealer opportunities, OEM and warranty terms.').intent,'Distributor');
+ assert.equal(turn('生产线需要平台设计授权和工艺转移。').intent,'OEM/ODM');
  assert.equal(turn('请问你们做平台设计授权和工艺转移吗？我们自行量产。').intent,'Commercial inquiry');
  assert.equal(turn('请问需要你们贴牌定制并提供平台技术授权').intent,'OEM/ODM');
 });
@@ -485,6 +486,7 @@ test('pre-sales integration requests need an action and receive no sales file',(
  const q='Could you make our devices compatible with another mobile platform?';
  const intent=turn(q);
  assert.equal(intent.intent,'OEM/ODM');assert.equal(intent.mediaId,'');
+ assert.equal(turn('If you can make the cameras compatible with my platform?').intent,'OEM/ODM');
  assert.notEqual(turn('Are the cameras compatible with our mobile platform?').intent,'OEM/ODM');
  assert.notEqual(turn('Can you make our devices compatible with this platform? I forgot my password.').intent,'OEM/ODM');
 });
@@ -495,9 +497,13 @@ test('do not route third-party promotions to sales or device support',()=>{
  assert.equal(turn('We provide logistics services. I need to buy cameras.').intent,'Purchase');
 });
 test('project backgrounds, site visits and language-specific requests are distinct',()=>{
- for(const s of ['我们是做安防工程的','我這邊是做工程的','We are currently working on construction projects.','Tenders, schools and hospitals projects.']){
+ for(const s of ['我们是做安防工程的','我這邊是做工程的','We are currently working on installation projects.']){
   const r=turn(s);assert.equal(r.reason.recognizedIntent||r.intent,'Commercial inquiry',s);assert.equal(r.mediaId,'');
  }
+ for(const topic of ['School and hotel projects.','Tenders, schools and hospitals projects.','We work on unrelated projects.']){
+  const r=turn('Hi',topic);assert.notEqual(r.reason?.recognizedIntent||r.intent,'Commercial inquiry');assert.ok(!r.mediaId);
+ }
+ assert.equal(turn('We install CCTV systems as contractors.','Tenders, schools and hospitals projects.').intent,'Commercial inquiry');
  const b=runConversation(matcher,['我們是做工程的。','1'],{clock,advertisement:true});
  assert.equal(b[1].intent,'Purchase');
  assert.equal(turn('Could you share your office address?').intent,'Commercial inquiry');
