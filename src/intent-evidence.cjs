@@ -1,7 +1,7 @@
 'use strict';
 // Text-only evidence for the current turn. Never treat a customer category,
 // a reply from staff, or the content of a training label as a request.
-const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[’]/gu,"'").replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ').trim();
+const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[’]/gu,"'").replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ').trim().replace(/ ([.!?]+)$/u,'$1');
 const device=/\b(?:cameras?|cctv|[dnx]vrs?|recorders?|ipcs?|cloudsee|jvs-[a-z0-9-]+)\b|摄像[机头]|录像机|监控设备|ক্যামেরা|ডিভিআর|এনভিআর|क्यामेरा|كاميرا|kamera\b/iu;
 const owned=/\b(?:my|our|(?:i|we) (?:have|use)|using|installed|bought|purchased|already)\b|我的|我家|在用|已安装|আমার|আমাদের|ব্যবহার|কিনেছি|मेरो|saya\b/iu;
 const negative=/\b(?:don't|do not|not (?:interested|looking|wanting|buying|need|want)|no need|no longer|never)\b|不需要|不想|不要|无需|চাই না/u;
@@ -45,7 +45,9 @@ function faultReport(message,equipment=false){
  if(!t||t.length>700)return false;
  // Unbound is often used as a verb. A device already unbound is not a request.
  if(/^(?:(?:hi|hello)[, ]+)?(?:(?:i|we) (?:want|need|would like) to |(?:please|pls|plz|kindly) (?:help (?:me|us) (?:to )?)?|how (?:do|can) (?:i|we) |(?:can|could) you (?:please )?)(?:unbind|unbound|unlink) (?:my|our|this|the) (?:jovision )?(?:devices?|cameras?|[dnx]vr|recorder)(?: from (?:my|the|an?) (?:old |previous )?account)?(?: please)?[.!?]*$/u.test(t))return true;
- if(/^(?:my |our |the )?(?:[dnx]vr|camera|recorder) pass word (?:reset|resetting|recovery|forgot(?:ten)?)(?: pl[sz]| please)?[.!?]*$/u.test(t))return true;
+ if(/^(?:my |our |the )?(?:[dnx]vr|camera|recorder) pass wor(?:d)? (?:reset|resset|resett|resetting|recovery|recover|forgot(?:ten)?|forget|change)(?: pl[sz]| please)?[.!?]*$/u.test(t))return true;
+ // Missing official desktop software for signing in is a support issue.
+ if(/^(?:i|we) (?:(?:have not|haven't) (?:found|located|downloaded)|(?:can't|cannot|couldn't|could not) (?:find|locate|download)) (?:the |your )?(?:official |jovision |official jovision )desktop (?:software|app|application|client) to (?:log ?in|sign ?in)(?: (?:on|from|using) (?:a |my |the |our )?(?:pc|computer|laptop|windows))?[.!?]*$/u.test(t))return true;
  // A short report of a failed login is actionable even without a model
  // number. A question about a feature or an unrelated account is not.
  if(/^(?:(?:i|we) )?(?:still )?(?:cannot|can't|can not|unable to) (?:log ?in|sign ?in)(?: (?:to|into|on|in) (?:(?:my|our|the|your) )?(?:account|app|cloudsee|jovision|device|[dnx]vr|camera))?(?: (?:anymore|again|now))?[.!]*$/u.test(t))return true;

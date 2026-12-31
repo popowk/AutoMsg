@@ -105,7 +105,14 @@ const partnerApplication=t=>/^(?:[¿¡]\s*)?(?:comment devenir|je (?:veux|souhai
 const becomingDealer=t=>/(?:\b(?:become|becoming|be|work as|apply (?:as|to be|to become)|want to be|want to become|interested in becoming|looking to become|hope to become|plan to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|\b(?:interested in|looking to|applying to)\s+(?:becoming|be|join)\s+(?:your |a |an )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
  const t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
- if(!t||t.length>500||/[\r\n@]/.test(t))return null;
+ if(!t||t.length>500||t.includes('@'))return null;
+ // A short location question may be split by a question mark or a line break.
+ // Match the whole request before relaxing whitespace for this form alone.
+ const short=t.replace(/\s+/gu,' ');
+ if(/^(?:(?:where (?:are|can i find)|do you have) (?:your |any )?local (?:agents|dealers|distributors|resellers)|(?:your )?local (?:agents?|dealers?|distributors?|resellers?)[ ,:.?!؟。-]+where(?: (?:are they|can i find them))?)$/u.test(short)){
+  return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy[lang]||dealerCopy.en,lang,place:''};
+ }
+ if(/[\r\n]/.test(t))return null;
  // Becoming a distributor is a different sales intent from finding one.
  if(becomingDealer(t)||partnerApplication(t))return null;
  // Short country questions are easy to mistake for a menu selection.
@@ -119,9 +126,6 @@ function localDealerRequest(raw,lang='en'){
  // A named importer address is a lookup for an existing partner, not an application.
  const importer=String(raw).normalize('NFKC').trim().match(/^where\s+(?:is|are)\s+(?:(?:your|the)\s+)?(?:importer|distributor|dealer)(?:['’]s)?\s+(?:(?:location|address|located)\s+)?(?:in|near)\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?！!.\s]*$/iu);
  if(importer){const place=importer[1].trim().replace(/[.!,]+$/u,'').trim();if(place)return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.en,lang:'en',place};}
- if(/^(?:(?:where (?:are|can i find)|do you have) (?:your |any )?local (?:agents|dealers|distributors|resellers)|(?:your )?local (?:agents?|dealers?|distributors?|resellers?)[ ,:.-]+where(?: (?:are they|can i find them))?)$/u.test(t)){
-  return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy[lang]||dealerCopy.en,lang,place:''};
- }
  const cues=[
  ['en',/\b(?:local (?:dealer|distributor|agent|reseller|store)|(?:dealer|distributor|agent|reseller|store) (?:in|near) |(?:where|how) (?:can|do) i (?:buy|find|contact) (?:your |a |the )?(?:dealer|distributor|agent|reseller)|(?:dealer|distributor|agent|reseller) (?:near me|in my country)|(?:do you|does (?:jovision|your company)) have (?:a |an |any |your )?(?:local )?(?:dealers?|distributors?|agents?|resellers?)|(?:i|we) (?:need|want|am looking for|are looking for) (?:a |an |your |local )?(?:dealer|distributor|agent|reseller)|(?:buy|purchase|order) from (?:your|a|the) (?:local )?(?:dealer|distributor|agent|reseller))\b/iu],
  ['zh',/(?:当地|本地|附近)(?:代理商?|经销商|门店)|(?:哪里|哪儿|有没有|有无|怎么找|想找|需要|寻找)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)|(?:有|有没有)(?:你们的|当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?|(?:代理商|经销商)(?:在哪里|在哪儿|联系方式|地址)|(?:在|位于)[\p{L}\p{M}]{2,25}(?:有|是否有)?(?:当地|本地)?(?:代理商|经销商|代理|经销)(?:吗|呢)?/u],
@@ -254,7 +258,11 @@ function specialRequest(message,lang='en'){
     !/\b(?:not|can['’]t|cannot|unable|failed|stuck|problems?|issues?|errors?|crash(?:es|ing)?|broken|password|support|repair|buy|order|prices?|quote|quotation|cost|oem|odm|dealer|distributor|catalog(?:ue)?|license|log ?in|won['’]t|doesn['’]t|missing|stopped|working)\b/u.test(info)){
   return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang:'en',reply:followup.en,handoff:true,manualOnly:true};
  }
- if(/[\r\n]/.test(t))return null;
+ const dealerAnswer=()=>{
+  const dealer=localDealerRequest(raw,lang);
+  return dealer?{...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place}:null;
+ };
+ if(/[\r\n]/.test(t))return dealerAnswer();
  // A single request for both verified contact channels must not be
  // mistaken for a product answer in an active purchase flow.
  const channels=/^(?:(?:(?:what (?:is|are)|what's|can you|could you|please|may i|can i|could i) )?(?:(?:send|share|provide|give|get|have) (?:me )?)?(?:your |the |company |official )?(?:e-?mail(?: address| id)?\s*(?:and|&|,)\s*(?:your |official |company )?(?:website|web site)(?: (?:address|link))?|(?:website|web site)(?: (?:address|link))?\s*(?:and|&|,)\s*(?:your |company )?e-?mail(?: address| id)?)(?: please| pls)?|(?:请问|请提供|请发|发一下|给我)?(?:你们的|贵公司的|公司|官方)?(?:邮箱(?:地址)?(?:和|及|、|与)官网(?:地址)?|官网(?:地址)?(?:和|及|、|与)邮箱(?:地址)?))$/iu;
@@ -271,7 +279,7 @@ function specialRequest(message,lang='en'){
  if(explicit)return {kind:'location',intent:'Location',lang:explicit.lang,place:explicit.place};
  for(const [code,re] of location)if(re.test(t))return {kind:'location',intent:'Location',lang:code};
  if(partnerApplication(t))return null;
- const dealer=localDealerRequest(raw,lang);if(dealer)return {...dealer,reply:dealer.copy[dealer.place?2:0],handoff:!!dealer.place};
+ const dealer=dealerAnswer();if(dealer)return dealer;
  // These need a person to confirm the request. Preserve configured FAQ
  // wording without routing them through the default sales attachment.
  if(rejectsManufacturing(t)&&!/(?:报价|价格|询价|采购|购买|代理|故障|维修|无法|密码)/u.test(t)){
