@@ -265,3 +265,38 @@ test('combined Spanish greetings do not spend a semantic lookup or hide a concre
  }
  assert.equal(isGreeting('Hola buenas tardes, necesito ayuda con mi cámara'),false);
 });
+
+test('punctuation between two parts of a local dealer lookup does not turn it into a sales application',()=>{
+ for(const text of ['Local distributors? Where are they?', 'Your local resellers？\nWhere?', 'Local agents?! Where can I find them?', 'Local dealers ?  Where ?']){
+  for(const r of [turn(text),turn('Hello',text)]){
+   assert.equal(r.intent,'Local distributor inquiry',text);
+   assert.equal(r.mediaId,'');
+  }
+ }
+ for(const text of ['Local dealers? Where can I apply?', 'Local agents?\nWhere can I find a job?', 'Local agents? Where? I want to become a dealer.', 'Local agents? Where is my order?']){
+  assert.notEqual(turn(text).intent,'Local distributor inquiry',text);
+ }
+});
+test('spaces before terminal punctuation preserve device evidence and menu restrictions',()=>{
+ for(const text of ['Have you got a 16CH AI box ?', 'Do you have 8-channel AI boxes in stock  ？']){
+  assert.equal(turn('Hello',text).intent,'Purchase',text);
+ }
+ for(const text of ["We couldn't find your official desktop app to sign in on our laptop.",'I haven’t found the Jovision desktop client to log in .','DVR pass wor reset please !']){
+  assert.equal(turn(text).intent,'Support',text);assert.equal(turn('Hello',text).mediaId,'');
+ }
+ for(const text of ['I found the official desktop app to log in','I cannot find the desktop app for banking', 'Can I get your official desktop app for a distributor?', 'What is the pass word for this training course?']){
+  assert.equal(faultReport(text),false,text);
+ }
+ assert.notEqual(turn('Please ship me two samples ?').intent,'Purchase');
+ assert.equal(turn('Do you have 16CH AI box manuals ?').mediaId,'');
+});
+
+test('explicit local agency applications stay distinct from lookups, jobs and customer support',()=>{
+ for(const text of ['How do I become a local agent?', 'Can we apply as your regional agent?', 'I would like to become an authorized agent for Jovision.']){
+  assert.equal(turn(text).intent,'Distributor',text);
+  assert.equal(runConversation(matcher,['Hello',text],{clock,advertisement:true}).at(-1).intent,'Distributor',text);
+ }
+ for(const text of ['I am a local agent','Are you hiring a local agent?', 'I do not want to become your agent', 'How do I become a local agent for an insurance company?', 'Please connect me to your agent']){
+  assert.notEqual(turn(text).intent,'Distributor',text);
+ }
+});
