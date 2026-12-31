@@ -34,9 +34,10 @@ function requestedLanguage(message){
  if(!lines.length||lines.slice(0,-1).some(x=>!isGreeting(x)&&!isAcknowledgement(x)))return '';
  const input=lines.at(-1).replace(/[.!?。！？،؟।]+$/u,'').trim();
  if(input.length>120)return '';
- const chatRequest=input.replace(/^please[ ,]+(?=(?:can|could|would) (?:you|we) )/u,'').replace(/ (?:to|for) (?:chat(?:ting)?|talk(?:ing)?|speak(?:ing)?) with me(?=,? please$|$)/u,'').replace(/, please$/u,' please');
+ const chatRequest=input.replace(/^(?:u can|can u|you can) (?=talk |speak |chat |communicate )/u,'can you ')
+  .replace(/\bmanderin\b/u,'mandarin').replace(/^please[ ,]+(?=(?:can|could|would) (?:you|we) )/u,'').replace(/ (?:to|for) (?:chat(?:ting)?|talk(?:ing)?|speak(?:ing)?) with me(?=,? please$|$)/u,'').replace(/, please$/u,' please');
  for(const [lang,names] of Object.entries(languageNames)){
-  if(new RegExp('^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat) (?:to me )?(?:in )?|use )|in )?(?:'+names+')(?: please)?$','u').test(chatRequest))return lang;
+  if(new RegExp('^(?:(?:(?:can|could|would) (?:you|we) )?(?:please )?(?:(?:speak|talk|reply|respond|chat|communicate) (?:to me )?(?:in )?|use )|in )?(?:'+names+')(?: please)?$','u').test(chatRequest))return lang;
  }
  if(/^(?:ভাই[,، ]+)?(?:দয়া করে |দয়া করে )?বাংলা(?:য়|য়|তে)? (?:বলুন|বলেন|বলো|লিখুন|লিখেন|কথা বলুন|উত্তর দিন|কথা বলেন)$/u.test(input))return 'bn';
  if(/^(?:please )?(?:b(?:hai|haiya)[, ]+)?bangla(?: te| e)? (?:bolen|bolun|bolo)$/u.test(input))return 'bn';
@@ -95,10 +96,10 @@ function adPrefillReplyLanguage(message,{first,ad,previousLanguage,region}={}){
  return /\b(?:looking for|wanted|become (?:a|our)|buy (?:our|from)|shop (?:now|our)|request a quote|wholesale prices)\b/iu.test(headline)?'en':'';
 }
 function isGreeting(message){
- return /^(?:hi|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
+ return /^(?:hi(?: vai| bhai)?|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
- return /^(?:thanks(?: a lot)?|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
+ return /^(?:thanks(?: a lot)?|thank u|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
 }
 // Only exact, standalone acknowledgments are quiet. Questions and substantive
 // words following an acknowledgment must still reach the normal notification path.
@@ -200,6 +201,7 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
   if(!/\p{L}.*\p{L}/su.test(text)||text.length<3||isGreeting(text)||isAcknowledgement(text)||isQuietAcknowledgement(text)||isPeerAwayReply(text)||
     /\b(?:not interested|no need|not looking for|(?:do not|don['’]?t|never) (?:want|need|wish|intend))\b|不感兴趣|不想|不需要|无意/u.test(text)||
     /^(?:yes|yeah|yep|no|nope|sure|maybe|both|neither|interested|(?:i['’]?m|i am) interested|option\s*\d+|是的?|好的?|可以|都要|感兴趣|oui|non|sí|sim|نعم|لا|হ্যাঁ|না)$/u.test(text))return '';
+  if(/^[1-9]\d{0,4}\s*(?:pcs?|pieces?|units?|pic|台|个|套)$/u.test(text))return '';
   if(explicitRequestRole(message)||/^(?:https?:\/\/\S+|\S+@\S+|(?:tel|phone|whatsapp)\s*[:+ .\d-]+)$/iu.test(text))return '';
   const decision=matcher.decide(message,clock);
   return decision.match||decision.candidates.length?'':reason.kind==='ad_wait'?'ad':'menu';
@@ -215,6 +217,7 @@ function semanticMode(matcher,message,clock,reason,preferSemantic){
  const decision=matcher.decide(message,clock);
  if(!decision.match&&!decision.candidates.length)return !reason||['directory','fallback'].includes(reason.kind)?'unmatched':'';
  if(!preferSemantic)return '';
+ if(decision.match?.intent==='Support'&&/^(?:(?:hi|hello|good morning|good afternoon|good evening)[, ]+)?support[.!? ]*$/u.test(norm(message)))return '';
  const quick=rule=>rule?.receptionMode==='quick'&&rule.mode==='contains';
  const eligible=reason?.kind==='match'&&quick(matcher.find(decision.match?.id))||
   reason?.kind==='conflict'&&decision.candidates.length&&decision.candidates.every(quick);
@@ -447,6 +450,17 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  const input=norm(message);
  const waiting=valid&&Array.isArray(state.menu);
  const decision0=matcher.decide(message,clock),purchaseRule=matcher.purchaseFor?.(message,clock);
+ // Third-party media pitches mention distributors as the intended audience.
+ // Preserve explicit business requests, custom rules and active forms.
+ if(!role&&(!valid||waiting)&&input.length<=2500&&
+    /\b(?:our team (?:handles|offers|provides)|we (?:offer|provide|speciali[sz]e in))\b/u.test(input)&&
+    /\b(?:article writing|editorial (?:article|services)|media placement)\b/u.test(input)&&
+    /\b(?:publication (?:options|management)|media selection|press coverage)\b/u.test(input)&&
+    !/\b(?:need|want|seeking|looking for|buy|purchase|quote|order|repair|password|fault|failed)\b/u.test(input)&&
+    matcher.menu(clock).some(r=>r.handoff)&&!decision0.candidates.length&&
+    (!decision0.match||decision0.match.intent==='Distributor'&&matcher.find(decision0.match.id)?.receptionMode==='quick')){
+   return reviewHandoff('service_offer');
+ }
  // A local free-text fallback must respect menu scope, custom matches,
  // exclusions, hours, and ongoing forms. Never use a contact's pinned label.
  const capabilityOnly=decision0.match?.intent==='Support'&&matcher.find(decision0.match.id)?.receptionMode==='quick'&&

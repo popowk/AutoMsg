@@ -300,3 +300,91 @@ test('explicit local agency applications stay distinct from lookups, jobs and cu
   assert.notEqual(turn(text).intent,'Distributor',text);
  }
 });
+
+const {continuation}=require('../src/handoff-intent.cjs');
+const {verifyAdMenu}=require('../src/ad-verification.cjs');
+const previous=(intent,body='',age=15000,more={})=>({intent,body,received:clock-age,state:'sent',...more});
+const asked=(body,state='sent',age=1000)=>({body,state,created:clock-age});
+const follow=(body,prior=[],staff)=>continuation(body,{prior,staff,received:clock})?.intent;
+
+test('a fragment needs a matching recent topic, never just a customer category',()=>{
+ const support=previous('Support'),sales=previous('Purchase'),agent=previous('Distributor'),location=previous('Local distributor inquiry');
+ for(const s of ['Not online','Still offline','Pless help','sin conexión','还是离线','offline দেখাচ্ছে']){
+  assert.equal(follow(s,[support]),'Support',s);
+  assert.equal(follow(s,[sales]),undefined,s);
+  assert.equal(follow(s,[]),undefined,s);
+ }
+ assert.equal(follow('Not online',[previous('','I installed my NVR')]),'Support');
+ assert.equal(follow('For Ghana',[agent]),'Distributor');
+ assert.equal(follow('For Ghana',[location]),'Local distributor inquiry');
+ assert.equal(follow('Please send English translation',[location]),'Local distributor inquiry');
+ assert.equal(follow('For Ghana',[sales]),undefined);
+ assert.equal(follow('For a project',[agent]),undefined);
+ assert.equal(follow('Do you sell solar panels?',[sales]),'Purchase');
+ assert.equal(follow('6 pcs',[sales]),'Purchase');
+ for(const answer of ['6','yes','[number]','Thank you','What is your name?', 'Can you send pictures?', 'My order is not online','Please help with my delivery']){
+  for(const prior of [support,sales,agent])assert.equal(follow(answer,[prior]),undefined,answer);
+ }
+});
+test('only a recent original case and media allow abbreviated equipment details',()=>{
+ const media=previous('','',2000,{state:'paused',media:1}),support=previous('Support');
+ for(const text of ['Este es mi equipo','Fecha 02/07/2025','Jovisión']){
+  assert.equal(follow(text,[media,support]),'Support');
+  assert.equal(follow(text,[media,previous('Purchase')]),undefined);
+  assert.equal(follow(text,[support]),undefined);
+ }
+ assert.equal(follow('Offline',[previous('Support','',1800000)]),undefined);
+ assert.equal(follow('Offline',[previous('Support','',-1000)]),undefined);
+ assert.equal(follow('Offline',[previous('Support','',1000,{kind:'handoff_context'})]),undefined);
+ for(const state of ['history','failed','opted_out','opted_in','pending']){
+  assert.equal(follow('Offline',[previous('Support','',20,{state}),support]),undefined,state);
+ }
+});
+test('staff questions constrain an adjacent answer and cannot manufacture a business on their own',()=>{
+ const prompt='How many units do you need?';
+ assert.equal(follow('8 pic',[],asked(prompt,'device_sent',13*3600000)),'Purchase');
+ assert.equal(follow('5 台',[],asked('您需要多少台？')),'Purchase');
+ assert.equal(follow('8 pic',[previous('Purchase')]),undefined);
+ assert.equal(follow('8 pic',[previous('Support')],asked(prompt)),undefined);
+ assert.equal(follow('8 pic',[],asked(prompt,'sent',86400000)),undefined);
+ assert.equal(follow('8 pic',[],asked('How many pictures do you need?')),undefined);
+ for(const state of ['failed','sending','uncertain','device_history'])assert.equal(follow('8 pic',[],asked(prompt,state)),undefined);
+ assert.equal(follow('8 pic',[previous('','another topic',5)],asked(prompt)),undefined);
+ assert.equal(follow('Not online',[],asked('Is your device online?')),'Support');
+ assert.equal(follow('Thank u',[],asked('Is your device online?')),undefined);
+ assert.equal(follow('Not online',[previous('Support')],asked('Do you want our price list?')),undefined);
+});
+test('manufacturer questions continue a recent OEM request but a sample alone does not establish OEM',()=>{
+ const s='Is this camera manufactured by your factory?';
+ assert.equal(follow(s,[previous('OEM/ODM','',85*60000)]),'OEM/ODM');
+ assert.equal(follow(s,[previous('OEM/ODM','',120*60000)]),undefined);
+ assert.equal(follow(s,[previous('Purchase')]),undefined);
+ assert.equal(follow('Can you send a sample?',[previous('OEM/ODM')]),undefined);
+});
+test('separate service offers from channel applications and preserve explicit recovery requests',()=>{
+ const pitch='We offer media placement and publication management for your security distributors.';
+ for(const ad of [false,true]){
+  const simulate=s=>runConversation(matcher,ad?['Hello',s]:[s],{clock,advertisement:ad}).at(-1);
+  assert.equal(simulate(pitch).intent,'Human assistance');
+  assert.equal(simulate(pitch).mediaId,'');
+  assert.equal(simulate('We are interested in a formal distributorship instead of purchasing a single unit.').intent,'Distributor');
+  assert.notEqual(simulate('We are not interested in a formal distributorship.').intent,'Distributor');
+  assert.equal(simulate(pitch+' I forgot my recorder password.').intent,'Support');
+ }
+ assert.equal(turn('I lost my phone. Please unbind my old account so I can view my cameras.').intent,'Support');
+ assert.notEqual(turn('If I get a new phone, will I need to unbind my old account for my camera?').intent,'Support');
+ assert.equal(semanticMode(matcher,'Good evening support',clock,turn('Good evening support').reason,true),'');
+});
+test('advertising checks require a real opening and never treat greetings or units as menu selections',()=>{
+ const report=verifyAdMenu(matcher,clock);
+ assert.equal(report.available,true);assert.equal(report.rows.length,12);
+ assert.deepEqual(report.rows.filter(r=>!r.passed),[]);
+ assert.equal(verifyAdMenu(compileRules([rules[0]]),clock).available,false);
+ for(const text of ['U can talk manderin?','Can you communicate in English?','Thank u','4 pic','5 pcs']){
+  const last=runConversation(matcher,['Hi',text],{advertisement:true,clock}).at(-1);
+  assert.equal(last.state,'directory');assert.equal(last.mediaId,'');
+  assert.equal(semanticMode(matcher,text,clock,last.reason,true),'');
+ }
+ const switched=runConversation(matcher,['Hello','Can u speak manderin?','2'],{advertisement:true,clock});
+ assert.equal(switched[1].language,'zh');assert.equal(switched[2].intent,'Distributor');
+});

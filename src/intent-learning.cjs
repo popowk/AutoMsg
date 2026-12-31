@@ -3,8 +3,10 @@
 const {randomUUID}=require('node:crypto');
 const {statement,transaction}=require('./sql.cjs');
 const {redact,vector,cosine,prepareExamples,assess,MIN_SCORE,MIN_MARGIN,LEARNED_MIN}=require('./cloud-intent.cjs');
-const {isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,language,semanticMode}=require('./intent-menu.cjs');
+const {routeIntent,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,language,semanticMode}=require('./intent-menu.cjs');
 const {runConversation}=require('./reception-tools.cjs');
+const {verifyAdMenu}=require('./ad-verification.cjs');
+const {pausedDecision}=require('./handoff-intent.cjs');
 const {mentionsEquipment}=require('./intent-evidence.cjs');
 const labels=Object.freeze({purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog',technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'});
 const labelOf=name=>Object.keys(labels).find(k=>labels[k]===name)||(name==='Technical support'?'support':'');
@@ -64,7 +66,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  function present(m){
   const trace=parse(m.decision_trace),kind=trace.kind||'';
-  const storedMode=m.mode||trace.menuMode||trace.diagnostic?.mode||(/^ad_(wait|handoff|project|choice|sales)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
+  const storedMode=kind==='ad_choice'?'first':trace.menuMode||m.mode||trace.diagnostic?.mode||(/^ad_(wait|handoff|project|sales)$/.test(kind)?'ad':/^menu_(wait|handoff)$/.test(kind)?'menu':'first');
   const mode=['menu','ad'].includes(storedMode)?storedMode:'first';
   const body=mask(m.body,m.name);
   return {id:m.id,phone:m.phone,received:m.received,body,text:m.text||body,mode,language:m.language||trace.language||language(body,m.lang)||'',
@@ -73,6 +75,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  function detail(id,phone){
   const m=row(id,phone),item=present(m);
+  if(item.mode==='first'&&legacyAdAnswer(id))item.mode='ad';
   item.context=statement(db,"SELECT body FROM messages WHERE phone=? AND received>=? AND received<? AND body<>'' ORDER BY received DESC,rowid DESC LIMIT 2").all(phone,m.received-1800000,m.received).reverse().map(r=>mask(r.body,m.name).slice(0,300));
   return item;
  }
@@ -138,6 +141,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
   if(typeof text!=='string'||text.length>2000)throw Error('样本文本无效');
   const clean=mask(text,m.name);
   if(!clean)throw Error('样本文本不能为空');
+  if(item.mode==='first'&&legacyAdAnswer(m.id))item.mode='ad';
   const needsVector=status==='active'||status==='validation';
   if(needsVector&&(!useful(clean)||m.opted_out))throw Error('问候、确认、号码或已退订客户的消息不能用于学习');
   if(needsVector&&(entry.consent!==true||clean!==text))throw Error('请核对脱敏内容，确认后再生成向量');
@@ -191,6 +195,18 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
    return {saved:batch.length};
   }finally{busy=false;onIdle();}
  }
+ // Older decisions omitted menuMode on direct matches. Require the actual
+ // preceding inbound to have delivered an ad menu, with no staff interruption.
+ function legacyAdAnswer(id){
+  const row=statement(db,`SELECT p.state,p.decision_trace,p.auto_sent_at,m.received,
+   EXISTS(SELECT 1 FROM outgoing o WHERE o.phone=m.phone AND o.created BETWEEN p.received AND m.received
+    AND o.state IN ('sent','device_sent','device_history')) AS interrupted
+   FROM messages m JOIN messages p ON p.phone=m.phone
+   WHERE m.id=? AND m.state NOT IN ('paused','history') AND p.received>m.received-1800000
+   AND p.received<=m.received AND (p.received<m.received OR p.rowid<m.rowid)
+   ORDER BY p.received DESC,p.rowid DESC LIMIT 1`).get(id);
+  return !!row&&!row.interrupted&&row.state==='sent'&&row.auto_sent_at<=row.received&&parse(row.decision_trace).kind==='ad_choice';
+ }
  // Rebuild a normal menu only from the immediately preceding customer turn
  // that actually opened it. Never use a later message, a label or staff text.
  function menuOpener(item,ruleSet,options){
@@ -220,11 +236,28 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     FROM intent_reviews r JOIN messages m ON m.id=r.id WHERE r.status='labeled'
     ORDER BY r.updated DESC,r.rowid DESC LIMIT 100`).all().filter(r=>Object.hasOwn(labels,r.label)&&r.text.trim()):heldOut?checks:library.slice(0,100);
   const rows=cases.map(item=>{
-   const advertisement=item.mode==='ad',menu=advertisement||item.mode==='menu';
-   const context=menu?item.mode:'first';
-   coverage[context]++;
+   const sourceRow=statement(db,`SELECT m.rowid AS seq,m.received,m.phone,m.state,m.attachment<>'' media,
+     m.decision_trace,c.automation_resumed_at FROM messages m JOIN contacts c ON c.phone=m.phone WHERE m.id=?`).get(item.id);
+   const trace=parse(sourceRow?.decision_trace);
+   const modeHint=trace.menuMode||item.mode;
+   const paused=sourceRow?.state==='paused';
+   const advertisement=!paused&&trace.kind!=='ad_choice'&&(modeHint==='ad'||modeHint==='first'&&legacyAdAnswer(item.id));
+   const context=paused?'paused':advertisement?'ad':modeHint==='menu'?'menu':'first';
+   const menu=advertisement||context==='menu';
+   coverage[context]=(coverage[context]||0)+1;
+   if(paused){
+    // Replay only what the local paused path can classify. Never pretend
+    // that a live menu, attachment delivery or a model call happened here.
+    const route=routeIntent(ruleSet,item.text,{first:false,clock,previousLanguage:item.lang});
+    const decided=!sourceRow.media&&pausedDecision(db,ruleSet,{...sourceRow,body:item.text},route,clock,
+     sourceRow.automation_resumed_at<sourceRow.received?sourceRow.automation_resumed_at:0);
+    const actual=labelOf(decided?.intent||(!route?.plan?.menu&&route?.match?.intent));
+    const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!decided?.context};
+    if(localOnly)return {...common,actual,attachment:false,state:'paused'};
+    return score(common,actual,actual,0);
+   }
    const options={clock,advertisement,preferSemantic:config?.priority==='ai'};
-   const opening=item.mode==='menu'?menuOpener(item,ruleSet,options):'';
+   const opening=context==='menu'?menuOpener(item,ruleSet,options):'';
    const messages=menu?[opening||'Hello',item.text]:[item.text];
    const local=runConversation(ruleSet,messages,options).at(-1);
    const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!opening};
@@ -232,24 +265,27 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
    const mode=semanticMode(ruleSet,item.text,clock,local.reason,options.preferSemantic);
    const peers=library.filter(s=>s.phone!==item.phone&&plain(s.text)!==plain(item.text));
    function predict(samples){
-    if(!mode||!config?.enabled||menu&&mode!==item.mode)return labelOf(local.reason?.recognizedIntent||local.intent);
+    if(!mode||!config?.enabled||menu&&mode!==context)return labelOf(local.reason?.recognizedIntent||local.intent);
     const {result}=assess(item.embedding,item.base,samples);
     const turn=runConversation(ruleSet,messages,{...options,semantic:result,reviewIndex:menu?1:-1}).at(-1);
     return labelOf(turn.reason?.recognizedIntent||turn.intent);
    }
-   const before=predict([]),after=predict(peers),target=item.label;
-   for(const group of ['all','lang:'+item.lang,'intent:'+target]){
+   return score(common,predict([]),predict(peers),peers.length);
+  });
+  function score(common,before,after,peers){
+   const {target,lang}=common;
+   for(const group of ['all','lang:'+lang,'intent:'+target]){
     if(!groups.has(group))groups.set(group,{group,total:0,before:0,after:0,gained:0,lost:0,abstained:0});
     const g=groups.get(group);g.total++;g.before+=Number(before===target);g.after+=Number(after===target);
     g.gained+=Number(before!==target&&after===target);g.lost+=Number(before===target&&after!==target);g.abstained+=Number(!after);
    }
-   return {...common,before,after,peers:peers.length};
-  });
+   return {...common,before,after,peers};
+  }
   if(localOnly){
    const total=rows.length,matched=rows.filter(r=>r.actual===r.target).length,unresolved=rows.filter(r=>!r.actual).length;
    return {source,coverage,rows,summary:{total,matched,unresolved,different:total-matched-unresolved}};
   }
-  return {source,coverage,heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()]};
+  return {source,coverage,heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()],adChecks:verifyAdMenu(ruleSet,clock)};
  }
  return {active,busy:()=>busy,epoch:()=>epoch,list,detail,save,replay,reset:()=>{cache=null;epoch++;}};
 }
