@@ -251,6 +251,10 @@ function specialRequest(message,lang='en'){
  if(!t||t.length>500||t.includes('@'))return null;
  // Product information only. Do not invent a release number or a hardware limit.
  const info=t.replace(/\s+/gu,' ');
+ if(!/\b(?:oem|odm|reseller|purchase|buying)\b/u.test(info)&&/^(?:what(?: is|'s|’s)|which)\b.{0,60}\b(?:name of (?:the |your |our )?(?:\w+ ){0,3}software|software name|software (?:is it|do (?:you|we|i) use|should (?:we|i) use))\b/iu.test(info)&&
+    !/\b(?:password|buy|order|price|quote|license|error|failed|issue|problem|cannot|not|dealer|oem|odm)\b/iu.test(info)){
+  return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang:'en',reply:followup.en,handoff:true,manualOnly:true};
+ }
  const appVersion=/\b(?:(?:jovision|cloudsee|your) (?:mobile |desktop )?(?:app|application|software)|mobile app)\b/u.test(info)&&
   /\b(?:current|latest|newest|which|what) (?:app |software )?version\b/u.test(info);
  const memoryLimit=/\b(?:ram|memory)\b/u.test(info)&&/\b(?:max(?:imum)?|limit|capacity)\b/u.test(info)&&/\b(?:per|each) (?:ram |memory )?slot\b/u.test(info);
@@ -285,10 +289,7 @@ function specialRequest(message,lang='en'){
  if(rejectsManufacturing(t)&&!/(?:报价|价格|询价|采购|购买|代理|故障|维修|无法|密码)/u.test(t)){
   return {kind:'special_followup',intent:'Commercial inquiry',lang:'zh',reply:followup.zh,handoff:true,manualOnly:true};
  }
- if(/^(?:what(?: is|'s)|which)\b.{0,60}\b(?:name of (?:the |your |our )?(?:\w+ ){0,3}software|software name|software (?:is it|do (?:you|we|i) use|should (?:we|i) use))\b/iu.test(t)&&
-    !/\b(?:password|buy|order|price|quote|license|error|failed|issue|problem|cannot|not|dealer|oem|odm)\b/iu.test(t)){
-  return {kind:'technical_parameters',intent:'Technical parameter inquiry',lang:'en',reply:followup.en,handoff:true,manualOnly:true};
- }
+
  // A quotation request with identifiable product/count belongs to purchase.
  // Only explicit special topics, or a clear enquiry about them, defer.
  if(/^(?:my|our)\s+(?:address|location|payment|shipping|warehouse|stock)\b|^(?:i|we)\s+(?:have|offer|provide|sell|ship)\b|^(?:我的|我们的)(?:地址|库存|付款方式)/iu.test(t))return null;

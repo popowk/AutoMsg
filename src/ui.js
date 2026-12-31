@@ -662,9 +662,13 @@ $('save').onclick=action(async()=>{
 });
 function intentReason(reason){if(!reason)return '';
  if(reason.kind==='handoff_context'){
-  const evidence={quantity:'回复采购数量',status:'回复设备状态',symptom:'补充故障或求助',equipment:'补充设备资料',purchase:'补充采购需求',origin:'确认生产来源',supplier:'咨询生产及供货',region:'补充业务地区',translation:'请求翻译上文'};
+  const evidence={quantity:'回复采购数量',status:'回复设备状态',symptom:'补充故障或求助',equipment:'补充设备资料',purchase:'补充采购需求',repeat_order:'核对上次采购配置',origin:'确认生产来源',supplier:'咨询生产及供货',region:'补充业务地区',translation:'请求翻译上文',staff_menu:'回答人工发送的菜单',model_confirmation:'确认采购型号',staff_contact:'询问对接人联系方式',custom_order:'确认定制需求',compatibility:'补充兼容性要求',visit:'到访咨询',contractor_intro:'补充工程背景',licensing:'技术授权合作',service_offer:'第三方推广服务'};
   return '人工接管 · '+(evidence[reason.context]||'延续上文');
  }
+ if(reason.kind==='integration')return '定制兼容性咨询 · 转人工';
+ if(reason.kind==='ad_prefill')return '广告预填问句 · 等待客户选择';
+ if(reason.kind==='licensing')return '技术授权合作 · 转人工';
+ if(reason.kind==='visit')return '到访咨询 · 转人工';
  if(reason.kind==='service_offer')return '第三方推广服务 · 转人工';
  if(reason.kind==='language_preference')return '切换沟通语言';
  if(reason.kind==='match'||reason.kind==='switch')return (reason.kind==='switch'?'从 '+reason.from+' 切换 · 匹配：':'匹配：')+(reason.evidence||[]).map(e=>e.kind==='alias'?e.matched+' → '+e.keyword:e.keyword).join('、');if(reason.kind==='cloud_intent')return (reason.from?(reason.from===reason.intent?'BGE-M3 复核一致':'BGE-M3 从 '+reason.from+' 调整'):'BGE-M3 语义匹配')+(Number.isFinite(reason.semantic?.score)?' · 相似度 '+reason.semantic.score.toFixed(3)+' · 分差 '+reason.semantic.margin.toFixed(3):'');if(reason.kind==='conflict')return '意向冲突：'+(reason.candidates||[]).join('、');return ({device_fault:'设备操作或故障 · 技术支持',human_request:'客户要求转人工',buying_request:'设备采购或样机试用需求',ad_fault:'广告菜单收到故障描述 · 转人工',explicit_request:'明确需求 · 直接接待',email:'邮箱咨询',website:'官网咨询',location:'公司位置咨询',local_dealer:'当地代理匹配 · 按客户地区确认',post_attachment:'附件后简短回应 · 转人工',support_contact:'技术支持联系方式',support_no_reply:'技术支持未回复',special_followup:'特殊需求 · 待人工确认',project:'完整项目需求 · 转销售',product:'明确产品询问',catalogue_sales:'索取产品目录 · 进入采购',product_list:'多商品采购清单',acknowledgement:'礼貌确认 · 保留接待进度',peer_away_reply:'对方离线自动回复 · 未自动接待',contractor_intro:'安防从业背景 · 询问项目需求',contractor_project:'工程项目咨询 · 转销售跟进',intent_confirmation:'前后意图不同 · 等待确认',intent_confirmed:'客户已确认需求',confirmation_wait:'等待确认 · 未重复询问',confirmation_handoff:'需求仍不明确 · 转人工跟进',menu_handoff:'普通菜单 · BGE-M3 未确定可用选项 · 转人工跟进',ad_handoff:'广告菜单 · BGE-M3 未确定销售选项 · 转人工跟进',ad_choice:'广告客户 · 采购或代理确认',ad_wait:'等待客户说明需求 · 未重发菜单',ad_project:'广告客户 · 项目采购',ad_sales:'广告客户 · 进入销售流程',flow:'继续问答',selection:'目录选择',fallback:'默认规则',directory:'目录引导',image:'图片引导',media:'媒体引导',unmatched:'未匹配规则'}[reason.kind]||'');

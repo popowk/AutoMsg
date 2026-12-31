@@ -1,6 +1,6 @@
 'use strict';
 const {validateFlow,start}=require('./flows.cjs');
-const {rejectsManufacturing}=require('./intent-evidence.cjs');
+const {briefRole,technologyTransfer,rejectsManufacturing}=require('./intent-evidence.cjs');
 const {languages,validateLocales,localized,localStep}=require('./localization.cjs');
 const {validateSchedule,active:inSchedule}=require('./reply-policy.cjs');
 const mediaIds=r=>[r.mediaId,r.completionMediaId,...(r.steps||[]).map(s=>s.mediaId)].filter(Boolean);
@@ -10,7 +10,7 @@ function normalize(s) { return String(s ?? '').normalize('NFKC').toLowerCase().t
 const groups=[
 ['price','prices','pricing','price inquiry','price enquiry','best price','unit price','how much','precio','precios','prix','价格','询价','多少钱','كم السعر','prcie','pirce','harga','berapa harga','berapa harganya','berapa harga satu unit','giá bao nhiêu','giá bán','preço','quanto custa','combien ça coûte','بكم','السعر',"দাম","মূল্য","কত দাম","দাম কত","मूल्य","कति पर्छ","दाम","कीमत बताइए","दाम बताइए","कितने का है","قیمت بتائیں","کتنی قیمت ہے"],
 ['quote','quotation','quotations','request a quote','rfq','cotización','cotizacion','devis','报价','qoutation','quotaton','sebut harga','penawaran harga','báo giá','طلب عرض سعر','عرض سعر','cotação','orçamento',"মূল্য জানতে চাই","দরপত্র","মূল্যতালিকা","कोटेशन","मूल्य विवरण","कोटेशन भेजें","मूल्य सूची भेजें","کوٹیشن بھیجیں","قیمت کی فہرست بھیجیں"],
-['buy','buying','purchase','purchasing','procurement','procurement project','want to buy','place an order','purchase order','order products','need to purchase','looking to buy','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra',"কিনতে চাই","ক্রয়","অর্ডার","खरिद","किन्न चाहन्छु","अर्डर","खरीदना चाहता हूँ","खरीदना चाहती हूँ","खरीदने हैं","खरीदना है","خریدنا چاہتا ہوں","خریدنا چاہتی ہوں","خریدنے ہیں"],
+['buy','buying','purchase','purchasing','purchesh','purchse','purchace','procurement','procurement project','want to buy','place an order','purchase order','order products','need to purchase','looking to buy','comprar','acheter','购买','采购','beli','membeli','mua hàng','đặt hàng','شراء','comprar agora','ingin membeli','nak beli','pembelian','achat','compra',"কিনতে চাই","ক্রয়","অর্ডার","खरिद","किन्न चाहन्छु","अर्डर","खरीदना चाहता हूँ","खरीदना चाहती हूँ","खरीदने हैं","खरीदना है","خریدنا چاہتا ہوں","خریدنا چاہتی ہوں","خریدنے ہیں"],
 ['catalog','catalogue','catalogs','catalogues','product manual','product pdf','product catalogue pdf','catalogue pdf','send catalog','send catalogue','send brochure','enviar catálogo','envoyer le catalogue','kirim katalog','hantar katalog','gửi catalogue','أرسل الكتالوج','ক্যাটালগ পাঠান','क्याटलग पठाउनुहोस्','product brochure','product range','product catalog','product catalogue','product list','catálogo','catalogo','产品目录','产品清单','目录','كتالوج','catlog','catelog','katalog','katalog produk','daftar produk','danh mục sản phẩm','danh mục','catalogue produits','catalogue de produits','catálogo de produtos','قائمة المنتجات',"ক্যাটালগ","পণ্যের তালিকা","क्याटलग","उत्पादन सूची","कैटलॉग भेजें","उत्पाद कैटलॉग भेजें","کیٹلاگ بھیجیں","مصنوعات کی فہرست بھیجیں"],
 ['distributor','distributors','distributer','distribuidor','distributeur','dealer','dealers','dealership','dealership opportunity','become a distributor','become a dealer','distributor price','dealer price','dealer pricing','distribution partner','ser distribuidor','ser distribuidor autorizado','devenir revendeur','menjadi distributor','menjadi pengedar','trở thành đại lý','أصبح موزع','ডিলার হতে চাই','डिलर बन्न','authorized dealer','authorised dealer','reseller','resellers','revendeur','经销商','代理商','pengedar','đại lý','nhà phân phối','distribuidor autorizado','موزع','وكيل','代理合作','代理','distribusi','đăng ký đại lý','devenir distributeur','distribuição','distribución',"ডিলার","পরিবেশক","ডিস্ট্রিবিউটর","ডিলারশিপ","डिलर","वितरक","डिलरशिप","वितरक बनना चाहता हूँ","वितरक बनना चाहती हूँ","डीलर बनना चाहता हूँ","تقسیم کار بننا چاہتا ہوں","تقسیم کار بننا چاہتی ہوں","ڈیلر بننا چاہتا ہوں"],
 ['wholesale','wholesaler','bulk order','mayoreo','vente en gros','批发','borong','grosir','bán sỉ','bán buôn','atacado','جملة',"পাইকারি","थोक"],
@@ -120,6 +120,9 @@ function requestSignal(message){
  const lockedOut=/\b(?:locked out of|(?:can(?:not|'t)|unable to) (?:log ?in to|sign in to|access))\s+(?:(?:my|our|the|a|an)\s+)?(?:jovision\s+)?(?:xvr|nvr|dvr|recorder)\b/iu.test(t);
  if(bengaliConnectionFailure(t))return 'support';
  if(lockedOut||/(?:无法登录|登录不了|密码(?:错误|不正确|是多少)|(?:请|帮我)(?:提供|发送|查询)管理员密码)/u.test(t))return 'support';
+ const focus=briefRole(t);
+ if(focus)return focus;
+ if(technologyTransfer(t))return '';
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
  if(oem.test(t)&&!negatedOEM.test(t)&&!rejectsManufacturing(t))return 'oem';

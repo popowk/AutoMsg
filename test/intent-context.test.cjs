@@ -425,3 +425,153 @@ test('ad choices respect traditional Chinese exclusions and separate lens config
   assert.notEqual(ad(t).intent,'Technical parameter inquiry',t);
  }
 });
+
+test('operator menus need explicit numbered roles in the last confirmed send',()=>{
+ const menu='How can we help?\n1. Distributor\n2. Technical support\n3. Purchase';
+ assert.equal(follow('2',[],asked(menu)),'Support');
+ assert.equal(follow('3',[],asked(menu,'device_sent')),'Purchase');
+ assert.equal(follow('2',[],asked('১. পণ্য (Purchase)\n২. সহায়তা (Support)')),'Support');
+ for(const prompt of ['1. Camera\n2. Support','2. Support','1. Purchase\n2. Purchase','1. Purchase\n2. OEM or Support','1. Purchase\n2. Distributor (Support)']){
+  assert.equal(follow('2',[],asked(prompt)),undefined,prompt);
+ }
+ for(const state of ['uncertain','failed','device_history','pending'])assert.equal(follow('2',[],asked(menu,state)),undefined);
+ assert.equal(follow('2',[],asked(menu,'sent',1800000)),undefined);
+ assert.equal(follow('2',[previous('','hello',10)],asked(menu)),undefined);
+ assert.equal(follow('2',[],asked('How many pieces do you need?')),undefined);
+});
+test('adjacent quantity, location and model questions require matching answer types',()=>{
+ assert.equal(follow('16 pcs',[],asked('Hi, which model do you need and how many pcs?')),'Purchase');
+ assert.equal(follow('12 pcs',[],asked('How many pcs do u need?')),'Purchase');
+ assert.equal(follow('I need one 64ch',[],asked('For this order how many pcs do u need?')),'Purchase');
+ assert.equal(follow('2 pcs',[],asked('How many faulty pcs do you need?')),undefined);
+ const model='Just to confirm, are you looking for a camera with the model number TEST-42?';
+ assert.equal(follow('Yes',[],asked(model)),'Purchase');
+ for(const q of ['Need a camera?','Are you looking for a technician?','Is the device online?', 'Are you looking for a camera with model XYZ or a recorder?']){
+  assert.equal(follow('Yes',[],asked(q)),undefined);
+ }
+ assert.equal(follow('Yes',[],asked(model,'sent',7200000)),undefined);
+ const place='Please tell me your city so we can locate your nearest dealer.';
+ assert.equal(follow('Kumasi, Ghana',[],asked(place)),'Local distributor inquiry');
+ assert.equal(follow('Not Ghana',[],asked(place)),undefined);
+ assert.equal(follow('Ghana',[],asked('What are your requirements?')),undefined);
+});
+test('context-only hints are not evidence after a topic change',()=>{
+ assert.equal(follow('He was not available',[previous('Support')]),'Support');
+ assert.equal(follow('She is not online yet',[previous('Purchase')]),undefined);
+ assert.equal(follow('What is the Alex number?',[],asked('Alex will send you our quote.')),'Human assistance');
+ assert.equal(follow('What is the order number?',[],asked('Alex will send a quote.')),undefined);
+ assert.equal(follow('Can your company make that for me?',[],asked('OEM?')),'OEM/ODM');
+ assert.equal(follow('Can your company make that for me?',[],asked('Can you share a quantity?')),undefined);
+});
+test('seller quote prompts only open the ad menu and never become purchase orders',()=>{
+ const quote='Could you briefly describe your requirements? We can provide a quotation for you.';
+ const a=runConversation(matcher,[quote,quote,'2'],{advertisement:true,clock});
+ assert.equal(a[0].reason.kind,'ad_choice');
+ assert.equal(a[1].reason.kind,'ad_prefill');
+ for(const r of a.slice(0,2))assert.equal(r.mediaId,'');
+ assert.equal(a[1].reply,'');assert.equal(a[2].intent,'Distributor');
+ assert.equal(runConversation(matcher,[quote+' I want to buy 12 cameras.'],{advertisement:true,clock})[0].intent,'Purchase');
+});
+test('a list of optional services does not outweigh concrete wholesale sourcing',()=>{
+ const buy='We are interested in purchasing outdoor cameras at wholesale prices. We would also like to know about OEM, warranty and technical support.';
+ assert.equal(turn(buy).intent,'Purchase');
+ assert.equal(turn(buy+' I lost my NVR password.').intent,'Support');
+ assert.equal(turn('We are looking for a production partner to launch a new camera range under our brand with ONVIF support.').intent,'OEM/ODM');
+ assert.equal(turn('We are seeking a business partnership. Please send reseller pricing, authorized dealer opportunities, OEM and warranty terms.').intent,'Distributor');
+ assert.equal(turn('生产线需要平台设计授权和工艺转移。').intent,'OEM/ODM');
+ assert.equal(turn('请问你们做平台设计授权和工艺转移吗？我们自行量产。').intent,'Commercial inquiry');
+ assert.equal(turn('请问需要你们贴牌定制并提供平台技术授权').intent,'OEM/ODM');
+});
+test('pre-sales integration requests need an action and receive no sales file',()=>{
+ const q='Could you make our devices compatible with another mobile platform?';
+ const intent=turn(q);
+ assert.equal(intent.intent,'OEM/ODM');assert.equal(intent.mediaId,'');
+ assert.equal(turn('If you can make the cameras compatible with my platform?').intent,'OEM/ODM');
+ assert.notEqual(turn('Are the cameras compatible with our mobile platform?').intent,'OEM/ODM');
+ assert.notEqual(turn('Can you make our devices compatible with this platform? I forgot my password.').intent,'OEM/ODM');
+});
+test('do not route third-party promotions to sales or device support',()=>{
+ for(const s of ['We provide logistics and freight services for importers.','我们帮客户找海外买家，也有独立站服务。','Camera available! Features include remote viewing. For sales inquiries please contact us.']){
+  const r=turn(s);assert.equal(r.intent,'Commercial inquiry',s);assert.equal(r.mediaId,'');assert.equal(r.state,'handoff');
+ }
+ assert.equal(turn('We provide logistics services. I need to buy cameras.').intent,'Purchase');
+});
+test('project backgrounds, site visits and language-specific requests are distinct',()=>{
+ for(const s of ['我们是做安防工程的','我這邊是做工程的','We are currently working on installation projects.']){
+  const r=turn(s);assert.equal(r.reason.recognizedIntent||r.intent,'Commercial inquiry',s);assert.equal(r.mediaId,'');
+ }
+ for(const topic of ['School and hotel projects.','Tenders, schools and hospitals projects.','We work on unrelated projects.']){
+  const r=turn('Hi',topic);assert.notEqual(r.reason?.recognizedIntent||r.intent,'Commercial inquiry');assert.ok(!r.mediaId);
+ }
+ assert.equal(turn('We install CCTV systems as contractors.','Tenders, schools and hospitals projects.').intent,'Commercial inquiry');
+ const b=runConversation(matcher,['我們是做工程的。','1'],{clock,advertisement:true});
+ assert.equal(b[1].intent,'Purchase');
+ assert.equal(turn('Could you share your office address?').intent,'Commercial inquiry');
+ assert.equal(turn('Anyone there?').intent,'Human assistance');
+ assert.equal(turn('My camera is not working. Please help me.').intent,'Support');
+ assert.equal(turn('Which software do we use?\nPlease show the interface.').intent,'Technical parameter inquiry');
+});
+test('short requests retain boundaries for products, credentials and support',()=>{
+ for(const s of ['We require multiple NVRs with 4K','This is the type of camera that we want','Could you check? We need the products within 4 days.','Please send us the pro forma invoice.']){
+  assert.equal(turn(s).intent,'Purchase',s);
+ }
+ for(const s of ['Recorder pass wor resate please','PWD error: 3f09e2','Here are the model number and error code'])assert.equal(turn(s).intent,'Support',s);
+ for(const s of ['Please send the image files','My payment failed','Need DVRs for repair','The password reset was successful'])assert.equal(faultReport(s),false);
+});
+
+test('separate sourcing from historic manufacturing and present design licensing',()=>{
+ const order='Have you supplied any OEM products here before? This product is not well known. Could you send us a price list for a sample order?';
+ assert.equal(turn(order).intent,'Purchase');
+ assert.equal(turn(order+' We need an OEM partner.').intent,'OEM/ODM');
+ assert.equal(turn('我们不是找代工，想付方案费，拿到主板的 PCB 文件和原理图。').intent,'Commercial inquiry');
+ assert.equal(turn('我们需要代工，请问主板方案费和 PCB 文件交接怎么办？').intent,'OEM/ODM');
+ const custom=compileRules([...rules,{id:'mine',intent:'Contract review',mode:'exact',keywords:[order],priority:100,reply:'OK'}]);
+ assert.equal(route(order,{},custom).match.intent,'Contract review');
+ const visit=turn('Hello how are you could you share for us your office location?');
+ assert.equal(visit.intent,'Commercial inquiry');assert.equal(visit.mediaId,'');
+ assert.equal(turn('I would like to know whether you can make our recorders compatible with our software.').intent,'OEM/ODM');
+});
+test('short follow-ups about unavailable equipment and technicians require matching context',()=>{
+ const item=previous('','This model is unavailable.',5000,{state:'paused'});
+ const request='It needs to be made to order.';
+ assert.equal(follow(request,[item]),'OEM/ODM');
+ assert.equal(follow(request,[{...item,received:clock-310000}]),undefined);
+ assert.equal(follow(request,[previous('','Our manager is not here')]),undefined);
+ const caption=previous('','Here are the model number and error code',10000,{state:'paused',media:1});
+ assert.equal(follow('She is not available yet',[caption]),'Support');
+ assert.equal(follow('She is not available yet',[{...caption,body:'See my invoice'}]),undefined);
+ const opening=turn('We have been working with CCTV for five years.');
+ assert.equal(opening.reason.recognizedIntent,'Commercial inquiry');
+ assert.equal(opening.mediaId,'');
+});
+test('a comparison with a repeat order stays local and respects disabled routes',()=>{
+ const {pausedDecision}=require('../src/handoff-intent.cjs');
+ const body='We will install the drives ourselves. Is this SSD the same as the one we ordered before?';
+ const stub={prepare:()=>({all:()=>[],get:()=>null})};
+ const check=(body,m=matcher)=>pausedDecision(stub,m,{body,received:clock,seq:1,phone:'demo'},null,clock)?.intent;
+ assert.equal(check(body),'Purchase');
+ assert.equal(check(body+' The last one was faulty.'),undefined);
+ assert.equal(check(body,compileRules(rules.slice(1))),undefined);
+ assert.equal(check('Is this the same model that we bought before?'),undefined);
+});
+test('negative product feedback alone is not a price enquiry',()=>{
+ const prices=compileRules([{...rules[0],keywords:['价格']}]);
+ const msg='型号已经过时，也没怎么出货，价格没有优势。';
+ assert.equal(route(msg,{},prices),null);
+ assert.equal(route(msg+' 请给我新款报价。',{},prices).match.intent,'Purchase');
+});
+
+test('a delayed origin question needs a delivered choice and the same equipment feature',()=>{
+ const maker=previous('OEM/ODM','3',600*60000,{kind:'selection'});
+ const item=previous('','Do you sell this camera with automatic vehicle tracking?',510*60000,{state:'paused'});
+ const reply=asked('This model is currently not available for export.','device_sent',150*60000);
+ const q='Does your company manufacture this camera with automatic vehicle tracking?';
+ assert.equal(follow(q,[item,maker],reply),'OEM/ODM');
+ for(const change of [{kind:'match'},{state:'failed'},{intent:'Purchase'},{received:clock-721*60000}]){
+  assert.equal(follow(q,[item,{...maker,...change}],reply),undefined);
+ }
+ assert.equal(follow(q.replace('vehicle','animal'),[item,maker],reply),undefined);
+ assert.equal(follow(q,[item,maker],{...reply,state:'uncertain'}),undefined);
+ assert.equal(follow(q,[item,maker],{...reply,created:clock-241*60000}),undefined);
+ assert.equal(follow(q,[item,maker],asked('Please choose a country')),undefined);
+});
