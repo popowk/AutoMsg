@@ -469,6 +469,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
  }
  const special=specialCopy(matcher,specialRequest(message,lang),lang);
+ // A short price / customization question about an adjacent photo or
+ // voice transcript supplies context, not consent for another catalogue.
+ if(!special&&!current&&!role&&!change&&!adContext&&['media_price','media_brand','media_spec'].includes(shortContext)){
+  const check=matcher.decide(message,clock);
+  if(!check.match&&!check.candidates.length){
+   const roleName=shortContext==='media_brand'?'oem':'purchase',sale=matcher.quickFor?.(roleName,message,clock);
+   if(eligible(sale,clock)&&sale.handoff&&(!valid||state.menu?.some(e=>e.id===sale.id))){
+    if(shortContext==='media_spec')return reviewHandoff('technical_parameters','technical');
+    const intent=sale.intent,reply=pendingReply(lang);
+    return {rule:{intent},match:{intent,reply},reason:{kind:shortContext},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
+   }
+  }
+ }
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
   const country=String(phoneCountry||'').trim().slice(0,80),replyLang=special.lang||lang,fields=[];
@@ -630,6 +643,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const contractor=contractorReply(matcher,message,{state:waiting?state:null,clock,account,lang},decision0,purchaseRule);
   if(contractor&&(first||waiting||contractor.reason.kind!=='directory'))return contractor;
  }
+ // A bare product family says nothing about buying, repair or resale.
+ // Keep the displayed list stable and do not repeat it on a second fragment.
+ if(!current&&!role&&!change&&!decision0.match&&!decision0.candidates.length&&
+    purchaseRule?.receptionMode==='quick'&&
+    /^(?:(?:solar|4g|wireless|outdoor|ip|cctv) (?:cctv|cameras?)|太阳能监控|太阳能摄像头)[.!。！]*$/iu.test(input)){
+  const reason={kind:'product_clarify'};
+  if(waiting){
+   const intent=state.adChoice?'广告销售接待':'业务目录';
+   return {rule:{intent},match:{intent,reply:''},plan:{reply:'',mediaId:'',state,fields:[],done:false,handoff:false,menu:true},reason};
+  }
+  const sales=adContext?matcher.adSales(clock):[],prompt=sales.length===2?adGuide(sales,clock,account,lang,''):guide(matcher,clock,account,false,null,lang);
+  return prompt?{...prompt,reason}:null;
+ }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
  // Ad entrants are sales leads, not automatically retail purchasers.
@@ -640,12 +666,21 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(decision.match){const rule=matcher.find(decision.match.id);const draft=valid&&state.adChoice&&state.menu[0]?.id===rule.id&&sales.length===2&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input);return choose(rule,{kind:'match',evidence:decision.evidence},draft?state.purchaseDraft:prefillInput||message);}
   const entry=valid&&state.adChoice&&(/^\d{1,2}$/.test(input)?state.menu[Number(input)-1]:state.menu.find(x=>norm(x.label)===input));
   if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},state.menu[0].id===rule.id&&sales.length===2?state.purchaseDraft||'':'');}
-  // In an ad sales conversation this short answer states a use case, not a
-  // distributor application. Restrict the fallback to the configured purchase
-  // choice and honor explicit matches, conflicts and purchase exclusions.
+  // An intended project alone does not establish an order. Ask for the
+  // brief before sending a catalogue, even after a sales advertisement.
   if(contractUse.test(input)&&!decision.candidates.length&&purchaseRule&&sales[0]?.id===purchaseRule.id&&
     (!valid||!state.adChoice||state.menu.some(item=>item.id===purchaseRule.id))){
-   return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
+   if(purchaseRule.handoff&&purchaseRule.receptionMode==='quick'){
+    const inquiry=reviewHandoff('ad_project','project');
+    inquiry.reason.recognizedIntent='Commercial inquiry';
+    inquiry.plan.sideReply=false;
+    const ask=lang==='zh'?'请问项目需要哪些设备？如有设备清单、数量或技术要求，可以发给我们。':
+     lang==='en'?'What equipment do you need for the project? Please share any quantities or specifications you have.':'';
+    if(ask)inquiry.plan.reply=inquiry.match.reply=ask;
+    return inquiry;
+   }
+   // Preserve the administrator's guided form for non-quick accounts.
+   if(purchaseRule.receptionMode!=='quick')return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
   }
   if(valid&&state.adChoice){
    // Only a narrow question about available lens configurations is a
@@ -656,6 +691,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    }
    // Traditional Chinese purchase replies must be affirmative, tied to
    // the delivered option and checked against its original exclusions.
+   // Distinguish the customer's own use from an application to resell.
+   // A country, a number, "yes" or a shop name alone remains ambiguous.
+   const use=answer.replace(/[?!。.!]+$/u,'').trim();
+   const personal=/^(?:(?:i |we )?(?:just |only )?(?:want|need)(?: to (?:buy|purchase))? (?:one|a|[1-9]\d?) (?:cctv |solar |ip |4g )?cameras? for (?:my|our) (?:own use|home|shop|office|farm)|(?:for )?my own (?:personal |private )?use|(?:我想买|我要买|买来)(?:一台)?(?:自己用|自用|家用)|saya (?:nak|mahu) beli untuk (?:kegunaan sendiri|rumah saya)|আমি নিজের জন্য কিনতে চাই)$/u.test(use);
+   const channel=/^(?:(?:i|we) (?:want|would like) to (?:resell|distribute) your (?:cctv |security )?(?:products|cameras) (?:in (?:my|our) (?:country|region|city|market)|as (?:a |an |your )?(?:local |authorized )?(?:dealer|distributor|reseller))|(?:想|我想|我们想)(?:在当地)?经销你们的(?:产品|摄像机)|saya (?:ingin|mahu) menjual semula produk anda|আমি আপনাদের পণ্য বিক্রি করতে চাই)$/u.test(use);
+   if(!decision.candidates.length&&(personal||channel)){
+    const index=channel?1:0,rule=matcher.semanticFor?.(channel?'distributor':'purchase',message,clock);
+    if(eligible(rule,clock)&&sales[index]?.id===rule.id&&state.menu[index]?.id===rule.id)return choose(rule,{kind:'ad_sales'},message);
+   }
    const purchaseAnswer=/^(?:我(?:們|们)?(?:想|要|打算|希望|需要)?|想|要|需要)?先?(?:採購|購買)(?:(?:一批|一台|幾台|一些|一套)?(?:產品|攝影機|監控設備|攝像機|樣機|商品)|一台|一批|一套)?(?:吧|好了|就好)?[.!。]*$/u.test(answer);
    if(!decision.candidates.length&&(purchaseAnswer||directSampleOrder(message))){
     const order=matcher.semanticFor?.('purchase',message,clock);

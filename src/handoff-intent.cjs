@@ -42,7 +42,7 @@ function staffOption(text,answer){
  }
  return choices.size>=2&&Array.from(choices.keys()).join('')==='1234'.slice(0,choices.size)?choices.get(answer)||'':'';
 }
-function staffAnswer(body,t,previous,age){
+function staffAnswer(body,t,previous,age,staffTime){
  const prompt=clean(body);
  if(age<30*minute){
   const choice=staffOption(body,t);
@@ -51,12 +51,26 @@ function staffAnswer(body,t,previous,age){
      (['contractor_intro','contractor_project','project_scope'].includes(previous.kind)||previous.kind==='handoff_context'&&previous.context==='contractor_intro')&&
      /^(?:(?:what|which) (?:type|types|kind|kinds) of projects? (?:do you (?:handle|work on)|are you working on)|请问项目涉及哪些场景|主要做哪些项目)[?？]*$/u.test(prompt))
    return {intent:'Commercial inquiry',context:'project_scope'};
+  // Only a specific, delivered question can give a short answer its role.
+  // A bare location never means an application to become a dealer.
+  const known=previous&&['sent','completed','paused'].some(s=>s===previous.state)&&previous.received<staffTime&&previous.received>staffTime-120*minute;
+  if(known&&['Purchase','Distributor','OEM/ODM','Local distributor inquiry','Commercial inquiry'].includes(previous.intent)&&
+     /^(?:(?:please |may i )?(?:which|what) (?:city|country) (?:are you (?:from|in|based in)|do you live in)|where are you (?:based|located|from)|(?:请问)?(?:你|您)(?:来自|在哪个)(?:哪个)?(?:城市|国家))$/u.test(prompt)&&
+     t.length<=60&&isCountryName(t.replace(/^(?:i am |i'm |we are )?(?:from |in )?/u,'')))return {intent:previous.intent,context:'region'};
+  if(known&&['Purchase','OEM/ODM','Commercial inquiry','Technical parameter inquiry','Support'].includes(previous.intent)&&
+     /^(?:(?:which|what) (?:camera |recorder )?model (?:do you (?:need|want|use|have)|are you (?:using|looking for))|(?:请问)?(?:你|您)(?:需要|使用|要)(?:的是)?(?:哪|什)么?型号)$/u.test(prompt)&&
+     /^(?:jvs[- ][a-z0-9-]{3,28}|(?:[1-9]\d?\s?mp|4g|solar|wifi|wireless|ip|poe|ptz|cctv|outdoor|indoor|dome|bullet|[1-9]\d?\s?ch)(?: (?:solar|4g|wifi|wireless|ip|poe|ptz|cctv|dome|bullet|outdoor|indoor)){0,4} (?:cameras?|[ndx]vrs?|recorders?)|(?:太阳能|无线|室外|4g|网络){1,3}(?:摄像机|摄像头|录像机))$/u.test(t))
+   return {intent:previous.intent,context:'model_detail'};
+  if((!previous||!['Support','Technical support'].includes(previous.intent))&&
+     /^(?:yes|yes please|correct|we do|i do|是的|是|有|有的|对)$/u.test(t)&&
+     /^(?:do you (?:have your own brand|need (?:oem|private labeling|custom branding)|want (?:your own (?:brand|logo)|us to print your (?:brand|logo)))|(?:您|你)(?:们)?(?:有自己的品牌吗|需要贴牌吗|需要定制品牌吗))$/u.test(prompt))
+   return {intent:'OEM/ODM',context:'brand_confirmation'};
   if(equipmentPrompt.test(prompt)&&offline.test(t))return {intent:'Support',context:'status'};
   const oem=/^(?:oem(?:\/odm)?|odm|private label|your own brand|贴牌|定制)$/u;
   if(oem.test(prompt)&&/^(?:can (?:your company|you)|does your company) (?:do|make|produce) (?:it|that|this)\b/u.test(t)&&!/\b(?:not|instead|repair|problem)\b/u.test(t))return {intent:'OEM/ODM',context:'custom_order'};
  }
  if(previous&&['Support','Technical support'].includes(previous.intent))return null;
- if(amountPrompt.test(prompt)&&quantity.test(t))return {intent:'Purchase',context:'quantity'};
+ if(amountPrompt.test(prompt)&&(quantity.test(t)||age<30*minute&&/^[1-9]\d{1,3}$/u.test(t)&&/units|pieces|cameras|pcs|台|套/u.test(prompt)))return {intent:previous?.intent==='OEM/ODM'?'OEM/ODM':'Purchase',context:'quantity'};
  if(prompt.length>200||age>=120*minute)return null;
  if(/\b(?:how many (?:pcs|units|pieces) (?:do|would) (?:u|you) (?:need|want)|which model do you need and (?:how|hoe) many (?:pcs|pieces))$/u.test(prompt)&&
     !/\b(?:repair|replace|photos?|images?|pictures?|failed|faulty|broken|not|defective)\b/u.test(prompt)&&
@@ -93,9 +107,26 @@ function sameManufacturingThread(t,prior,staff,received){
 const equipmentLine=/^(?:(?:my|our|this|the) )?(?:jovision )?(?:(?:ip|wifi|ptz|cctv) )?(?:cameras?|[ndx]vr|recorder|cloudsee)(?: (?:device|app))?$|^(?:我的|这台)?(?:摄像头|摄像机|硬盘录像机|录像机|监控设备)$/u;
 const restartLine=/^(?:after (?:a )?(?:restart|reboot|restarting|rebooting)|(?:i |we )?(?:already )?(?:restarted|rebooted)(?: it)?|重启后|已经重启了|重启过了)$/u;
 const statusLine=/^(?:(?:it is |it['’]s )?(?:still )?(?:not working|not connecting|cannot connect|not recording|no video|no image|won['’]t start)|(?:还是|仍然)?(?:无法连接|没有图像|连不上|不录像|无法预览))$/u;
+// Use a caption or a stored speech transcript as text evidence. Never infer
+// the subject of an attachment from its filename or from a contact label.
+function mediaAnswer(body,p,staff,received){
+ if(!p||!p.media||p.received>received||p.received<=received-2*minute||staff&&staff.created>=p.received||
+    !['sent','paused','completed','unmatched','cooldown'].includes(p.state))return '';
+ const photo=p.mediaType==='image',voice=['audio','video'].includes(p.mediaType)&&p.body&&mentionsEquipment(p.body);
+ if(!photo&&!voice)return '';
+ const t=clean(body);
+ if((offline.test(t)||statusLine.test(t))&&(!p.intent||['业务目录','Support','Technical support'].includes(p.intent)))return 'device_status';
+ if(/^(?:how much (?:is|for) (?:this|that)(?: one| camera| model)?|(?:what(?:'s| is) )?(?:the )?price (?:of|for) (?:this|that)(?: one| camera| model)?|(?:这个|这款|这台)(?:摄像机|摄像头)?(?:多少钱|怎么卖|价格多少)|এটার দাম কত)$/u.test(t))return 'media_price';
+ if(/^(?:can you (?:put|print) (?:my|our) (?:logo|brand) on (?:this|these|it)|(?:this|these) with (?:our|my) own brand|(?:这款|这台|这个)(?:能|可以)(?:贴牌|印我们的标志)吗)$/u.test(t))return 'media_brand';
+ if(/^(?:how many megapixels|what(?:'s| is) (?:its|the) (?:resolution|night vision range)|(?:这个|这款|这台)(?:多少像素|分辨率多少|夜视多远))$/u.test(t))return 'media_spec';
+ return '';
+}
+const mediaLabels={media_price:'Purchase',media_brand:'OEM/ODM',media_spec:'Technical parameter inquiry',device_status:'Support'};
 const fragment=s=>projectScope(s)?'project_scope':offline.test(clean(s))||statusLine.test(clean(s))?'device_status':'';
 function linkedFragment(body,prior,staff,received){
- const type=fragment(body),p=prior[0],older=prior[1];
+ const p=prior[0],older=prior[1],media=mediaAnswer(body,p,staff,received);
+ if(media)return media;
+ const type=fragment(body);
  if(!type||!p)return '';
  const usable=x=>x&&x.received<=received&&x.received>received-2*minute&&!x.media&&
   ['sent','completed','paused','unmatched'].includes(x.state)&&(!staff||staff.created<x.received);
@@ -117,7 +148,7 @@ function linkedFragment(body,prior,staff,received){
 }
 function continuation(body,{prior,staff,received}){
  const link=linkedFragment(body,prior,staff,received);
- if(link)return {intent:link==='project_scope'?'Commercial inquiry':'Support',context:link};
+ if(link)return {intent:link==='project_scope'?'Commercial inquiry':mediaLabels[link],context:link};
  const t=clean(body);
  if(!t||t.length>600)return null;
  const result=(intent,context)=>({intent,context});
@@ -126,7 +157,7 @@ function continuation(body,{prior,staff,received}){
  const previous=prior[0],lastStaff=staff&&(!previous||staff.created>=previous.received);
  if(lastStaff){
   if(!['sent','device_sent'].includes(staff.state)||staff.created>=received||staff.created<=received-1440*minute||staff.created===previous?.received)return null;
-  const direct=staffAnswer(staff.body,t,previous,received-staff.created);
+  const direct=staffAnswer(staff.body,t,previous,received-staff.created,staff.created);
   if(direct)return direct;
   if(sameManufacturingThread(t,prior,staff,received))return result('OEM/ODM','origin');
   return null;
@@ -183,6 +214,7 @@ function continuation(body,{prior,staff,received}){
 function recentThread(db,m,resumedAt){
  const start=Math.max(resumedAt,m.received-1440*minute);
  const prior=statement(db,`SELECT received,state,intent,substr(body,1,601) body,attachment<>'' media,
+   CASE WHEN json_valid(attachment) THEN json_extract(attachment,'$.kind') END mediaType,
    CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END kind,
    CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.context') END context
    FROM messages WHERE phone=? AND received>? AND received<=? AND (received<? OR rowid<?)
@@ -193,7 +225,7 @@ function recentThread(db,m,resumedAt){
  return {prior,staff,received:m.received};
 }
 function shortContext(db,m,resumedAt=0){
- if(!m.body||m.body.length>180||m.attachment||m.received<=resumedAt||!fragment(m.body))return '';
+ if(!m.body||m.body.length>180||m.attachment||m.received<=resumedAt||!fragment(m.body)&&!/(?:this|that|these|price|resolution|range|megapixels|our|my|这|এটার)/iu.test(m.body))return '';
  const {prior,staff}=recentThread(db,m,resumedAt);
  return linkedFragment(m.body,prior,staff,m.received);
 }
@@ -214,7 +246,30 @@ function handoffIntent(db,matcher,m,clock,resumedAt=0){
 }
 // Only a fresh, concrete request can replace a previously automatic category.
 // Carrying a topic forward can fill a gap, never displace another business.
+// A second digit is a suggestion, never permission to send, replace the
+// customer's category or reuse a different menu's numbering.
+function revisedChoice(db,matcher,m,clock,resumedAt){
+ const digit=clean(m.body);
+ if(!/^[1-9]$/u.test(digit)||m.attachment)return null;
+ const row=statement(db,"SELECT received,body,auto_sent_at,decision_trace,state,intent FROM messages WHERE phone=? AND received>? AND (received<? OR (received=? AND rowid<?)) ORDER BY received DESC,rowid DESC LIMIT 1")
+  .get(m.phone,Math.max(resumedAt||0,m.received-30001),m.received,m.received,m.seq);
+ if(!row||row.state!=='sent'||!row.auto_sent_at||row.auto_sent_at>m.received+999||clean(row.body)===digit)return null;
+ let meta;try{meta=JSON.parse(row.decision_trace);}catch{return null;}
+ if(!meta?.menuChoice||!Array.isArray(meta.offered)||meta.offered[Number(clean(row.body))-1]?.id!==meta.ruleId)return null;
+ if(statement(db,'SELECT 1 FROM outgoing WHERE phone=? AND created>=? AND created<=? LIMIT 1').get(m.phone,row.received,m.received))return null;
+ const item=meta.offered[Number(digit)-1],rule=item&&matcher.find(item.id);
+ if(!rule||!roles.has(rule.intent)||rule.intent!==item.intent||rule.intent===row.intent||
+    !matcher.menu(clock).some(r=>r.id===rule.id))return null;
+ return {intent:rule.intent,context:'menu_revision',replace:false};
+}
 function pausedDecision(db,matcher,m,route,clock,resumedAt){
+ const revised=revisedChoice(db,matcher,m,clock,resumedAt);
+ if(revised)return revised;
+ // A model identifier supplied to staff is not necessarily a purchase.
+ if(route?.reason?.kind==='product'||route?.reason?.kind==='technical_parameters'){
+  const extra=handoffIntent(db,matcher,m,clock,resumedAt);
+  if(extra?.context==='model_detail')return {...extra,replace:false};
+ }
  const kind=route?.reason?.kind;
  // A linked device may have asked the question before any inbound existed.
  // In that case the normal router only proposes its unsent welcome menu.
@@ -259,6 +314,11 @@ function followupHint(db,getMatcher,c,clock){
   if(row.kind==='image'&&!row.body){photos++;continue;}
   if(!row.body||row.media||row.body.length>600||photos&&rows[0].received-row.received>10*minute)break;
   const context=row.context||handoffIntent(db,getMatcher(),row,clock,c.automation_resumed_at)?.context;
+  if(context==='menu_revision')return '客户短时间内改选了菜单，请核对第二次选择，不要重复发目录';
+  if(context==='model_detail')return '客户补充了型号或规格，请结合前一个问题核对';
+  if(context==='brand_confirmation'||context==='media_brand')return '客户确认了贴牌需求，请核对品牌、数量和包装';
+  if(context==='media_price')return '客户在询问上一个产品的价格，请核对型号和数量';
+  if(context==='media_spec')return '客户在询问上一个产品的参数，请核实具体型号';
   if(context==='project_scope')return '客户补充了工程场景，请核对项目清单、数量和时间安排';
   if(context==='device_status')return '客户补充了设备故障，请结合上文核对设备和连接状态';
   if(context==='translation')return '客户希望用英语了解上文，请用英语回复';

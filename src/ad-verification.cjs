@@ -27,7 +27,19 @@ const scenarios=[
  ['Can u speak manderin?','language_preference'],
  ['Thank u!','acknowledgement'],
  ['9','ad_wait'],
- ['4 pic','ad_wait']
+ ['4 pic','ad_wait'],
+ ['I only need a camera for my own use','Purchase'],
+ ['For my own personal use','Purchase'],
+ ['Saya nak beli untuk kegunaan sendiri','Purchase'],
+ ['আমি নিজের জন্য কিনতে চাই','Purchase'],
+ ['We want to resell your cameras in our region','Distributor'],
+ ['I would like to distribute your products as a dealer','Distributor'],
+ ['我想在当地经销你们的产品','Distributor'],
+ ['Saya ingin menjual semula produk anda','Distributor'],
+ ['আমি আপনাদের পণ্য বিক্রি করতে চাই','Distributor'],
+ ['How far can this camera see at night?','Technical parameter inquiry'],
+ ['Do these cameras support ONVIF?','Technical parameter inquiry'],
+ ['My camera is not recording','Support']
 ];
 function verifyAdMenu(matcher,clock){
  const options={clock,advertisement:true};
