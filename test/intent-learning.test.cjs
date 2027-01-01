@@ -461,6 +461,55 @@ test('a local translation cue can be recovered from an old decision and clears a
  assert.ok(done.customer.last_manual_at);assert.equal(done.customer.pending_manual,0);
  assert.equal(done.followupHint,undefined);assert.deepEqual([sent.length,calls.length],before);
 });
+test('an installer describing projects can add a list after takeover without another reply or a PDF',async t=>{
+ const {s,send,advance,calls,sent,learning,record}=harness(t);
+ await send('We are CCTV installers.',phone,false);advance(8000);
+ await send('We are working on projects.',phone,false);
+ assert.equal(s.contactRow(phone).paused,1);
+ const before=[sent.length,calls.length];
+ s.classifyCustomer(phone,'Distributor',true);advance(22000);
+ const row=await send('Tenders, schools and hotel projects.',phone,false);
+ assert.equal(row.intent,'Commercial inquiry');assert.equal(row.state,'paused');assert.equal(row.reply,'');
+ assert.equal(JSON.parse(row.decision_trace).context,'project_scope');
+ assert.match(s.conversation(phone,true).followupHint,/工程场景/);
+ assert.equal(s.contactRow(phone).intent,'Distributor');assert.equal(s.contactRow(phone).intent_manual,1);
+ await learning.save([record(row,{label:'project',status:'labeled'})]);
+ const check=learning.replay('labeled').rows[0];
+ assert.equal(check.actual,'project');assert.equal(check.usedContext,true);assert.equal(check.attachment,false);
+ assert.deepEqual([sent.length,calls.length],before);
+});
+test('a previously missed short thread can replay before and after takeover without rewriting the original decision',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'scope-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'test.sqlite'),{s,send,advance,sent,learning,record}=harness(t,{file,enabled:false}),db=new DatabaseSync(file);
+ t.after(()=>db.close());
+ for(const from of [phone,other]){
+  const a=await send('We have been working with CCTV for 8 years.',from);
+  advance(6000);const b=await send('We work on projects.',from);
+  db.prepare("UPDATE messages SET state='unmatched',decision_trace=? WHERE id IN (?,?)").run('{"kind":"unmatched"}',a.id,b.id);
+  if(from===other)s.pause(from,true);
+  advance(20000);const row=await send('Public tenders and school projects.',from,false);
+  assert.equal(row.intent,'Commercial inquiry');assert.equal(row.state,from===other?'paused':'sent');
+  assert.equal(s.contactRow(from).paused,1);
+  await learning.save([record(row,{label:'project',status:'labeled'})]);
+ }
+ assert.equal(sent.length,1);assert.ok(!sent[0].asset);
+ assert.equal(learning.replay('labeled').summary.matched,2);
+ assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE state='unmatched'").get().n,4);
+});
+test('a short device status bridges a restart but not another customer or an intervening response',async t=>{
+ const {s,send,advance,sent}=harness(t,{enabled:false});
+ await send('My NVR',phone,false);advance(10000);
+ await send('After rebooting',phone,false);advance(10000);
+ const row=await send('Still offline',phone,false);
+ assert.equal(row.intent,'Support');assert.equal(row.state,'sent');assert.ok(!sent.at(-1).asset);
+ assert.equal(JSON.parse(row.decision_trace).kind,'device_status');
+ assert.notEqual((await send('Still offline',other,false)).intent,'Support');
+ advance(4000);await send('My camera',other,false);advance(3000);
+ await send('Is this about an invoice?',other,false,{outgoing:true});advance(4000);
+ const late=await send('Still offline',other,false);
+ assert.equal(late.state,'paused');assert.notEqual(late.intent,'Support');
+});
 test('a paused status report preserves the operator, uses no AI and replays without a sales file',async t=>{
  const {s,send,learning,record,calls,sent,advance}=harness(t);
  await send('I need technical support',phone,false);

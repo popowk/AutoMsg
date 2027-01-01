@@ -2,7 +2,7 @@
 const {statement}=require('./sql.cjs');
 const {isCountryName}=require('./customer-attribution.cjs');
 const {supportFollowup}=require('./support-followup.cjs');
-const {faultReport,mentionsEquipment}=require('./intent-evidence.cjs');
+const {faultReport,mentionsEquipment,businessContext,contractorProfile,projectScope}=require('./intent-evidence.cjs');
 
 const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim().replace(/[.!?。！？।]+$/u,'').trim();
 const minute=60000;
@@ -47,6 +47,10 @@ function staffAnswer(body,t,previous,age){
  if(age<30*minute){
   const choice=staffOption(body,t);
   if(choice)return {intent:choice,context:'staff_menu'};
+  if(projectScope(t)&&previous&&['paused','sent','completed'].includes(previous.state)&&
+     (['contractor_intro','contractor_project','project_scope'].includes(previous.kind)||previous.kind==='handoff_context'&&previous.context==='contractor_intro')&&
+     /^(?:(?:what|which) (?:type|types|kind|kinds) of projects? (?:do you (?:handle|work on)|are you working on)|请问项目涉及哪些场景|主要做哪些项目)[?？]*$/u.test(prompt))
+   return {intent:'Commercial inquiry',context:'project_scope'};
   if(equipmentPrompt.test(prompt)&&offline.test(t))return {intent:'Support',context:'status'};
   const oem=/^(?:oem(?:\/odm)?|odm|private label|your own brand|贴牌|定制)$/u;
   if(oem.test(prompt)&&/^(?:can (?:your company|you)|does your company) (?:do|make|produce) (?:it|that|this)\b/u.test(t)&&!/\b(?:not|instead|repair|problem)\b/u.test(t))return {intent:'OEM/ODM',context:'custom_order'};
@@ -84,7 +88,36 @@ function sameManufacturingThread(t,prior,staff,received){
  return !!feature&&feature===spec(t);
 }
 
+// Incoming evidence only. Two minutes is the total span, not a sliding
+// window that every unrelated fragment can keep alive.
+const equipmentLine=/^(?:(?:my|our|this|the) )?(?:jovision )?(?:(?:ip|wifi|ptz|cctv) )?(?:cameras?|[ndx]vr|recorder|cloudsee)(?: (?:device|app))?$|^(?:我的|这台)?(?:摄像头|摄像机|硬盘录像机|录像机|监控设备)$/u;
+const restartLine=/^(?:after (?:a )?(?:restart|reboot|restarting|rebooting)|(?:i |we )?(?:already )?(?:restarted|rebooted)(?: it)?|重启后|已经重启了|重启过了)$/u;
+const statusLine=/^(?:(?:it is |it['’]s )?(?:still )?(?:not working|not connecting|cannot connect|not recording|no video|no image|won['’]t start)|(?:还是|仍然)?(?:无法连接|没有图像|连不上|不录像|无法预览))$/u;
+const fragment=s=>projectScope(s)?'project_scope':offline.test(clean(s))||statusLine.test(clean(s))?'device_status':'';
+function linkedFragment(body,prior,staff,received){
+ const type=fragment(body),p=prior[0],older=prior[1];
+ if(!type||!p)return '';
+ const usable=x=>x&&x.received<=received&&x.received>received-2*minute&&!x.media&&
+  ['sent','completed','paused','unmatched'].includes(x.state)&&(!staff||staff.created<x.received);
+ if(!usable(p))return '';
+ if(type==='device_status'){
+  const device=restartLine.test(clean(p.body))?older:p;
+  return usable(device)&&['','业务目录','Support','Technical support'].includes(device.intent||'')&&
+   equipmentLine.test(clean(device.body))?type:'';
+ }
+ if((['contractor_intro','contractor_project','project_scope'].includes(p.kind)||p.kind==='handoff_context'&&p.context==='contractor_intro')&&
+    (!p.intent||['Commercial inquiry','业务目录'].includes(p.intent)))return type;
+ // Older versions sometimes saved neither the industry nor the project
+ // statement. Require both adjacent customer turns to recover this case.
+ if(!usable(older)||![p,older].every(x=>['','业务目录','Commercial inquiry'].includes(x.intent||'')))return '';
+ const text=clean(older.body);
+ if(businessContext(p.body)!=='project_background'||text.length>420||
+    /[?？]|\b(?:not|never|no|cancelled|stopped|hiring|vacanc(?:y|ies)|jobs?|repair|broken|support|buy|price|order|quote|distributor|oem|odm)\b/u.test(text))return '';
+ return contractorProfile(text)||businessContext(text)==='contractor'?type:'';
+}
 function continuation(body,{prior,staff,received}){
+ const link=linkedFragment(body,prior,staff,received);
+ if(link)return {intent:link==='project_scope'?'Commercial inquiry':'Support',context:link};
  const t=clean(body);
  if(!t||t.length>600)return null;
  const result=(intent,context)=>({intent,context});
@@ -147,18 +180,31 @@ function continuation(body,{prior,staff,received}){
 
 // Same-account SQLite connection, strict chronological cutoff (including ties).
 // No prior body, identifier or contact details are added to the decision trace.
-function handoffIntent(db,matcher,m,clock,resumedAt=0){
- if(!m.body||m.body.length>600||m.received<=resumedAt)return null;
+function recentThread(db,m,resumedAt){
  const start=Math.max(resumedAt,m.received-1440*minute);
  const prior=statement(db,`SELECT received,state,intent,substr(body,1,601) body,attachment<>'' media,
-   CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END kind
+   CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END kind,
+   CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.context') END context
    FROM messages WHERE phone=? AND received>? AND received<=? AND (received<? OR rowid<?)
    ORDER BY received DESC,rowid DESC LIMIT ?`).all(m.phone,start,m.received,m.received,m.seq,
     deviceNote.test(clean(m.body))?20:8);
  const staff=statement(db,`SELECT created,state,substr(body,1,901) body FROM outgoing
    WHERE phone=? AND created>? AND created<=? ORDER BY created DESC,rowid DESC LIMIT 1`).get(m.phone,start,m.received);
- const found=continuation(m.body,{prior,staff,received:m.received});
+ return {prior,staff,received:m.received};
+}
+function shortContext(db,m,resumedAt=0){
+ if(!m.body||m.body.length>180||m.attachment||m.received<=resumedAt||!fragment(m.body))return '';
+ const {prior,staff}=recentThread(db,m,resumedAt);
+ return linkedFragment(m.body,prior,staff,m.received);
+}
+function handoffIntent(db,matcher,m,clock,resumedAt=0){
+ if(!m.body||m.body.length>600||m.received<=resumedAt)return null;
+ const found=continuation(m.body,recentThread(db,m,resumedAt));
  if(!found)return null;
+ if(found.context==='project_scope'){
+  const sale=matcher.quickFor?.('purchase',m.body,clock);
+  if(!sale?.handoff||sale.menu===false)return null;
+ }
  const role=roles.get(found.intent);
  if(role){
   const rule=matcher.quickFor(role,m.body,clock)||matcher.semanticFor(role,m.body,clock);
@@ -213,6 +259,8 @@ function followupHint(db,getMatcher,c,clock){
   if(row.kind==='image'&&!row.body){photos++;continue;}
   if(!row.body||row.media||row.body.length>600||photos&&rows[0].received-row.received>10*minute)break;
   const context=row.context||handoffIntent(db,getMatcher(),row,clock,c.automation_resumed_at)?.context;
+  if(context==='project_scope')return '客户补充了工程场景，请核对项目清单、数量和时间安排';
+  if(context==='device_status')return '客户补充了设备故障，请结合上文核对设备和连接状态';
   if(context==='translation')return '客户希望用英语了解上文，请用英语回复';
   if(context==='symptom'||context==='status'){
    if(availability.test(clean(row.body)))return '客户尚未联系上对接人，请确认技术人员是否在线';
@@ -228,4 +276,4 @@ function followupHint(db,getMatcher,c,clock){
  }
  return photos?'客户补充了 '+photos+' 张图片，请结合上文查看':'';
 }
-module.exports={handoffIntent,continuation,pausedDecision,followupHint};
+module.exports={handoffIntent,continuation,pausedDecision,followupHint,shortContext};

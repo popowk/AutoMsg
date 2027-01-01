@@ -43,6 +43,21 @@ function technologyTransfer(message){
 function echoedQuote(message){
  return /^(?:can|could|would) you (?:please )?(?:briefly )?(?:outline|describe|share) your requirements[?.! ]+we (?:will|'ll|can) (?:arrange|prepare|provide) a quot(?:e|ation) for(?: you)?[.! ]*$/u.test(clean(message));
 }
+// Only explicit project sectors count. A venue on its own is not an enquiry.
+function projectScope(message){
+ const t=clean(message).replace(/[.!。！]+$/u,'');
+ if(!t||t.length>160)return false;
+ const parts=t.split(/\s*(?:[,，、/&;；]|\band\b|和|及)\s*/u).map(s=>s.trim());
+ if(parts.length>8||parts.some(s=>!s))return false;
+ const sector=/^(?:(?:public|government|municipal|school|hospital|hotel|residential|industrial|commercial|university|airport|retail|office)(?:s| buildings?)?(?: (?:projects?|contracts?|tenders?|bids?))?|(?:public |government )?(?:bids?|tenders?)|(?:政府|市政|酒店|学校|学校安防|医院|园区|校园|工厂|商场|小区)(?:项目|工程|招标)?|招投标|招标)$/u;
+ return parts.every(s=>sector.test(s))&&(parts.length>1||/(?: (?:projects?|contracts?|tenders?|bids?)|项目|工程|招标)$/u.test(t));
+}
+function contractorProfile(text){
+ return /\b(?:we|i|our company|our team)\b/u.test(text)&&
+  /\b(?:cctv|video surveillance|security (?:cameras?|systems?)|surveillance systems?)\b/u.test(text)&&
+  (/\b(?:work(?:ing|ed)?|install(?:ing|ed)?|experience|been in)\b/u.test(text)&&/\b(?:\d{1,2}\+?|one|two|three|five|ten|fifteen|twenty)\s*(?:years?|yrs?)\b/u.test(text)||
+   /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
+}
 function businessContext(message){
  const t=clean(message);
  if(!t||t.length>2200||faultReport(t)||/\b(?:do not|don't|no longer|cancelled|not interested|jobs?|vacancy|password|broken|faulty|cannot|warranty claim|failed)\b/u.test(t))return '';
@@ -147,6 +162,9 @@ function commercialBrief(message){
  if(/\b(?:we|i|our (?:company|team)) (?:require|request|need|are looking for|seek) (?:the )?supply of (?:[\w-]+ ){0,4}(?:cctv equipment|surveillance (?:equipment|systems?)|cameras?|nvrs?)\b/u.test(t)&&
     /\b(?:project|tender)\b/u.test(t)&&/\b(?:quotation|quote|rfq)\b/u.test(t)&&
     /\b(?:unit prices?|equipment list|bill of quantities)\b/u.test(t))return 'project';
+ // A quantified order with a secondary capability question can contain
+ // both standard "buy" and "support" keywords. Keep the grammar narrow.
+ if(/^(?:(?:we|i) (?:want|need|would like) to |please )?(?:buy|purchase|order) [1-9]\d{0,4} (?:(?:ip|cctv|security|outdoor|4g|wi-?fi|solar|ptz|poe|wireless|[1-9]\d?mp) ){0,4}(?:cameras?|[dnx]vrs?|recorders?)[,.!? ]+(?:does (?:it|the (?:camera|recorder))|do (?:they|the cameras?)) support (?:poe|onvif|wi-?fi|4g|rtsp|h\.?26[45])[.?!]*$/u.test(t))return 'buying_request';
  // Wholesale/dealer prices describe the requested price sheet. An actual
  // application, program question or another business is handled separately.
  if(/\b(?:share|send|give|provide|request|do you have|need|want)\b/u.test(t)&&
@@ -191,4 +209,4 @@ function buyingRequest(message){
  const action=/\b(?:looking (?:for|to source)|interested in (?:buying|purchasing)|would like to order|want to (?:order|get)|need(?: to source)?|where (?:can|do) (?:i|we) (?:get|order)|can (?:i|we) get|do you sell|are you selling) (?:(?:an?|the|some|this|that|your|new|more|[1-9]\d{0,4}|[1-9]\d?mp|security|surveillance|outdoor|indoor|solar|4g|wi-?fi|ip|poe|wireless|ptz|dome|bullet|analog|cctv|jovision) ){0,6}(?:ipcs?|cameras?|[ndx]vrs?|cctv systems?)\b(?=$|[.!?,]| (?:for|with|that|which|to|please|in|from)\b)/u;
  return action.test(t)||/(?:ক্যামেরা|ডিভিআর|এনভিআর).{0,28}(?:কিনতে চাই|দাম কত|নিতে চাই)|(?:想买|哪里可以买|哪里有卖).{0,18}(?:摄像头|摄像机|录像机)/u.test(t);
 }
-module.exports={isHelloVariant,productInterest,briefRole,technologyTransfer,echoedQuote,businessContext,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing,commercialBrief,directSampleOrder,manufacturingPartner};
+module.exports={projectScope,contractorProfile,isHelloVariant,productInterest,briefRole,technologyTransfer,echoedQuote,businessContext,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing,commercialBrief,directSampleOrder,manufacturingPartner};

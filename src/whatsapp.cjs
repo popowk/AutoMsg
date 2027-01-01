@@ -18,7 +18,7 @@ const {captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-
 const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
 const {classifyDetailed}=require('./cloud-intent.cjs');
 const {createLearning}=require('./intent-learning.cjs');
-const {pausedDecision}=require('./handoff-intent.cjs');
+const {pausedDecision,shortContext}=require('./handoff-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {lid}=require('./message-address.cjs');
 const {digits,referral,attribution,country}=require('./customer-attribution.cjs');
@@ -751,6 +751,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         // A provisional reply language is not a stored customer preference.
         if(m.body&&!adPrefillLanguage&&lang!==c.language)statement(db,'UPDATE contacts SET language=? WHERE phone=?').run(lang,m.phone);
         const options={state,first,clock,account:s?.phone,previousLanguage:lang,adPrefillLanguage,prefillInput,knownCustomer:readKnown(c.known_customer,now()),advertisement,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
+        if(!c.paused&&!advertisement&&!state?.adChoice&&!state?.confirmIntent&&!state?.postAttachment&&(!state||Array.isArray(state.menu))){
+          options.shortContext=shortContext(db,m,c.automation_resumed_at);
+        }
         let route=state?.postAttachment||state?.confirmIntent?routeIntent(rules,m.body,options):image?routeImage(rules,m.body,options,image.vision?.status==='ok'&&getVision()?.enabled?image.vision.category:'unknown'):!m.body&&(audio||video)?routeMedia(rules,options,audio?'audio':'video'):routeIntent(rules,m.body,options);
         if(supportRoute){
           if(s?.enabled&&!s.archived&&supportReplyBlocked(m)){set('cooldown','Support');return;}

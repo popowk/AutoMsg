@@ -12,7 +12,7 @@ const {renderReply}=require('./reply-policy.cjs');
 function simulate(rules,messages,options={}){
  return runConversation(compileRules(validateRules(rules),options.presentation),messages,options);
 }
-function runConversation(matcher,messages,{advertisement=false,semantic=null,reviewIndex=-1,preferSemantic=false,clock=Date.now(),phone=''}={}){
+function runConversation(matcher,messages,{advertisement=false,semantic=null,reviewIndex=-1,preferSemantic=false,clock=Date.now(),phone='',shortContext=''}={}){
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
@@ -28,7 +28,7 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
   }
   if(paused){result.push({message,state:'paused'});continue;}
   previousLanguage=language(message,previousLanguage);
-  const options={state,first:i===0,clock:clock+i,account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
+  const options={state,first:i===0,clock:clock+i,shortContext:i===messages.length-1?shortContext:'',account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
   let route=routeIntent(matcher,message,options);
   if(i===reviewIndex&&semanticMode(matcher,message,clock+i,route?.reason,false)===(advertisement?'ad':'menu')){
    route=routeIntent(matcher,message,{...options,adReviewed:advertisement,menuReviewed:!advertisement,semanticIntent:semantic?.intent});
