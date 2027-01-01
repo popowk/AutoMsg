@@ -646,6 +646,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  // A bare product family says nothing about buying, repair or resale.
  // Keep the displayed list stable and do not repeat it on a second fragment.
  if(!current&&!role&&!change&&!decision0.match&&!decision0.candidates.length&&
+    purchaseRule?.receptionMode==='quick'&&
     /^(?:(?:solar|4g|wireless|outdoor|ip|cctv) (?:cctv|cameras?)|太阳能监控|太阳能摄像头)[.!。！]*$/iu.test(input)){
   const reason={kind:'product_clarify'};
   if(waiting){
@@ -678,6 +679,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
     if(ask)inquiry.plan.reply=inquiry.match.reply=ask;
     return inquiry;
    }
+   // Preserve the administrator's guided form for non-quick accounts.
+   if(purchaseRule.receptionMode!=='quick')return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
   }
   if(valid&&state.adChoice){
    // Only a narrow question about available lens configurations is a

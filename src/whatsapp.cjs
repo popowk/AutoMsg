@@ -18,7 +18,7 @@ const {captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-
 const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
 const {classifyDetailed}=require('./cloud-intent.cjs');
 const {createLearning}=require('./intent-learning.cjs');
-const {createCorrections}=require('./handoff-correction.cjs');
+const {createCorrections,adStoreQuestion}=require('./handoff-correction.cjs');
 const {pausedDecision,shortContext}=require('./handoff-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {lid}=require('./message-address.cjs');
@@ -816,7 +816,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         // Classification is local and separate from delivery. Keep the existing
         // opt-in support follow-up path, never resume a flow or send a file here.
         const paused=c.paused&&s?.enabled&&!s.archived&&!supportRoute&&!followup&&!cloud&&
-          (!m.attachment||m.body.trim()&&(audio||image||video))&&!m.quiet_ack&&!state&&!advertisement&&m.received>c.automation_resumed_at&&
+          (!m.attachment||m.body.trim()&&(audio||image||video))&&!m.quiet_ack&&!state&&
+          (!advertisement||route?.reason?.kind==='local_dealer'&&adStoreQuestion(m.body))&&m.received>c.automation_resumed_at&&
           m.received+999>=c.takeover_at&&!pendingStop(db,m.phone)&&
           pausedDecision(db,rules,m,route,clock,c.automation_resumed_at);
         if(paused?.context){
@@ -835,7 +836,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           if(trace.menuChoice&&['selection','ad_sales'].includes(reason.kind)&&/^[1-9]$/.test(m.body.trim())&&state.menu.length<=20){
             trace.offered=state.menu.map(e=>({id:e.id,intent:rules.find(e.id)?.intent||''}));
           }
-          if(!c.paused&&plan?.handoff&&!plan.menu&&!plan.postAttachment&&!m.attachment&&!cloud&&
+          if(!c.paused&&plan?.handoff&&!plan.menu&&!plan.postAttachment&&!m.attachment&&(!cloud||reason.kind==='match')&&
             (rule?.receptionMode==='quick'||['local_dealer','technical_parameters'].includes(reason.kind)))trace.correctionSource=true;
           if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
           if(reason.kind==='handoff_context')trace.context=reason.context;

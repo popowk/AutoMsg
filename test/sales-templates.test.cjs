@@ -74,7 +74,7 @@ test('one purchase alias is not counted multiple times and explicit negation is 
  assert.equal(matcher.decide('I do not purchase',clock).match,null);
 });
 
-test('ad menu is sent once; vague yes waits and For project contract enters Purchase',()=>{
+test('ad menu is sent once, a bare project prompts for specifications, explicit procurement keeps the PDF',()=>{
  const {updateQuickSales,quickSalesReply}=require('../src/sales-templates.js');
  const purchase={...legacy('Purchase',[]),keywords:['buy','price']},partner=legacy('Distributor',[]);
  const opts={clock,account,first:true,advertisement:true};
@@ -90,11 +90,17 @@ test('ad menu is sent once; vague yes waits and For project contract enters Purc
  const state=routeIntent(m,'Yes',{...opts,state:initial.plan.state,first:false}).plan.state;
  const project=routeIntent(m,'For project contract',{...opts,state,first:false});
  assert.equal(project.reason.kind,'ad_project');
- assert.equal(project.rule.intent,'Purchase');
- assert.equal(project.plan.reply,quickSalesReply('en',true));
- assert.equal(project.plan.mediaId,doc);
+ assert.equal(project.rule.intent,'Commercial inquiry');
+ assert.match(project.plan.reply,/equipment.*project/i);
+ assert.equal(project.plan.mediaId,'');
  assert.equal(project.plan.handoff,true);
- assert.deepEqual(project.plan.fields,[{field:'Customer requirements',value:'For project contract'}]);
+ assert.deepEqual(project.plan.fields,[]);
+ const order=routeIntent(m,'I want to buy cameras for a project contract',{...opts,state,first:false});
+ assert.equal(order.rule.intent,'Purchase');
+ assert.equal(order.plan.reply,quickSalesReply('en',true));
+ assert.equal(order.plan.mediaId,doc);
+ assert.equal(order.plan.handoff,true);
+ assert.equal(order.plan.fields[0].value,'I want to buy cameras for a project contract');
  assert.equal(routeIntent(m,'2',{...opts,state,first:false}).rule.intent,'Distributor');
  const negative=routeIntent(m,'Not for project contract',{...opts,state,first:false});
  assert.equal(negative.plan.reply,'');

@@ -35,13 +35,13 @@ const prompts={
 const safeParse=s=>{try{return JSON.parse(s)||{};}catch{return {};}};
 const excluded=/\b(?:stop|unsubscribe|cancel|ignore|do not|don't|not interested|no longer|never|already solved|resolved|fixed|wrong number|instead of|hypothetically|if|unless|refund|complaint)\b|退订|不要|取消|不想|不需要|已解决|如果|不用了|চাই না/iu;
 function clearRequest(body,role){
- if(!body||body.length>480||excluded.test(body))return false;
+ if(!body||body.length>480||excluded.test(body)||/(?:https?:|www\.|@|["“”]|[\r\n]|(?:^|\b)(?:he|she|they) (?:said|asked)|转发|比如|例如)/iu.test(body))return false;
  const t=body.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ');
  // A bare option, product, keyword, a prediction, or a staff answer
  // is insufficient. Require exactly one affirmative request in this turn.
  const signals={
   support:faultReport(t)||/\b(?:i|we) (?:need|want|require) (?:technical support|help (?:with|fixing) (?:my|our) (?:camera|[ndx]vr))\b|(?:我要|我需要|请提供)技术支持|টেকনিক্যাল সাপোর্ট দরকার/u.test(t),
-  distributor:/\b(?:i|we) (?:want|wish|would like|need) to (?:be(?:come)? (?:an? |your |the |local |authorized |regional ){0,4}(?:dealer|distributor|reseller)|(?:resell|distribute) your (?:products|cameras))\b|(?:我|我们)(?:想|要|希望)(?:成为|做)(?:你们的|贵司的)?(?:代理商|经销商)|saya (?:mahu|ingin|nak) menjadi pengedar|(?:ডিলার|পরিবেশক) হতে চাই/u.test(t),
+  distributor:/\b(?:i|we) (?:want|wish|would like|need) to (?:be(?:come)? (?:an? |your |the |local |authorized |regional ){0,4}(?:dealer|distributor|reseller)|(?:resell|distribute) your (?:products|cameras))\b|(?:我|我们)(?:想|要|希望)(?:在当地|在本地)?(?:经销|代理|分销)(?:你们的|贵司的?|贵公司的)(?:产品|摄像机|监控)|(?:我|我们)(?:想|要|希望)(?:成为|做)(?:你们的|贵司的)?(?:代理商|经销商)|saya (?:mahu|ingin|nak) menjadi pengedar|(?:ডিলার|পরিবেশক) হতে চাই/u.test(t),
   purchase:/\b(?:i|we) (?:want|need|would like|wish) to (?:buy|purchase|order) (?:[\w-]+ ){0,6}(?:cameras?|[ndx]vrs?|recorders?|cctv)\b|(?:我想|我要|我们需要)(?:购买|采购|买)(?:.{0,16})(?:摄像|录像机|监控)|ক্যামেরা কিনতে চাই|saya (?:mahu|ingin|nak) beli kamera/u.test(t),
   oem:/\b(?:i|we) (?:need|want|require) (?:oem|odm|private label|custom branding)\b|(?:我想|我要|我们需要)(?:贴牌|定制品牌)/u.test(t),
   dealer:/\b(?:where (?:is|can i find)|how can i contact) (?:my |a |the |your |nearest |local ){1,4}(?:distributor|dealer|reseller|store|shop)\b|(?:你们的|附近的|当地的)(?:门店|经销商|代理商)(?:在哪|在哪里|怎么联系)/u.test(t),
@@ -55,6 +55,9 @@ function clearRequest(body,role){
 // One row per conversation, without message text. Only new inbound events
 // can enqueue work. Recovery checks existing deadlines and never scans back
 // for old conversations that might qualify.
+function adStoreQuestion(body){
+ return /^(?:(?:请问)?(?:你们的|附近的|当地的)(?:门店|经销商|代理商)(?:在哪|在哪里|怎么联系)|where (?:is|can i find) (?:my |a |the |your |nearest |local ){1,4}(?:distributor|dealer|reseller|store|shop))[?？.。!！]*$/iu.test(body.trim());
+}
 function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notify,finish,utilities}){
  db.exec("CREATE TABLE IF NOT EXISTS correction_wait(phone TEXT PRIMARY KEY,account TEXT NOT NULL,inbound TEXT NOT NULL,anchor TEXT NOT NULL,due INTEGER NOT NULL,target TEXT NOT NULL,lang TEXT NOT NULL); CREATE INDEX IF NOT EXISTS correction_due ON correction_wait(due)");
  let timer=null,running=false;
@@ -94,8 +97,9 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
   const c=getContact(m.phone),clock=now();
   if(!validAccount(s,s?.phone)||!systemHandoff(c)||clock>=c.takeover_at+wait||m.ingested_at<c.takeover_at||
      m.received+999<c.takeover_at||m.received>clock+999||m.attachment||!m.body||m.quiet_ack||!roles.has(intent)||
-     m.referral&&safeParse(m.referral).type==='ad'||!uninterrupted(c,m))return;
+     (safeParse(m.referral).type==='ad'&&!(intent==='Local distributor inquiry'&&adStoreQuestion(m.body)))||!uninterrupted(c,m))return;
   const anchor=statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND rowid<? AND state IN ('sent','sending','uncertain','failed','interrupted') ORDER BY rowid DESC LIMIT 1").get(m.phone,m.seq);
+  if(safeParse(m.referral).type==='ad'&&anchor?.intent!=='Purchase')return;
   if(!proposal(c,m,anchor,intent,lang,clock))return;
   statement(db,'INSERT INTO correction_wait(phone,account,inbound,anchor,due,target,lang) VALUES(?,?,?,?,?,?,?)')
    .run(m.phone,s.phone,m.id,anchor.id,c.takeover_at+wait,intent,lang);
@@ -161,4 +165,4 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
  }
  return {consider,poll,arm,cancel,pending:()=>!!timer||running,close:()=>clearTimeout(timer)};
 }
-module.exports={createCorrections,clearRequest};
+module.exports={createCorrections,clearRequest,adStoreQuestion};

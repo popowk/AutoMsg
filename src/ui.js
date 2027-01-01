@@ -662,7 +662,7 @@ $('save').onclick=action(async()=>{
 });
 function intentReason(reason){if(!reason)return '';
  if(reason.kind==='product_clarify')return '仅提及产品类别 · 等待明确需求';
- if(reason.kind==='ad_project')return '广告客户说明工程用途 · 跟进设备清单';
+ if(reason.kind==='ad_project'&&reason.intent!=='Purchase')return '广告客户说明工程用途 · 跟进设备清单';
  if(reason.kind==='handoff_correction')return '接管满 5 分钟 · 按明确的新需求纠正回复';
  if(reason.kind==='media_price')return '结合前一条图片或语音识别询价';
  if(reason.kind==='media_brand')return '结合前一条图片或语音识别贴牌需求';
@@ -1022,7 +1022,7 @@ function chatDeliveryDetail(m){
  const ms=n=>Number.isSafeInteger(n)&&n>=0;
  const seconds=n=>Number((n/1000).toFixed(1))+' 秒';
  const times=[ms(m.auto_delay_ms)?'计划延迟 '+seconds(m.auto_delay_ms):'',ms(m.auto_queue_ms)?'本地排队 '+seconds(m.auto_queue_ms):''].filter(Boolean);
- if(m.decision_trace)try{const trace=JSON.parse(m.decision_trace);if(trace.recognizedIntent==='Catalog')times.push('客户索取目录 · 由采购流程接待');if(trace.recognizedIntent==='Commercial inquiry')times.push(trace.kind==='ad_project'?'项目合同咨询 · 由采购流程接待':'项目合同咨询 · 询问项目需求');if(trace.diagnostic)times.push(learningUI.diagnosis(trace.diagnostic));}catch{}
+ if(m.decision_trace)try{const trace=JSON.parse(m.decision_trace);if(trace.recognizedIntent==='Catalog')times.push('客户索取目录 · 由采购流程接待');if(trace.recognizedIntent==='Commercial inquiry')times.push(trace.kind==='ad_project'&&trace.intent==='Purchase'?'项目合同咨询 · 由采购流程接待':'项目合同咨询 · 询问项目需求');if(trace.diagnostic)times.push(learningUI.diagnosis(trace.diagnostic));}catch{}
  if(!times.length)return null;
  const detail=element('details','','message-details');
  detail.append(element('summary','消息详情'),element('span',times.join(' · ')));

@@ -701,3 +701,24 @@ test('silence, unclear fragments, duplicate requests and deliberate manual pause
   await tick(h,288000);assert.equal(h.sent.length,1,s);
  }
 });
+
+test('a store lookup with an ad referral after a purchase is clarified once, without a second PDF',async t=>{
+ const h=harness(t,{enabled:false}),extra={referral:{type:'ad'}};
+ const m=await h.send('I want to buy cameras',phone,false,extra);
+ assert.equal(m.intent,'Purchase');
+ h.advance(28000);
+ const lookup=await h.send('请问附近的经销商在哪里？',phone,false,extra);
+ assert.equal(lookup.intent,'Local distributor inquiry');
+ assert.equal(lookup.state,'paused');
+ assert.equal(h.sent.length,1);
+ await tick(h,272000);assert.equal(h.sent.length,2);
+ assert.match(h.sent.at(-1).body,/附近的经销商/);
+ assert.ok(!h.sent.at(-1).asset);
+ assert.equal(h.s.conversation(phone).customer.intent,'Local distributor inquiry');
+});
+test('unrelated ad openers do not trigger delayed text',async t=>{
+ const h=harness(t,{enabled:false});
+ await h.send('I want to buy cameras',phone,false);h.advance(10000);
+ await h.send('I would like to be a distributor',phone,false,{referral:{type:'ad'}});
+ await tick(h,290000);assert.equal(h.sent.length,1);
+});

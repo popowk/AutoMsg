@@ -43,14 +43,15 @@ test('one-click anonymous cases use current draft rules and the local simulator 
   call.finish();await replay;
   const [summary,...rows]=h.root.children;
   assert.ok(summary.text.includes(b.textContent));assert.equal(rows.length,call.data.messages.length);
-  assert.match(rows.at(-1).text,new RegExp('意向：'+['Purchase','Distributor','Purchase','Support'][i]+' · 模拟回复 · 转人工'));
+  assert.match(rows.at(-1).text,new RegExp('意向：'+['Commercial inquiry','Distributor','Purchase','Support'][i]+' · 模拟回复 · 转人工'));
   if(i===0){
    assert.deepEqual(call.data.messages,['Hi','Yes','For project contract']);
-   assert.match(summary.text,/3 轮 · 模拟回复 2 次 · 附件 1 次 · 第 3 轮转人工/);
+   assert.match(summary.text,/3 轮 · 模拟回复 2 次 · 附件 0 次 · 第 3 轮转人工/);
    assert.match(rows[0].text,/模拟回复 · 不转人工/);
    assert.match(rows[1].text,/Yes.*不回复 · 不转人工.*未重发菜单/);
-   assert.match(rows[2].text,/项目合同咨询 · 接待意向：Purchase/);
-   assert.match(rows[2].text,/广告客户 · 项目采购.*\[附件\]/);
+   assert.match(rows[2].text,/项目合同咨询 · 接待意向：Commercial inquiry/);
+   assert.match(rows[2].text,/广告客户说明工程用途.*equipment/);
+   assert.doesNotMatch(rows[2].text,/\[附件\]/);
   }
  }
  assert.equal(h.calls.length,4);assert.deepEqual(h.rules,before);
