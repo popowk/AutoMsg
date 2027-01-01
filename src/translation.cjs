@@ -1,5 +1,6 @@
 'use strict';
 const {readBounded,discardBody}=require('./bounded-body.cjs');
+const {isHelloVariant}=require('./intent-evidence.cjs');
 const {createSpeechLimiter}=require('./speech.cjs');
 const limiter=createSpeechLimiter({limit:3,maxQueue:120,waitMs:15000});
 const ENDPOINT='https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans';
@@ -67,8 +68,10 @@ async function requestTranslation(settings,text,fetchImpl,allowed,recordUsage){
 async function translate(settings,text,fetchImpl=globalThis.fetch,{allowed=()=>true,cloudGuard=null,probe=false,recordUsage=delta=>cloudGuard?.reserveRequests('translation',settings,delta)}={}){
  const s=validateTranslation(settings),input=String(text??'').trim();
  if(!s.enabled||!input||input.length>8192)throw Error('翻译不可用或消息超限');
- // Standalone chat greeting, frequently mistranslated as the aviation abbreviation.
- if(/^helo[.!?！。？\s]*$/iu.test(input)&&allowed())return {text:'你好',language:''};
+ if(isHelloVariant(input)){
+  if(!allowed())throw Error('翻译任务已取消');
+  return {text:'你好',language:''};
+ }
  return limiter.run(()=>cloudGuard?cloudGuard.run('translation',settings,()=>requestTranslation(s,input,fetchImpl,allowed,recordUsage),{probe}):requestTranslation(s,input,fetchImpl,allowed,recordUsage));
 }
 async function testTranslation(settings,fetchImpl=globalThis.fetch,options={}){

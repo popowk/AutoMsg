@@ -15,6 +15,12 @@ const scenarios=[
  ['I want to become your regional distributor','Distributor'],
  ['Saya ingin menjadi pengedar','Distributor'],
  ['我们希望成为你们的代理商','Distributor'],
+ ['बितरक कसरी बन्ने?', 'Distributor'],
+ ['ডিলার হতে কী করতে হবে?', 'Distributor'],
+ ['Macam mana nak jadi pengedar?', 'Distributor'],
+ ['नजिकको डिलर कहाँ छ?', 'Local distributor inquiry'],
+ ['ডিলার হতে চাই না', 'ad_wait'],
+ ['Hlo!', 'menu_followup'],
  ['Where is your local distributor in Kenya?','Local distributor inquiry'],
  ['আমি ডিভিআর পাসওয়ার্ড ভুলে গেছি','Support'],
  ['I cannot log in','Support'],
@@ -34,7 +40,7 @@ function verifyAdMenu(matcher,clock){
   const attachment=!!turn.mediaId;
   const passed=actual===expected&&(!attachment||['Purchase','Distributor'].includes(expected))&&
    (expected!=='language_preference'||turn.language==='zh')&&
-   (!['acknowledgement','ad_wait'].includes(expected)||!turn.reply);
+   (!['acknowledgement','ad_wait','menu_followup'].includes(expected)||!turn.reply);
   return {text,expected,actual:actual||'',attachment,passed};
  });
  return {available:true,rows};

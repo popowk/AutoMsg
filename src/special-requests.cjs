@@ -136,8 +136,8 @@ function localDealerRequest(raw,lang='en'){
  ['ms',/(?:pengedar|ejen) (?:tempatan|berdekatan|di )/iu],
  ['id',/(?:distributor|agen) (?:lokal|terdekat|di )/iu],
  ['ar',/(?:موزع محلي|وكيل محلي|موزع في|وكيل في|أقرب موزع)/u],
- ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার|[\p{L}\p{M}]+(?:ে|য়|তে)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে)/u],
- ['ne',/(?:स्थानीय वितरक|नजिकको वितरक|स्थानीय डिलर|[\p{L}\p{M}]+मा\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ)/u]];
+ ['bn',/(?:স্থানীয় পরিবেশক|স্থানীয় ডিলার|নিকটস্থ ডিলার|(?:পরিবেশক|ডিলার|ডিস্ট্রিবিউটর)(?:ের)?\s+(?:কোথায়|ঠিকানা|ফোন নম্বর)|[\p{L}\p{M}]+(?:ে|য়|তে)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে)/u],
+ ['ne',/(?:(?:स्थानीय|नजिकको)\s+(?:[वब]ितरक|ड[िी]लर)|[\p{L}\p{M}]+मा\s+(?:तपाईंको\s+)?(?:[वब]ितरक|ड[िी]लर)\s+छ|(?:[वब]ितरक|ड[िी]लर)(?:को)?\s+(?:कहाँ|कता|को हो|सम्पर्क नम्बर|फोन नम्बर|ठेगाना))/u]];
  if(/(?:哪里|在哪|哪家|有没|是否有|谁|有没有).{0,12}(?:销售网点|销售渠道|销售点|销售门店|门店|经销网点)|(?:销售网点|销售渠道|销售点|销售门店|门店|经销网点).{0,10}(?:在哪|哪里|有吗)/u.test(t)&&!/(?:不是|不要|不想|成为|加入|加盟|开设|设立|开店|招聘|工作|故障|坏了|密码)/u.test(t)){
   return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy.zh,lang:'zh',place:''};
  }
@@ -160,7 +160,7 @@ function localDealerRequest(raw,lang='en'){
   vi:/(?:đại lý|nhà phân phối)\s+ở\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[?!.]*$/iu,
   ar:/(?:موزع|وكيل)\s+في\s+([\p{L}\p{M}][\p{L}\p{M} .,'’-]{1,79})[؟?!.]*$/u
  };
- const precedingPlace=language==='bn'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে[?!.]*$/u)?.[1]:language==='ne'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:तपाईंको\s+)?(?:वितरक|डिलर)\s+छ[?!.]*$/u)?.[1]:'';
+ const precedingPlace=language==='bn'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:আপনাদের\s+)?(?:পরিবেশক|ডিলার)\s+আছে[?!.]*$/u)?.[1]:language==='ne'?text.match(/^([\p{L}\p{M} .,'’-]{2,60}?)\s+(?:तपाईंको\s+)?(?:[वब]ितरक|ड[िी]लर)\s+छ[?!.]*$/u)?.[1]:'';
  const localizedPlace=placePatterns[language]?.exec(text)?.[1]||precedingPlace;
  let place=(en?.[1]||zh?.[1]||localizedPlace||'').trim().replace(/^the\s+/iu,'').replace(/[.。!?！？؟,，;；]+$/u,'').trim();
  if(/^(?:my (?:country|city|area|region)|me|here|this (?:country|city|area)|your (?:country|city)|the country|mon pays|ma ville|mi país|mi ciudad|meu país|minha cidade|negara saya|bandar saya|kota saya|nước tôi|thành phố của tôi|بلدي|مدينتي|আমার দেশে|আমার শহরে|मेरो देशमा|मेरो सहरमा)$/iu.test(place))place='';
