@@ -643,6 +643,18 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const contractor=contractorReply(matcher,message,{state:waiting?state:null,clock,account,lang},decision0,purchaseRule);
   if(contractor&&(first||waiting||contractor.reason.kind!=='directory'))return contractor;
  }
+ // A bare product family says nothing about buying, repair or resale.
+ // Keep the displayed list stable and do not repeat it on a second fragment.
+ if(!current&&!role&&!change&&!decision0.match&&!decision0.candidates.length&&
+    /^(?:(?:solar|4g|wireless|outdoor|ip|cctv) (?:cctv|cameras?)|太阳能监控|太阳能摄像头)[.!。！]*$/iu.test(input)){
+  const reason={kind:'product_clarify'};
+  if(waiting){
+   const intent=state.adChoice?'广告销售接待':'业务目录';
+   return {rule:{intent},match:{intent,reply:''},plan:{reply:'',mediaId:'',state,fields:[],done:false,handoff:false,menu:true},reason};
+  }
+  const sales=adContext?matcher.adSales(clock):[],prompt=sales.length===2?adGuide(sales,clock,account,lang,''):guide(matcher,clock,account,false,null,lang);
+  return prompt?{...prompt,reason}:null;
+ }
  const cataloguePair=splitProductQuantity(message);
  if(purchaseRule&&(explicitProduct(message,true)||cataloguePair&&explicitProduct(cataloguePair.product,true))&&!decision0.match&&!decision0.candidates.length)return choose(purchaseRule,{kind:'product'},prefillInput||message);
  // Ad entrants are sales leads, not automatically retail purchasers.
@@ -653,12 +665,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   if(decision.match){const rule=matcher.find(decision.match.id);const draft=valid&&state.adChoice&&state.menu[0]?.id===rule.id&&sales.length===2&&state.purchaseDraft&&decision.evidence?.some(e=>norm(e.matched)===input);return choose(rule,{kind:'match',evidence:decision.evidence},draft?state.purchaseDraft:prefillInput||message);}
   const entry=valid&&state.adChoice&&(/^\d{1,2}$/.test(input)?state.menu[Number(input)-1]:state.menu.find(x=>norm(x.label)===input));
   if(entry){const rule=sales.find(r=>r.id===entry.id);if(rule)return choose(rule,{kind:'ad_sales'},state.menu[0].id===rule.id&&sales.length===2?state.purchaseDraft||'':'');}
-  // In an ad sales conversation this short answer states a use case, not a
-  // distributor application. Restrict the fallback to the configured purchase
-  // choice and honor explicit matches, conflicts and purchase exclusions.
+  // An intended project alone does not establish an order. Ask for the
+  // brief before sending a catalogue, even after a sales advertisement.
   if(contractUse.test(input)&&!decision.candidates.length&&purchaseRule&&sales[0]?.id===purchaseRule.id&&
     (!valid||!state.adChoice||state.menu.some(item=>item.id===purchaseRule.id))){
-   return choose(purchaseRule,{kind:'ad_project',recognizedIntent:'Commercial inquiry'},prefillInput||message);
+   if(purchaseRule.handoff&&purchaseRule.receptionMode==='quick'){
+    const inquiry=reviewHandoff('ad_project','project');
+    inquiry.reason.recognizedIntent='Commercial inquiry';
+    inquiry.plan.sideReply=false;
+    const ask=lang==='zh'?'请问项目需要哪些设备？如有设备清单、数量或技术要求，可以发给我们。':
+     lang==='en'?'What equipment do you need for the project? Please share any quantities or specifications you have.':'';
+    if(ask)inquiry.plan.reply=inquiry.match.reply=ask;
+    return inquiry;
+   }
   }
   if(valid&&state.adChoice){
    // Only a narrow question about available lens configurations is a

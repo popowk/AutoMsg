@@ -117,7 +117,7 @@ test('reset spelling and Bengali unbinding variants need a device plus actual he
   assert.equal(faultReport(text),false,text);
  }
 });
-test('project contract purpose guides an ordinary visitor and preserves the ad purchase action',()=>{
+test('project purpose asks for the equipment list without assuming an ad purchase',()=>{
  const text='For our CCTV project contract';
  const r=turn(text);
  assert.equal(r.reason.recognizedIntent,'Commercial inquiry');assert.equal(r.state,'directory');assert.equal(r.mediaId,'');
@@ -127,7 +127,8 @@ test('project contract purpose guides an ordinary visitor and preserves the ad p
  assert.equal(turn('Hi',text).intent,'Commercial inquiry');
  const ad=runConversation(matcher,['Hello','Yes',text],{advertisement:true,clock}).at(-1);
  assert.equal(ad.reason.recognizedIntent,'Commercial inquiry');assert.equal(ad.reason.kind,'ad_project');
- assert.equal(ad.intent,'Purchase');assert.equal(ad.mediaId,'catalog-pdf');
+ assert.equal(ad.intent,'Commercial inquiry');assert.equal(ad.mediaId,'');assert.match(ad.reply,/equipment/i);
+ assert.equal(runConversation(matcher,['Hello','I want to buy 10 cameras for our project contract'],{advertisement:true,clock}).at(-1).intent,'Purchase');
  for(const other of ['For a project','Not for a project contract','I need a job for a project contract','Our project contract was cancelled']){
   assert.notEqual(turn(other).reason?.recognizedIntent,'Commercial inquiry',other);
  }
@@ -735,4 +736,33 @@ test('short answers use the last successful staff question and its actual busine
  assert.equal(follow('Yes',[previous('Support')],asked('Do you need OEM?')),undefined);
  assert.equal(follow('100',[],asked('How many units do you need?')),'Purchase');
  assert.equal(follow('2',[],asked('How many units do you need?')),undefined);
+});
+
+test('a generic product fragment keeps the same menu until there is a real request',()=>{
+ for(const advertisement of [false,true]){
+  for(const input of ['Solar CCTV','IP CAMERA','Cctv Camera','太阳能监控']){
+   const r=route(input,{advertisement});
+   assert.equal(r.reason.kind,'product_clarify');
+   assert.equal(r.plan.mediaId,'');assert.ok(r.plan.menu);assert.ok(r.plan.reply);
+   assert.equal(semanticMode(matcher,input,clock,r.reason,true),'');
+   const follow=route(input,{state:r.plan.state,first:false});
+   assert.equal(follow.plan.reply,'');assert.equal(follow.plan.mediaId,'');
+   assert.equal(route('2',{state:r.plan.state,first:false}).match.intent,'Distributor');
+  }
+ }
+ assert.equal(route('I want to buy a solar camera').match.intent,'Purchase');
+ assert.equal(route('My IP camera is not working').match.intent,'Support');
+});
+test('image and transcript followups cannot inherit an intervening staff turn or a stale upload',()=>{
+ const img=previous('','',10000,{media:true,mediaType:'image',state:'paused'});
+ const voice=previous('','My camera',20000,{media:true,mediaType:'audio',state:'paused'});
+ for(const prior of [img,voice]){
+  assert.equal(follow('How much for this one?',[prior]),'Purchase');
+  assert.equal(follow('Can you put our logo on this?',[prior]),'OEM/ODM');
+  assert.equal(follow('How many megapixels?',[prior]),'Technical parameter inquiry');
+  assert.equal(follow('Still not working',[prior]),'Support');
+  assert.equal(follow('How much for this one?',[prior],asked('Which item?')),undefined);
+  assert.equal(follow('How much for this one?',[{...prior,received:clock-120000}]),undefined);
+ }
+ assert.equal(follow('How much for this one?',[{...voice,body:''}]),undefined);
 });

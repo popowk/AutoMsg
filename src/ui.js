@@ -661,6 +661,8 @@ $('save').onclick=action(async()=>{
  }catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}
 });
 function intentReason(reason){if(!reason)return '';
+ if(reason.kind==='product_clarify')return '仅提及产品类别 · 等待明确需求';
+ if(reason.kind==='ad_project')return '广告客户说明工程用途 · 跟进设备清单';
  if(reason.kind==='handoff_correction')return '接管满 5 分钟 · 按明确的新需求纠正回复';
  if(reason.kind==='media_price')return '结合前一条图片或语音识别询价';
  if(reason.kind==='media_brand')return '结合前一条图片或语音识别贴牌需求';

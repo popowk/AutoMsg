@@ -683,3 +683,21 @@ test('a correction requires one independent affirmative request',()=>{
  assert.ok(clearRequest('I want to become your dealer','distributor'));
  assert.ok(clearRequest(fault,'support'));
 });
+
+test('restart preserves the original deadline, not a new five minute window',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'correction-')),file=path.join(dir,'db.sqlite');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const h=harness(t,{file,enabled:false});await pendingFix(h);h.s.close();
+ const r=harness(t,{file,enabled:false});await tick(r,299999);
+ assert.equal(r.sent.length,0);await tick(r,1);assert.equal(r.sent.length,1);
+ r.s.close();
+ const after=harness(t,{file,enabled:false});await tick(after,301000);assert.equal(after.sent.length,0);
+});
+test('silence, unclear fragments, duplicate requests and deliberate manual pauses are never corrected',async t=>{
+ for(const s of ['','2','Support','I want to buy cameras','I want to buy cameras and I need technical support',fault]){
+  const h=harness(t,{enabled:false});await h.send('I want to buy cameras',phone,false);h.advance(12000);
+  if(s===fault)h.s.pause(phone,true);
+  if(s)await h.send(s,phone,false);
+  await tick(h,288000);assert.equal(h.sent.length,1,s);
+ }
+});
