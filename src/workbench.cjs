@@ -1,6 +1,6 @@
 'use strict';
 const {followupHint}=require('./handoff-intent.cjs');
-const {supportFollowup}=require('./support-followup.cjs');
+const {followupDraft}=require('./support-followup.cjs');
 const {statement,cachedQuery,transaction,pendingStop,columns}=require('./sql.cjs');
 const {notCall,callAsset}=require('./call-events.cjs');
 const {deliver}=require('./media.cjs');
@@ -100,10 +100,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher})
   const {customer,inbound,outgoing}=data;
   // Drafts are generated at read time: older paused messages can use the
   // current wording without rewriting history or sending anything.
-  if(customer.paused&&!customer.opted_out&&customer.intent==='Support')for(const row of inbound){
-   if(row.state!=='paused')continue;
-   const suggestion=supportFollowup(row.body,{intent:customer.intent,attachment:row.attachment});
-   if(suggestion)row.support_suggested_reply=suggestion.reply;
+  if(customer.paused&&!customer.opted_out&&!timeline){
+   const staffAt=Math.max(0,...outgoing.map(m=>m.created)),autoAt=Math.max(0,...inbound.filter(m=>m.reply).map(m=>m.auto_sent_at||m.received));
+   const rules=matcher?.();
+   for(const row of inbound){
+    if(row.state!=='paused'||row.received<=staffAt||row.received<autoAt||row.received+999<customer.takeover_at)continue;
+    const suggestion=followupDraft(rules,row.body,{intent:customer.intent,attachment:row.attachment,clock:now(),previousLanguage:customer.language});
+    if(suggestion&&(suggestion.report||row===inbound[0]))row.support_suggested_reply=suggestion.reply;
+   }
   }
   // Recover only explicitly supplied request IDs, scoped to this customer and database.
   if(Array.isArray(pendingIds)&&pendingIds.length<=64){

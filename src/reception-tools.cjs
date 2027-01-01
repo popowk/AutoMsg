@@ -20,10 +20,10 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
  for(const [i,message] of messages.entries()){
   if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
-  const followup=!optedOut&&!state&&supportFollowupPlan(matcher,message,{intent:contactIntent,clock:clock+i});
+  const followup=!optedOut&&!state&&supportFollowupPlan(matcher,message,{intent:contactIntent,previousLanguage,clock:clock+i});
   if(followup){
    const {language,rule:{intent}}=followup;
-   result.push({message,language,intent,reason:followup.reason,state:supportSent?'cooldown':'answered',reply:supportSent?'':followup.plan.reply,fields:[],mediaId:''});
+   result.push({message,language,intent,reason:followup.reason,deferred:paused&&!supportSent,state:supportSent?'cooldown':'answered',reply:supportSent?'':followup.plan.reply,fields:[],mediaId:''});
    supportSent=true;continue;
   }
   if(paused){result.push({message,state:'paused'});continue;}

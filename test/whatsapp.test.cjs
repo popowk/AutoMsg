@@ -283,26 +283,26 @@ test('a paused support follow-up keeps handoff and records a localized draft wit
    assert.equal(decision.kind,'support_no_reply');assert.equal(decision.language,lang);assert.ok(row.support_suggested_reply);assert.equal(decision.suggestedReply,undefined);
   }
   assert.equal(s.conversation(phone,true).inbound.find(m=>m.id==='m2').support_suggested_reply,
-   'Due to the time difference, he may not be able to respond to you immediately; please feel free to leave a message on his WhatsApp, and he will get back to you once he is back online.');
+   require('../src/sales-templates.js').supportFollowupReplies.en);
   s.classifyCustomer(phone,'Purchase',true);
   await send('m4','He is not answering me');
   assert.equal(s.conversation(phone,true).inbound.find(m=>m.id==='m4').support_suggested_reply,undefined);
   s.classifyCustomer(phone,'Support',true);
   const legacy=s.conversation(phone,true).inbound.find(m=>m.id==='m4');
-  assert.match(legacy.support_suggested_reply,/Due to the time difference/);
+  assert.match(legacy.support_suggested_reply,/working hours/);
   assert.notEqual(JSON.parse(legacy.decision_trace).kind,'support_no_reply');
   assert.equal(calls.length,1);assert.equal(s.conversation(phone).customer.paused,1);
  }finally{s.close();}
 });
 
-test('a configured Support follow-up sends once even under manual takeover without releasing it',async()=>{
+test('a configured Support follow-up sends once after the system handoff wait and keeps it paused',async()=>{
  let clock=1800000000000;const phone='123456789',calls=[];
  const rules=[{id:'support',intent:'Support',priority:1,mode:'contains',receptionMode:'quick',handoff:true,keywords:['warranty'],reply:'Please contact technical support.',locales:{bn:{supportFollowupReply:'বাংলা সহায়তা বার্তা'}}}];
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
  try{
   const send=async(id,text)=>{clock+=1000;s.enqueue([{id,from:phone,name:'Customer',text,timestamp:clock}]);for(let i=0;i<30&&!s.idle();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(s.idle());return s.conversation(phone).inbound.find(m=>m.id===id);};
   await send('m1','Need help with warranty');
-  s.pause(phone,true);
+  clock+=300000;
   assert.equal((await send('m2','তিনি আমাকে উত্তর দিচ্ছেন না।')).state,'sent');
   assert.equal((await send('m3','He is not answering me')).state,'cooldown');
   assert.equal((await send('m4','Can you send an admin password?')).state,'paused');
@@ -315,7 +315,7 @@ test('a configured Support follow-up sends once even under manual takeover witho
  }finally{s.close();}
 });
 
-test('next-day password complaint sends the time-zone follow-up once without releasing handoff',async()=>{
+test('next-day password complaint sends the working-hours follow-up once without releasing handoff',async()=>{
  let clock=1800000000000;const phone='123456789',calls=[];
  const rules=[{id:'support',intent:'Support',priority:10,mode:'contains',receptionMode:'quick',handoff:true,keywords:['password'],reply:'Technical support number'}];
  const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>({enabled:true,phone:'12345',kind:'native',nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};}}),getRules:()=>rules});
@@ -325,7 +325,7 @@ test('next-day password complaint sends the time-zone follow-up once without rel
   clock+=18*3600000;
   const next=await send('second',"Yesterday I asked for help resetting a password on our demo recorder. You shared the technician's number, but he didn't respond to me. Could someone please help us change the password?");
   assert.equal(next.state,'sent');assert.equal(JSON.parse(next.decision_trace).kind,'support_no_reply');
-  assert.match(calls[1],/Due to the time difference/);assert.equal(s.conversation(phone).customer.paused,1);
+  assert.match(calls[1],/working hours/);assert.equal(s.conversation(phone).customer.paused,1);
   clock+=60000;assert.equal((await send('again','He is not answering me')).state,'cooldown');assert.equal(calls.length,2);
  }finally{s.close();}
 });

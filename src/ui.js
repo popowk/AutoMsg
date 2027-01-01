@@ -276,7 +276,7 @@ function render(){
         const ending=field(response,'广告客户 · 结束回复',r.completion||'',v=>r.completion=v,'textarea');ending.rows=3;ending.parentElement.classList.add('wide');
       }
       if(r.intent==='Support'){
-        field(response,'技术支持未回复时自动回一次',r.supportFollowupEnabled!==false,v=>r.supportFollowupEnabled=v,'checkbox').parentElement.classList.add('toggle');
+        field(response,'客户催技术支持时，系统转人工满 5 分钟且无人回复后补发，24 小时内最多一次',r.supportFollowupEnabled!==false,v=>r.supportFollowupEnabled=v,'checkbox').parentElement.classList.add('toggle');
         supportFollowupField(response,'en',r.supportFollowupReply,v=>r.supportFollowupReply=v);
       }
       if(r.intent!=='Support'){
@@ -505,7 +505,7 @@ function newId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=
 $('rule-search').oninput=()=>{if(matchingRules().some(r=>r.id===selectedRuleId))renderRuleList();else render();};
 const {templateLocaleCopy,stepsFor,templateLocales,simplifyRules,updateQuickSales,supportReplies,supportFollowupReplies,quickSalesReply}=globalThis.AutoMsgSalesTemplates;
 function supportFollowupField(container,lang,value,save){
- const note=field(container,'技术支持未回复 · 补充话术',value||supportFollowupReplies[lang]||'',save,'textarea');
+ const note=field(container,'技术支持未回复 · 补发及建议话术',value||supportFollowupReplies[lang]||'',save,'textarea');
  note.rows=3;note.placeholder=supportFollowupReplies[lang]||'';note.parentElement.classList.add('wide');
 }
 function quickDefaultLocale(rule,lang){const label=(rule.intent==='OEM/ODM'?'OEM/ODM':templateLocales(rule.intent)[lang]?.label)||rule.locales?.[lang]?.label||'';return {...(label?{label}:{}),reply:rule.intent==='Support'?(supportReplies[lang]||rule.reply):quickSalesReply(lang),...(['Purchase','Distributor'].includes(rule.intent)?{completion:quickSalesReply(lang,true)}:{})};}
@@ -2094,7 +2094,7 @@ function renderSimulation(root,label,turns,comparison){
   const transfer=t.state==='handoff'?'转人工':handoff>=0&&i>handoff?'人工已接管':'不转人工';
   const lang=replyLanguages.find(([code])=>code===t.language)?.[1]||t.language;
   const reason=intentReason(t.reason)||(['menu_followup','menu_wait'].includes(t.reason?.kind)?'等待客户说明需求 · 未重发菜单':'');
-  const detail=[states[t.state],reason,lang,t.fields?.map(f=>f.field+'：'+f.value).join('，')].filter(Boolean).join(' · ');
+  const detail=[t.deferred?'接管满 5 分钟后复核，人工已回复则取消':states[t.state],reason,lang,t.fields?.map(f=>f.field+'：'+f.value).join('，')].filter(Boolean).join(' · ');
   const row=entry(root,[
    element('strong',(i+1)+'. 客户：'+t.message),
    element('div',[
