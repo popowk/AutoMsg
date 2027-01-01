@@ -59,6 +59,7 @@ function requestedLanguage(message){
 function language(message,previous){
  const input=norm(message),requested=requestedLanguage(input);
  if(requested)return requested;
+ const holiday=holidayLanguage(message,previous);if(holiday)return holiday;
  // A short English greeting or acknowledgement does not reset a switched
  // conversation; an actual English request (or explicit language choice) can.
  if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||isHelloVariant(input)||/^(?:hi|hello|hey)[.!?\s]*$/u.test(input)))return previous;
@@ -95,8 +96,34 @@ function adPrefillReplyLanguage(message,{first,ad,previousLanguage,region}={}){
  if(!headline||!/^[-a-z0-9 .'’/,:&!()]+$/iu.test(headline)||language(headline,'')!=='en')return '';
  return /\b(?:looking for|wanted|become (?:a|our)|buy (?:our|from)|shop (?:now|our)|request a quote|wholesale prices)\b/iu.test(headline)?'en':'';
 }
+// Whole-message wishes only. Dates, numbers, product names, offers and
+// requests must stay with the business router, even on a holiday.
+const holidayWishes=[
+ ['en',/^(?:hi |hello )?(?:wishing you (?:and your family )?a )?(?:merry christmas(?: and (?:a )?happy new year)?|happy (?:new year|holidays)|season['’]s greetings|eid mubarak|happy diwali)(?: (?:to you(?: and your family)?|everyone|too))?$/u,'Thank you for your wishes! Wishing you and your family all the best.'],
+ ['zh',/^(?:祝(?:你|您|大家)?(?:和家人)?)?(?:新年快乐|元旦快乐|春节快乐|新春快乐|圣诞快乐|节日快乐|恭喜发财)(?: 万事如意)?$/u,'谢谢您的祝福！也祝您和家人节日快乐，万事如意！'],
+ ['es',/^(?:feliz año nuevo|feliz navidad(?: y próspero año nuevo)?|felices fiestas)$/u,'¡Muchas gracias! Le deseamos lo mejor a usted y a su familia.'],
+ ['fr',/^(?:bonne année|joyeux noël|bonnes fêtes)$/u,'Merci pour vos vœux ! Tous nos meilleurs vœux à vous et à votre famille.'],
+ ['pt',/^(?:feliz ano novo|feliz natal|boas festas)$/u,'Agradecemos os votos! Tudo de bom para você e sua família.'],
+ ['ar',/^(?:سنة جديدة سعيدة|عام سعيد|كل عام وأنتم بخير|عيد مبارك)$/u,'شكرًا على التهنئة، وكل عام وأنتم بخير!'],
+ ['bn',/^(?:শুভ নববর্ষ|শুভ নতুন বছর|ঈদ মোবারক)$/u,'শুভেচ্ছার জন্য ধন্যবাদ! আপনাকে ও আপনার পরিবারকেও শুভেচ্ছা।'],
+ ['ne',/^(?:नयाँ वर्षको शुभकामना|नव वर्षको शुभकामना)$/u,'धन्यवाद! तपाईं र तपाईंको परिवारलाई पनि हार्दिक शुभकामना।'],
+ ['vi',/^chúc mừng năm mới$/u,'Cảm ơn lời chúc của bạn! Chúc bạn và gia đình mọi điều tốt đẹp.'],
+ ['ms',/^(?:selamat tahun baru|selamat hari raya|selamat hari natal)$/u,'Terima kasih atas ucapan anda! Semoga anda dan keluarga sentiasa bahagia.'],
+ ['id',/^selamat natal$/u,'Terima kasih atas ucapannya! Semoga Anda dan keluarga selalu bahagia.']
+];
+function holidayLanguage(message,previous){
+ if(!message||message.length>180)return '';
+ const phrase=message.normalize('NFKC').toLowerCase().replace(/[\p{Extended_Pictographic}\uFE0F\u200D!,，。¡！.،।\s]+/gu,' ').trim()
+  .replace(/^20[2-9]\d\s*/u,'').replace(/\s*20[2-9]\d$/u,'');
+ const lang=holidayWishes.find(([,pattern])=>pattern.test(phrase))?.[0];
+ return lang==='ms'&&previous==='id'?'id':lang||'';
+}
+function holidayReply(lang){
+ const reply=(holidayWishes.find(([code])=>code===lang)||holidayWishes[0])[2],intent='节日问候';
+ return {rule:{intent},match:{intent,reply},plan:{reply,mediaId:'',state:null,fields:[],done:true,handoff:false,sideReply:true},reason:{kind:'holiday_greeting'}};
+}
 function isGreeting(message){
- return isHelloVariant(message)||/^(?:hi(?: vai| bhai)?|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
+ return !!holidayLanguage(message)||isHelloVariant(message)||/^(?:hi(?: vai| bhai)?|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
  return /^(?:thanks(?: a lot)?|thank u|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
@@ -376,6 +403,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const chosen=entry&&matcher.find(entry.id);
   if(!eligible(chosen,clock)||chosen.intent!==entry.intent)return reviewHandoff('confirmation_handoff');
   return choose(chosen,{kind:'intent_confirmed'},chosen.receptionMode==='quick'?(/^[12]$/u.test(input)?entry.label:message):'');
+ }
+ if(!valid&&!advertisement&&holidayLanguage(message,previousLanguage)){
+  const decision=matcher.decide(message,clock);
+  if(!decision.match&&!decision.candidates.length)return holidayReply(lang);
  }
  // Route explicit requests before secondary keywords such as warranty or
  // password configuration. A project quote already includes product detail.
@@ -711,7 +742,7 @@ function imageTextRoute(matcher,message,options){
  const input=norm(message);
  if(!input)return null;
  if((explicitRequestRole(message)==='support'||faultReport(message,valid&&state.equipmentUntil>clock))&&matcher.quickFor?.('support',message,clock))return routeIntent(matcher,message,options);
- if(specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
+ if(holidayLanguage(message,options.previousLanguage)||specialRequest(message,language(message,options.previousLanguage)))return routeIntent(matcher,message,options);
  if(valid&&Array.isArray(state.menu)&&(switchRequest(message)?.menu||/^\d{1,2}$/.test(input)||state.menu.some(x=>norm(x.label)===input)))return routeIntent(matcher,message,options);
  const decision=matcher.decide(message,clock);
  return decision.match||decision.candidates.length?routeIntent(matcher,message,options):null;
@@ -721,6 +752,7 @@ function routeImage(matcher,message,options,category='unknown'){
  if(options.advertisement||activeAd)return routeIntent(matcher,message,options);
  const direct=imageTextRoute(matcher,message,options);if(direct)return direct;
  const {clock=Date.now(),account,state,previousLanguage}=options,lang=language(message,state&&state.account===account&&clock<state.expires?previousLanguage||state.lang:previousLanguage),items=directory(matcher,clock,null,lang),words=copy[lang];
+ if(category==='greeting'&&!message.trim()&&!(state&&state.account===account&&clock<state.expires))return holidayReply(lang);
  const intro=words[category==='technical_issue'?6:category==='product'?5:4];
  const reply=[intro,...(items.length?[items.map((item,i)=>(i+1)+'. '+item.label).join('\n'),words[3]]:[words[7]])].join('\n\n');
  return {rule:{intent:'业务目录'},match:{intent:'业务目录',reply},plan:{reply,mediaId:'',state:items.length?{menu:items,account,lang,expires:clock+30*60000}:null,fields:[],done:false,handoff:false,menu:true}};

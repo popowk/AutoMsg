@@ -16,6 +16,9 @@ function parse(msg,lib,outgoing=false){
  const types=['imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage'];
  const type=types.find(t=>content[t]),item=type?content[type]:null;
  const text=String(content.conversation||content.extendedTextMessage?.text||item?.caption||content.buttonsResponseMessage?.selectedDisplayText||content.listResponseMessage?.title||content.templateButtonReplyMessage?.selectedDisplayText||'').slice(0,8192);
+ // Album headers are metadata. The child media carry their own IDs,
+ // timestamps and captions. Do not synthesize an extra empty customer turn.
+ if(!item&&!text&&content.albumMessage)return null;
  // Call stubs can accompany the separate call event; do not enqueue them as messages.
  const stub=lib?.proto?.WebMessageInfo?.StubType?.[msg.messageStubType];if(!item&&!text&&(msg.messageStubType||typeof stub==='string'||content.protocolMessage||content.reactionMessage||content.senderKeyDistributionMessage))return null;
  let attachment;

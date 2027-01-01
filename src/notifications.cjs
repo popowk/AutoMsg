@@ -92,9 +92,23 @@ function payload(message,format){
  const chatLinkText=data.chat_url?'\n打开聊天（'+linkDurationLabel(data.chat_link_valid_minutes)+'内自动分配一次，需登录）：'+data.chat_url:'';
  const sourceLabel=data.customer_source==='ad'?'广告客户':data.customer_source==='post'?'帖子来源':'';
  const title=message.test?'通知测试':(kind==='voice_call'||kind==='video_call')?'WhatsApp 来电':data.handoff_unanswered?'人工接管后 '+data.handoff_wait_minutes+' 分钟未回复':'WhatsApp 新消息';
+ function groupedLines(rows){
+  const lines=[];
+  const photo=row=>row?.message_type==='image'&&!row.message&&!row.translation&&!row.translation_status;
+  for(let i=0;i<rows.length;){
+   const row=rows[i],start=i++;
+   if(photo(row)){
+    while(photo(rows[i]))i++;
+    lines.push((start+1)+(i>start+1?'–'+i:'')+'．[图片] '+(i-start)+' 张');
+   }else{
+    lines.push((start+1)+'．'+(row.message_type==='text'?'':'['+typeLabel[row.message_type]+'] ')+(row.message||'非文本消息'),...translationLines(row));
+   }
+  }
+  return lines;
+ }
  const groupedText=data.handoff_messages&&[
   '合并 '+data.handoff_message_count+' 条来信：',
-  ...data.handoff_messages.flatMap((row,i)=>[(i+1)+'．'+(row.message_type==='text'?'':'['+typeLabel[row.message_type]+'] ')+(row.message||'非文本消息'),...translationLines(row)]),
+  ...groupedLines(data.handoff_messages),
   ...(data.handoff_message_count>data.handoff_messages.length?['其余 '+(data.handoff_message_count-data.handoff_messages.length)+' 条请在会话中查看。']:[])
  ].join('\n');
  const text=[(data.account_name||'AutoMsg')+' · '+title,'客户：'+data.customer_name,'号码：'+(info.number||phone||'未知'),...(info.country?['号码归属地：'+info.country]:[]),...(sourceLabel?['来源：'+sourceLabel]:[]),'时间：'+(data.received_at?data.received_at.slice(0,19).replace('T',' ')+'（北京时间）':'-'),groupedText||'内容：'+(kind==='text'?(data.message||'非文本消息'):'['+typeLabel[kind]+']'+(data.message?' '+data.message:['audio','video'].includes(kind)&&data.recognition_status==='failed'?' · 识别失败，请人工查看':'')),...(!groupedText?translationLines(data):[])].join('\n');

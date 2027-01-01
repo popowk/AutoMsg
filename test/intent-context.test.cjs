@@ -13,6 +13,24 @@ const matcher=compileRules(rules);
 const clock=1800000000000,opts={first:true,account:'test',clock};
 const route=(text,options={},m=matcher)=>routeIntent(m,text,{...opts,...options});
 const turn=(...messages)=>runConversation(matcher,messages,{clock}).at(-1);
+test('pure multilingual holiday messages never trigger a lead, attachment or semantic call',()=>{
+ for(const [text,words] of [['🎉 Happy New Year 2027!',/Thank you/],['新年快乐！',/谢谢/],['¡Feliz Año Nuevo!',/gracias/],['শুভ নববর্ষ',/ধন্যবাদ/],['كل عام وأنتم بخير',/شكر/],['Bonne année !',/Merci/],['Eid Mubarak',/wishes/],['Selamat tahun baru',/Terima kasih/]]){
+  for(const x of [route(text),routeImage(matcher,text,opts,'product')]){
+   assert.equal(x.reason.kind,'holiday_greeting',text);assert.match(x.plan.reply,words);
+   assert.equal(x.plan.mediaId,'');assert.equal(x.plan.sideReply,true);assert.equal(x.plan.handoff,false);
+   assert.equal(semanticMode(matcher,text,clock,x.reason,true),'');
+  }
+ }
+ for(const text of ['Happy new year! I want to buy 6 cameras','Happy holidays. My camera is offline','New Year offer 2027','新年快乐，想代理你们的产品','Happy new year?']){
+  assert.notEqual(route(text)?.reason?.kind,'holiday_greeting',text);
+ }
+ const custom=compileRules([{...rules[0],keywords:['happy new year'],intent:'Custom'}]);
+ assert.equal(route('Happy New Year',{},custom).match.intent,'Custom');
+ assert.notEqual(route('Happy new year',{advertisement:true})?.reason?.kind,'holiday_greeting');
+ const state=route('Hi').plan.state;
+ assert.ok(state.menu);assert.notEqual(route('Happy new year',{state})?.reason?.kind,'holiday_greeting');
+ assert.equal(route('4',{state}).rule.intent,'Support');
+});
 test('standalone document requests keep the sales flow but identify what was requested',()=>{
  for(const text of ['Please share the product catalogue','请给我一份产品目录','ক্যাটালগ পাঠান','Por favor enviar catálogo']){
   const r=turn(text);assert.equal(r.intent,'Purchase');assert.equal(r.mediaId,'catalog-pdf');assert.equal(r.reason.recognizedIntent,'Catalog');

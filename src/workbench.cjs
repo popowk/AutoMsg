@@ -1,4 +1,5 @@
 'use strict';
+const {followupHint}=require('./handoff-intent.cjs');
 const {supportFollowup}=require('./support-followup.cjs');
 const {statement,cachedQuery,transaction,pendingStop,columns}=require('./sql.cjs');
 const {notCall,callAsset}=require('./call-events.cjs');
@@ -11,7 +12,7 @@ function periods(clock=Date.now()){
  const month=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)-offset,lastMonth=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,1)-offset;
  return {all:[0,clock+1],today:[day,clock+1],week:[week,clock+1],lastWeek:[week-7*86400000,week],month:[month,clock+1],lastMonth:[lastMonth,month]};
 }
-function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache}){
+function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher}){
  ensureAttributionColumns(db);
  const contactColumns=new Set(columns(db,'contacts').map(c=>c.name));
  if(contactColumns.size&&!contactColumns.has('takeover_reason'))db.exec("ALTER TABLE contacts ADD COLUMN takeover_reason TEXT NOT NULL DEFAULT ''");
@@ -74,7 +75,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache}){
   return {inbound:page.filter(x=>x.source===0).map(x=>x.row),outgoing:page.filter(x=>x.source===1).map(x=>x.row),moreHistory,nextCursor:moreHistory&&last?Buffer.from(JSON.stringify([last.time,last.source,last.row.seq])).toString('base64url'):''};
  }
  function readConversation(phone,compact,limit,timeline=null){
-  const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
+  const customer=statement(db,"SELECT c.*,"+manualColumns+",COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   const page=timeline?timelineRows(phone,compact,limit,timeline):null;
   const outgoing=page?page.outgoing:statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
@@ -96,6 +97,10 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache}){
   if(!data)return null;
   data.manualWindowRequired=false;
   const {customer,inbound,outgoing}=data;
+  if(matcher&&customer.pending_manual){
+   const hint=followupHint(db,matcher,customer,now());
+   if(hint)data.followupHint=hint;
+  }
   // Drafts are generated at read time: older paused messages can use the
   // current wording without rewriting history or sending anything.
   if(customer.paused&&!customer.opted_out&&customer.intent==='Support')for(const row of inbound){
@@ -152,11 +157,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache}){
  }
  // Pending manual work is independent of unread messages. Only a confirmed
  // human/device reply clears the latest inbound request. Do not count calls.
- const pendingWhere="m.phone=c.phone AND m.quiet_ack=0 AND m.state NOT IN ('history','opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)";
+ const resumed=contactColumns.has('automation_resumed_at')?' AND m.received>c.automation_resumed_at':'';
+ const pendingWhere="m.phone=c.phone"+resumed+" AND m.quiet_ack=0 AND m.state NOT IN ('history','opted_out','opted_in','opted_out_hold','call_received') AND "+notCall+" AND m.received>COALESCE((SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.state IN ('sent','device_sent','device_history')),-1)";
  const supportsPending=contactColumns.has('paused')&&contactColumns.has('opted_out');
  const pendingSince=supportsPending?"CASE WHEN c.paused=1 AND c.opted_out=0 THEN (SELECT MIN(m.received) FROM messages m WHERE "+pendingWhere+") ELSE NULL END":"NULL";
  const pendingManual="("+pendingSince+" IS NOT NULL)";
- const base="SELECT c.*,"+pendingManual+" AS pending_manual,"+pendingSince+" AS pending_since,(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
+ const lastHuman=supportsPending?"CASE WHEN c.paused=1 AND c.opted_out=0 AND c.takeover_at>0 THEN (SELECT MAX(o.created) FROM outgoing o WHERE o.phone=c.phone AND o.created>=c.takeover_at AND o.state IN ('sent','device_sent','device_history')) END":"NULL";
+ const manualColumns=pendingManual+" AS pending_manual,"+pendingSince+" AS pending_since,"+lastHuman+" AS last_manual_at";
+ const base="SELECT c.*,"+manualColumns+",(SELECT COUNT(*) FROM messages u WHERE u.phone=c.phone AND u.unread=1) AS unread,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner FROM contacts c LEFT JOIN leads l ON l.phone=c.phone LEFT JOIN profiles p ON p.phone=c.phone";
  const markOne=statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id=?');
  let jsonEach=false;try{jsonEach=statement(db,"SELECT COUNT(*) AS n FROM json_each('[]')").get().n===0;}catch{}
  const markMany=jsonEach?statement(db,'UPDATE messages SET unread=0 WHERE phone=? AND unread=1 AND id IN (SELECT value FROM json_each(?))'):null;

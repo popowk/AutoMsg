@@ -223,6 +223,33 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
  }
  // Replay uses the saved query and public scores. No provider call and no
  // changes to delivery state. Exclude this customer and duplicate wording.
+ function observed(clock){
+  // Use only the decision saved at receipt. Never recalculate it from a
+  // later reply, a review edit, a current contact label or a replay.
+  const bucket=()=>({total:0,matched:0,unresolved:0});
+  const groups={all:bucket(),natural:bucket(),menu:bucket(),paused:bucket(),recent:bucket()};
+  const items=statement(db,`SELECT r.label,m.received,m.state,m.intent,m.decision_trace,substr(m.body,1,81) body
+   FROM intent_reviews r JOIN messages m ON m.id=r.id
+   WHERE r.status IN ('labeled','active','validation') AND m.quiet_ack=0
+    AND m.state IN ('sent','completed','paused','unmatched','cooldown','failed','uncertain','interrupted')
+    AND m.received<=? AND m.body<>''
+   ORDER BY m.received DESC,m.rowid DESC LIMIT 500`).all(clock);
+  let unavailable=0;
+  for(const m of items){
+   const trace=parse(m.decision_trace);
+   if(!Object.hasOwn(labels,m.label)||(!trace.kind&&!m.intent&&m.state!=='unmatched')){unavailable++;continue;}
+   const actual=labelOf(trace.recognizedIntent||m.intent||trace.intent);
+   const choice=trace.kind==='selection'||trace.context==='staff_menu'||trace.menuChoice===true||
+    ((trace.menuMode||trace.kind==='ad_sales')&&/^(?:[1-9]\d?|purchase|distributor|become distributor\/dealer|oem\/odm|support)$/iu.test(m.body.normalize('NFKC').trim()));
+   const parts=['all',choice?'menu':'natural'];
+   if(m.state==='paused')parts.push('paused');
+   if(m.received>=clock-7*86400000)parts.push('recent');
+   for(const key of parts){
+    const g=groups[key];g.total++;g.matched+=Number(actual===m.label);g.unresolved+=Number(!actual);
+   }
+  }
+  return {...groups,unavailable};
+ }
  function replay(source='samples'){
   if(!['samples','active','labeled'].includes(source))throw Error('回放范围无效');
   // Label-only reviews have no saved vector. Do not read the sample cache,
@@ -285,7 +312,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
    const total=rows.length,matched=rows.filter(r=>r.actual===r.target).length,unresolved=rows.filter(r=>!r.actual).length;
    return {source,coverage,rows,summary:{total,matched,unresolved,different:total-matched-unresolved}};
   }
-  return {source,coverage,heldOut,enabled:!!config?.enabled,rows,groups:[...groups.values()],adChecks:verifyAdMenu(ruleSet,clock)};
+  return {source,coverage,heldOut,observed:observed(clock),enabled:!!config?.enabled,rows,groups:[...groups.values()],adChecks:verifyAdMenu(ruleSet,clock)};
  }
  return {active,busy:()=>busy,epoch:()=>epoch,list,detail,save,replay,reset:()=>{cache=null;epoch++;}};
 }

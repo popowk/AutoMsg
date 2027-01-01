@@ -197,4 +197,35 @@ function pausedDecision(db,matcher,m,route,clock,resumedAt){
  if(!replace&&!['match','product','product_list','technical_parameters','contractor_project','integration'].includes(kind))return null;
  return {intent,replace};
 }
-module.exports={handoffIntent,continuation,pausedDecision};
+// A read-only cue for the newest unanswered turn. This also works for
+// older messages originally recorded as unmatched. Never rewrite the trace.
+function followupHint(db,getMatcher,c,clock){
+ if(!c.paused||c.opted_out||!c.takeover_at||!c.pending_since)return '';
+ const since=Math.max(c.pending_since,c.takeover_at-999,(c.automation_resumed_at||0)+1);
+ const rows=statement(db,`SELECT rowid seq,phone,received,state,substr(body,1,601) body,
+  attachment<>'' media,CASE WHEN json_valid(attachment) THEN json_extract(attachment,'$.kind') END kind,
+  CASE WHEN json_valid(decision_trace) THEN json_extract(decision_trace,'$.context') END context
+  FROM messages WHERE phone=? AND received>=? AND quiet_ack=0 AND state NOT IN ('history','call_received')
+  ORDER BY received DESC,rowid DESC LIMIT 20`).all(c.phone,since);
+ let photos=0;
+ for(const row of rows){
+  if(row.state!=='paused')break;
+  if(row.kind==='image'&&!row.body){photos++;continue;}
+  if(!row.body||row.media||row.body.length>600||photos&&rows[0].received-row.received>10*minute)break;
+  const context=row.context||handoffIntent(db,getMatcher(),row,clock,c.automation_resumed_at)?.context;
+  if(context==='translation')return '客户希望用英语了解上文，请用英语回复';
+  if(context==='symptom'||context==='status'){
+   if(availability.test(clean(row.body)))return '客户尚未联系上对接人，请确认技术人员是否在线';
+   if(offline.test(clean(row.body)))return context==='status'?'客户反馈设备离线，请核对连接状态':'客户提到不在线，请先确认指设备还是技术人员';
+   return '客户补充了故障信息，请核对处理进度';
+  }
+  if(context==='equipment')return '客户补充了设备资料，请结合前面的照片核对型号和故障';
+  if(context==='quantity')return '客户已回复数量，请结合上一条询问核对需求';
+  if(context==='region')return '客户已补充地区，请核对当地对接渠道';
+  if(context==='staff_menu')return '客户已回答人工发送的菜单，请按上一条选项跟进';
+  if(context==='custom_order'||context==='compatibility')return '客户补充了定制或兼容要求，请核对可行性';
+  break;
+ }
+ return photos?'客户补充了 '+photos+' 张图片，请结合上文查看':'';
+}
+module.exports={handoffIntent,continuation,pausedDecision,followupHint};

@@ -56,7 +56,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   const saveLead=statement(db,'INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const media=createMedia(db,now);
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='intent_manual'))db.exec("ALTER TABLE contacts ADD COLUMN intent_manual INTEGER NOT NULL DEFAULT 0");
-  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache});
+  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher});
   const putReceipt=statement(db,"INSERT INTO outbound_receipts(phone,remote_id,level) VALUES(?,?,?) ON CONFLICT(phone,remote_id) DO UPDATE SET level=excluded.level WHERE excluded.level>outbound_receipts.level");
   function recordReceipt(phone,id,level){
     if(closed||!(digits(phone)||lid(phone))||typeof id!=='string'||!id||id.length>256||![1,2].includes(level))return false;
@@ -820,7 +820,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
-          if(activeMenu&&!state.confirmIntent&&!state.postAttachment)trace.menuMode=state.adChoice?'ad':'menu';
+          if(activeMenu&&!state.confirmIntent&&!state.postAttachment){
+            trace.menuMode=state.adChoice?'ad':'menu';
+            if(reason.kind==='selection'||state.menu.some(x=>x.label&&x.label.trim().toLowerCase()===m.body.trim().toLowerCase())||/^[1-9]\d?$/.test(m.body.trim())&&Number(m.body)<=state.menu.length)trace.menuChoice=true;
+          }
           if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
           if(reason.kind==='handoff_context')trace.context=reason.context;
           if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};
