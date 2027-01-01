@@ -5,6 +5,7 @@ const {statement,transaction}=require('./sql.cjs');
 const {redact,vector,cosine,prepareExamples,assess,MIN_SCORE,MIN_MARGIN,LEARNED_MIN}=require('./cloud-intent.cjs');
 const {routeIntent,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,language,semanticMode}=require('./intent-menu.cjs');
 const {runConversation}=require('./reception-tools.cjs');
+const {verifyBriefs}=require('./brief-verification.cjs');
 const {verifyAdMenu}=require('./ad-verification.cjs');
 const {pausedDecision,shortContext}=require('./handoff-intent.cjs');
 const {mentionsEquipment}=require('./intent-evidence.cjs');
@@ -316,7 +317,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
    const total=rows.length,matched=rows.filter(r=>r.actual===r.target).length,unresolved=rows.filter(r=>!r.actual).length;
    return {source,coverage,rows,summary:{total,matched,unresolved,different:total-matched-unresolved}};
   }
-  return {source,coverage,heldOut,observed:observed(clock),enabled:!!config?.enabled,rows,groups:[...groups.values()],adChecks:verifyAdMenu(ruleSet,clock)};
+  return {source,coverage,heldOut,observed:observed(clock),enabled:!!config?.enabled,rows,groups:[...groups.values()],adChecks:verifyAdMenu(ruleSet,clock),briefChecks:verifyBriefs(ruleSet,clock)};
  }
  return {active,busy:()=>busy,epoch:()=>epoch,list,detail,save,replay,reset:()=>{cache=null;epoch++;}};
 }

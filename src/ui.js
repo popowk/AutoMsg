@@ -1022,7 +1022,7 @@ function chatDeliveryDetail(m){
  const ms=n=>Number.isSafeInteger(n)&&n>=0;
  const seconds=n=>Number((n/1000).toFixed(1))+' 秒';
  const times=[ms(m.auto_delay_ms)?'计划延迟 '+seconds(m.auto_delay_ms):'',ms(m.auto_queue_ms)?'本地排队 '+seconds(m.auto_queue_ms):''].filter(Boolean);
- if(m.decision_trace)try{const trace=JSON.parse(m.decision_trace);if(trace.recognizedIntent==='Catalog')times.push('客户索取目录 · 由采购流程接待');if(trace.recognizedIntent==='Commercial inquiry')times.push(trace.kind==='ad_project'&&trace.intent==='Purchase'?'项目合同咨询 · 由采购流程接待':'项目合同咨询 · 询问项目需求');if(trace.diagnostic)times.push(learningUI.diagnosis(trace.diagnostic));}catch{}
+ if(m.decision_trace)try{const trace=JSON.parse(m.decision_trace);if(trace.firstReview)times.push('首次回复与业务诉求可能不符 · 接管满 5 分钟复核');if(trace.reviewManual)times.push('业务与售后信号冲突 · 请人工复核');if(trace.recognizedIntent==='Catalog')times.push('客户索取目录 · 由采购流程接待');if(trace.recognizedIntent==='Commercial inquiry')times.push(trace.kind==='ad_project'&&trace.intent==='Purchase'?'项目合同咨询 · 由采购流程接待':'项目合同咨询 · 询问项目需求');if(trace.diagnostic)times.push(learningUI.diagnosis(trace.diagnostic));}catch{}
  if(!times.length)return null;
  const detail=element('details','','message-details');
  detail.append(element('summary','消息详情'),element('span',times.join(' · ')));
@@ -1240,7 +1240,7 @@ async function loadConversation(older=false){
  if(chatFingerprint!==fingerprint){chatFingerprint=fingerprint;
  const history=$('chat-history'),scope=JSON.stringify([current,revision,phone]),atBottom=history.chatRows?.scope!==scope||history.scrollHeight-history.scrollTop-history.clientHeight<80,oldTop=history.scrollTop;const items=[];
  for(const m of data.inbound){items.push({key:'in:'+m.id,time:m.received,text:m.body||(m.attachment?'收到附件':'非文本消息'),kind:'incoming',supportSuggestion:!archivedAccount?m.support_suggested_reply:'',attachment:m.attachment,id:m.id,source:adLabel(m),body:m.body,state:m.state,error:m.error,intent:m.intent,decision_trace:m.decision_trace,auto_delay_ms:m.auto_delay_ms,auto_queue_ms:m.auto_queue_ms,autoReply:m.reply,mediaId:m.state==='failed'?m.reply_media_id||'':'',translation:m.translation,translation_state:m.translation_state});if(showConfirmedAutoReply(m))items.push({key:'auto:'+m.id,time:m.auto_sent_at||m.received+1,unknownSendTime:!m.auto_sent_at,text:m.reply,receipt_level:m.receipt_level,kind:'outgoing',source:'AutoMsg 自动回复',mediaId:m.reply_media_id||'',state:m.state,error:m.error});}
- for(const m of data.outgoing){let caption='';try{caption=JSON.parse(m.attachment||'null')?.caption||'';}catch{}items.push({key:'manual:'+m.id,id:m.id,time:m.created,text:m.attachment?'':m.body,receipt_level:m.receipt_level,body:caption,attachment:m.attachment||'',kind:'outgoing',source:['device_sent','device_history'].includes(m.state)?'手机 / 其他设备':'AutoMsg 人工发送'+(m.sender?' · '+m.sender:''),mediaId:m.media_id||'',state:m.state,error:m.error});}
+ for(const m of data.outgoing){let caption='';try{caption=JSON.parse(m.attachment||'null')?.caption||'';}catch{}items.push({key:'manual:'+m.id,id:m.id,time:m.created,text:m.attachment?'':m.body,receipt_level:m.receipt_level,body:caption,attachment:m.attachment||'',kind:'outgoing',source:m.state.startsWith('review_')?'AutoMsg 首次回复纠正':['device_sent','device_history'].includes(m.state)?'手机 / 其他设备':'AutoMsg 人工发送'+(m.sender?' · '+m.sender:''),mediaId:m.media_id||'',state:m.state.replace(/^review_/,''),error:m.error});}
  const context={current,revision,phone,customer:data.customer};
  patchChatHistory(history,scope,items.sort((a,b)=>a.time-b.time),m=>renderChatBubble(m,context));
  if(pageChanged||atBottom)history.scrollTop=history.scrollHeight;else history.scrollTop=oldTop;updateChatJump(history);}
@@ -2755,7 +2755,7 @@ const learningUI=(()=>{
   }
   if(summary.matched)root.append(matches);
  }
- function showAdChecks(checks){
+ function showAdChecks(checks,title='广告菜单模拟验证'){
   if(!checks)return;
   if(!checks.available){
    root.append(element('p','当前规则未生成采购和代理两个选项，已跳过广告菜单验证。','muted'));
@@ -2766,12 +2766,12 @@ const learningUI=(()=>{
    'Technical parameter inquiry':'技术参数咨询',
    language_preference:'切换语言',acknowledgement:'礼貌确认',ad_wait:'等待补充'};
   const display=key=>names[key]||key||'未判定';
-  detail.append(element('summary','广告菜单模拟验证 · '+rows.filter(r=>r.passed).length+' / '+rows.length+' 通过'),
+  detail.append(element('summary',title+' · '+rows.filter(r=>r.passed).length+' / '+rows.length+' 通过'),
    element('p','使用合成问句和当前规则，单独检查菜单分流与附件。未调用模型，不计入真实来信的验证结果。','muted'));
   for(const r of rows.slice().sort((a,b)=>Number(a.passed)-Number(b.passed))){
    const row=element('article','',r.passed?'learn-example':'learn-regression');
    row.append(tag(r.passed?'通过':'待核对'),element('p',r.text,'learn-body'),
-    element('small','预期 '+display(r.expected)+'　·　实际 '+display(r.actual)+(r.attachment?'　·　有附件':''),'muted'));
+    element('small','预期 '+display(r.expected)+'　·　实际 '+display(r.actual)+(r.lang?' · 语言 '+r.lang+' / '+(r.detected||'未判定'):'')+(r.attachment?'　·　有附件':''),'muted'));
    detail.append(row);
   }
   root.append(detail);
@@ -2792,6 +2792,7 @@ const learningUI=(()=>{
    root.append(summary,element('p','合计 '+score(report.all)+'，其中未判定 '+report.all.unresolved+' 条。最近 500 条已复核的线上来信中，缺少判定记录的 '+report.unavailable+' 条未计入。接管后和近 7 天可与前两项重叠。样本由人工挑选，不能代表全部来信。','muted'),element('h3','按当前规则回放'));
   }
   showAdChecks(data.adChecks);
+  showAdChecks(data.briefChecks,'多语言业务与售后模拟验证');
   if(!data.rows.length){root.append(element('p','请先把部分来信加入样本库，再将其他客户的来信留作验证。','learn-empty'));return;}
   if(!data.heldOut)root.append(element('p','这里使用已启用的样本逐条检查，结果不计入独立验证集。','muted'));
   if(!data.enabled)root.append(element('p','当前智能意向识别已关闭，两组均使用本地规则。','muted'));

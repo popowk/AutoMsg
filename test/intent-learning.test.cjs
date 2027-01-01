@@ -887,3 +887,67 @@ test('later support details survive restarts without a new deadline or an extra 
  await tick(r,1);assert.equal(r.sent.length,1);assert.equal(r.sent[0].body,supportCopy.en);
  r.s.close();const after=harness(t,{file,enabled:false});await tick(after,301000);assert.equal(after.sent.length,0);
 });
+
+const partnershipBrief='Please send distributor requirements. What is the technical support policy?';
+async function initialBrief(h){
+ await h.send('We plan to distribute your cameras.',phone,false);
+ h.advance(2000);return h.send(partnershipBrief,phone,false);
+}
+test('an intact partnership brief takes the direct route without needing correction',async t=>{
+ const h=harness(t,{enabled:false});
+ const m=await h.send('We plan to distribute your cameras. '+partnershipBrief,phone,false);
+ assert.equal(m.intent,'Distributor');await tick(h,300000);assert.equal(h.sent.length,1);
+});
+test('an independent purpose check can correct a confirmed first answer without another inbound or a fabricated customer turn',async t=>{
+ const h=harness(t,{enabled:false});
+ const original=await initialBrief(h);
+ assert.equal(original.intent,'Support');
+ assert.equal(JSON.parse(original.decision_trace).firstReview.target,'Distributor');
+ await tick(h,299999);assert.equal(h.sent.length,2);
+ await tick(h,1);assert.equal(h.sent.length,3);
+ const {customer,inbound,outgoing}=h.s.conversation(phone);
+ assert.equal(customer.intent,'Distributor');assert.equal(customer.paused,1);
+ assert.equal(inbound.length,2);assert.equal(inbound[0].reply,original.reply);assert.equal(inbound[0].remote_id,original.remote_id);
+ assert.equal(outgoing[0].state,'review_sent');assert.equal(customer.pending_manual,1);
+ assert.equal(h.sent[2].asset,undefined);assert.match(h.sent[2].body,/distributing/i);
+ await tick(h,300000);assert.equal(h.sent.length,3);assert.equal(h.calls.length,0);
+});
+test('new text, staff, locks, opt-out, expired deadlines and an explicit human pause cancel first-turn review',async t=>{
+ for(const kind of ['staff','new','lock','stop','expired','pause']){
+  const h=harness(t,{enabled:false});await initialBrief(h);h.advance(5000);
+  if(kind==='staff')await h.send('I will follow this up',phone,false,{outgoing:true});
+  if(kind==='new')await h.send('Thanks',phone,false);
+  if(kind==='stop')await h.send('stop',phone,false);
+  if(kind==='lock')h.s.classifyCustomer(phone,'Purchase',true);
+  if(kind==='pause')h.s.pause(phone,true);
+  await tick(h,kind==='expired'?360000:295000);assert.equal(h.sent.length,2,kind);
+ }
+});
+test('an uncertain first correction never rewrites the original or retries after a restart',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'first-review-')),file=path.join(dir,'db.sqlite');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const h=harness(t,{file,enabled:false}),original=await initialBrief(h);h.s.close();
+ const r=harness(t,{file,enabled:false});let attempts=0;r.account.nativeSend=async()=>{attempts++;return {ok:true};};
+ await tick(r,302000);await tick(r,1000);assert.equal(attempts,1);
+ const c=r.s.conversation(phone);assert.equal(c.inbound[0].reply,original.reply);assert.equal(c.customer.intent,original.intent);
+ assert.equal(c.outgoing[0].state,'review_uncertain');r.s.close();
+ const after=harness(t,{file,enabled:false});await tick(after,312000);assert.equal(after.sent.length,0);
+});
+test('a separated technician subject can qualify an ambiguous status, not a device or an old subject',async t=>{
+ for(const [who,delay,expected] of [['The technician',3000,2],['My camera',3000,1],['The technician',31000,1],['Support',4000,1]]){
+  const h=harness(t,{enabled:false});await h.send('I need technical support',phone,false);h.advance(5000);
+  await h.send(who,phone,false);h.advance(delay);await h.send('Not online',phone,false);
+  await tick(h,295000-delay);assert.equal(h.sent.length,expected,who+delay);
+  if(expected===2)assert.match(h.sent[1].body,/working hours/);
+ }
+});
+test('oversize videos skip speech and blank translation, draft only while latest; captions can still be classified',async t=>{
+ const h=harness(t,{enabled:false}),attachment={kind:'video',mime:'video/mp4',size:16*1024*1024+1,unavailable:true};
+ const initial=await h.send('',phone,false,{attachment});
+ assert.equal(initial.state,'failed');assert.match(initial.error,/16 MiB/);assert.equal(initial.translation_state,'');
+ assert.match(initial.support_suggested_reply,/shorter clip/);
+ assert.equal(h.sent.length,0);h.advance(8000);await h.send('I want to become a distributor',phone,false);
+ assert.equal(h.s.conversation(phone).inbound.find(x=>x.id===initial.id).support_suggested_reply,undefined);
+ const captioned=await h.send('',other,false,{attachment:{...attachment,caption:'My camera is not working'}});
+ assert.equal(captioned.intent,'Support');
+});

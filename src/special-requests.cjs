@@ -1,4 +1,5 @@
 'use strict';
+const {storeLocale}=require('./customer-context.cjs');
 const {localDigits}=require('./localization.cjs');
 const {isCountryName}=require('./customer-attribution.cjs');
 const {rejectsManufacturing}=require('./intent-evidence.cjs');
@@ -104,6 +105,8 @@ const dealerCopy={
 const partnerApplication=t=>/^(?:[¿¡]\s*)?(?:comment devenir|je (?:veux|souhaite|voudrais) devenir|(?:c[oó]mo puedo|c[oó]mo ser|quiero|quisiera|deseo) (?:ser|convertirme en)|como (?:posso|ser) (?:ser |me tornar )?|(?:quero|gostaria de) (?:ser|me tornar)|(?:bagaimana cara|macam mana nak|(?:saya|kami) (?:ingin|mahu|mau|nak)) (?:menjadi|jadi)|(?:tôi|chúng tôi) muốn trở thành|làm sao để trở thành|كيف أصبح|أريد أن أصبح|আমি .*হতে চাই|কিভাবে .*হতে পারি|म .*बन्न चाहन्छु|कसरी .*बन्न सकिन्छ)/iu.test(t);
 const becomingDealer=t=>/(?:\b(?:become|becoming|be|work as|apply (?:as|to be|to become)|want to be|want to become|interested in becoming|looking to become|hope to become|plan to become)\s+(?:your |a |an |one of your )?(?:local |authorized )?(?:dealer|distributor|agent|reseller)|\b(?:interested in|looking to|applying to)\s+(?:becoming|be|join)\s+(?:your |a |an )?(?:dealer|distributor|agent|reseller)|想(?:成为|做|当)(?:你们的|当地)?代理|申请代理)/iu.test(t);
 function localDealerRequest(raw,lang='en'){
+ const store=storeLocale(raw);
+ if(store)return {kind:'local_dealer',intent:'Local distributor inquiry',copy:dealerCopy[store]||dealerCopy.en,lang:store,place:''};
  const t=norm(raw).replace(/[?？؟!！.。]+$/u,'').trim();
  if(!t||t.length>500||t.includes('@'))return null;
  // A short location question may be split by a question mark or a line break.

@@ -1,6 +1,7 @@
 'use strict';
 // Optional cloud classifier. It only returns an intent label, never a reply.
 // No customer identifiers or conversation history are included in the request.
+const {focusText,businessClause}=require('./business-brief.cjs');
 const {readBounded,discardBody}=require('./bounded-body.cjs');
 const URL='https://api.siliconflow.cn/v1/embeddings',MODEL='BAAI/bge-m3';
 const SAMPLES={
@@ -24,6 +25,8 @@ const examples={
  human:['请帮忙联系销售人员核实订单付款和发货进度。','Please put me in touch with a person about billing and delivery of my order.']
 };
 for(const [label,samples] of Object.entries(examples))SAMPLES[label].push(...samples);
+const classes=['purchase','distributor','catalog','technical','human','oem','support'];
+for(const row of require('./intent-contrasts.cjs'))row.forEach((s,i)=>SAMPLES[classes[i]].push(s));
 const entries=Object.entries(SAMPLES).flatMap(([intent,samples])=>samples.map(text=>({intent,text})));
 function validateIntent(input,previous={}){
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('意向识别配置无效');
@@ -43,8 +46,7 @@ function redact(text){
  .replace(/(?:\+|00)?\p{Nd}(?:[\s().-]*\p{Nd}){6,}/gu,'[number]')
  .replace(/((?:管理员密码|密码|密钥|序列号|账号|\b(?:password|passcode|api key|serial number))\s*[:=]\s*)[^\s,，;；。]+/gi,'$1[redacted]')
  .replace(/(?:^|\n)(\s*(?:serial(?: number)?|cloudsee id|username|error code|password|passcode|api key)\s*[:：])\s*[^\n]+/gi,'$1 [redacted]');
- const chars=Array.from(clean);
- return chars.length<=1800?clean:chars.slice(0,1200).join('')+'\n…\n'+chars.slice(-597).join('');
+ return focusText(clean);
 }
 function vector(v){
  if(!Array.isArray(v)||v.length!==1024||v.some(n=>typeof n!=='number'||!Number.isFinite(n)))throw Error('意向向量格式无效');
@@ -109,7 +111,7 @@ let active=0;
 // excerpt in the same batch, using only clauses from the redacted input.
 function reviewInputs(clean){
  const clauses=clean.split(/[\n。！？；;!?]+|\.\s+/u).map(x=>x.trim()).filter(Boolean);
- const requests=clauses.filter(x=>/请|希望|想要|询价|求助|能否|需要|\b(?:please|quote|rfq|need|want|could you|can you|would like|help)\b/iu.test(x));
+ const requests=clauses.filter(x=>businessClause(x)||/请|希望|想要|询价|求助|能否|需要|\b(?:please|quote|rfq|need|want|could you|can you|would like|help)\b/iu.test(x));
  if(!requests.length||requests.length===clauses.length)return [clean];
  const excerpt=requests.join('\n');
  return excerpt.length>=10&&excerpt.length<=600?[clean,excerpt]:[clean];

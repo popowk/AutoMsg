@@ -1,4 +1,6 @@
 'use strict';
+const {assessFirst}=require('./first-review.cjs');
+const {scope,denied:declinesDealer}=require('./business-brief.cjs');
 const {validateFlow,start}=require('./flows.cjs');
 const {briefRole,technologyTransfer,rejectsManufacturing}=require('./intent-evidence.cjs');
 const {languages,validateLocales,localized,localStep}=require('./localization.cjs');
@@ -117,13 +119,15 @@ function dealerDisclaimer(message){
 function distributorApplication(t){
  if(dealerDisclaimer(t))return false;
  if(dealerApplicationQuestion(t))return true;
- if(/\b(?:do not|don['’]?t|not|never|no longer)\s+(?:(?:want|wish|intend|looking)\s+to\s+|interested\s+(?:in|to)\s+|looking\s+for\s+)?(?:become|becoming|be|take|taking|apply|applying|obtain|obtaining|seeking|(?:a |the |your )?(?:dealership|distributorship|distribution rights))\b/u.test(t))return false;
+ // Scope negation to the role. "We do not want to be limited to retail"
+ // does not negate a subsequent application for distribution rights.
  t=t.replace(/\b[a-z]{10,12}\b/gu,word=>distributorTypo(word)?'distributor':word);
- if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|^(?:我|我们)(?:想|希望|要)(?:在当地|在本地)?(?:经销|代理|分销)(?:你们的|贵司的?|贵公司的)(?:产品|摄像机|监控)[。！.! ]*$|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
+ if(declinesDealer.test(t))return false;
+ if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional|national|countrywide)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|^(?:我|我们)(?:想|希望|要)(?:在当地|在本地)?(?:经销|代理|分销)(?:你们的|贵司的?|贵公司的)(?:产品|摄像机|监控)[。！.! ]*$|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
  // Only an explicit agency application is a distribution request. An
  // existing agent, a vacancy, or a request to speak to one is insufficient.
  if(/^(?:(?:hi|hello)[, ]+)?(?:(?:how (?:can|do)|can|could) (?:i|we) |(?:i|we) (?:want|wish|would like) to )(?:become|apply (?:as|to be|to become)) (?:your (?:(?:local|regional|authorized|authorised) )?|(?:a|an) (?:local|regional|authorized|authorised) )agent(?: for (?:jovision|your products))?[ .!?]*$/u.test(t))return true;
- const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|formal|regional|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
+ const rights=/\b(?:tak(?:e|ing)(?: up)?|obtain(?:ing)?|apply(?:ing)? for|seeking|looking for|interested in|want|need|get(?:ting)?)\s+(?:(?:an?|the|your|exclusive|local|official|formal|regional|national|authori[sz]ed)\s+){0,4}(?:distributorship|dealership|distribution rights|distribution partnership)\b/u;
  if(rights.test(t)&&!/\b(?:not|never|no longer) (?:interested in|seeking|looking for) (?:an? |the |your )?(?:formal |exclusive |local |official |regional )?(?:distributorship|dealership|distribution rights|distribution partnership)\b/u.test(t))return true;
  // A menu heading on its own is not enough to outweigh a support request.
  return /^(?:distributor|dealer|reseller)[ \t]*[:\r\n]/u.test(t)&&
@@ -149,13 +153,16 @@ function requestSignal(message){
  const lockedOut=/\b(?:locked out of|(?:can(?:not|'t)|unable to) (?:log ?in to|sign in to|access))\s+(?:(?:my|our|the|a|an)\s+)?(?:jovision\s+)?(?:xvr|nvr|dvr|recorder)\b/iu.test(t);
  if(bengaliConnectionFailure(t))return 'support';
  if(lockedOut||/(?:无法登录|登录不了|密码(?:错误|不正确|是多少)|(?:请|帮我)(?:提供|发送|查询)管理员密码)/u.test(t))return 'support';
+ const brief=scope(t);
+ if(brief.fault)return 'support';
+ if(brief.sales&&!distributorApplication(t)&&!/(?:\boem\b|\bodm\b|private label|贴牌|代工|own brand)/u.test(t))return 'purchase';
  const focus=briefRole(t);
  if(focus)return focus;
  if(technologyTransfer(t))return '';
  const oem=/(?:\b(?:oem(?:\s*\/\s*odm)?|odm|private label|own brand|custom(?:ized)? (?:logo|branding|firmware|packaging))\b|贴牌|代工|自有品牌|(?:设计|平台|技术)授权|工艺转移|技术转移|marca propia|marca própria|marque privée|jenama sendiri|merek sendiri|thương hiệu riêng|নিজস্ব ব্র্যান্ড|आफ्नै ब्रान्ड|علامة تجارية خاصة)/iu;
  const negatedOEM=/(?:\b(?:no|not|don't need|do not need|not interested in|not looking for)\s+(?:oem|odm|private label)\b|(?:不需要|不要|不考虑|不做|无需)(?:贴牌|代工|定制|oem|odm))/iu;
  if(oem.test(t)&&!negatedOEM.test(t)&&!rejectsManufacturing(t))return 'oem';
- if(distributorApplication(t)){
+ if(distributorApplication(t)||assessFirst(t,'Support')==='Distributor'){
   if(/\b(?:broken|stopped working|not working|cannot connect|need repairs?|(?:file|open|submit|make|need|have) (?:a |an? existing )?warranty claim)\b|坏了|无法使用|无法连接|需要维修|申请保修|报修/u.test(t))return 'support';
   return 'distributor';
  }
@@ -163,7 +170,7 @@ function requestSignal(message){
   if(/(?:坏了|坏掉|无法使用|无法连接|需要维修|申请保修|报修)|\b(?:broken|not working|cannot connect|warranty claim|need repairs?)\b/u.test(t))return 'support';
   return 'purchase';
  }
- if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support_terms';
+ if(/\b(?:technical support|customer support|technical assistance)\b|技术支持|售后|প্রযুক্তিগত সহায়তা|টেকনিক্যাল সাপোর্ট|प्राविधिक सहायता|soporte técnico|suporte técnico|assistance technique|sokongan teknikal|dukungan teknis|hỗ trợ kỹ thuật|دعم (?:ال)?فني/iu.test(t)&&!/\b(?:need no|not need|no need for|not looking for)\s+(?:technical|customer) support\b/iu.test(t))return 'support_terms';
  return '';
 }
 function explicitRequestRole(message){

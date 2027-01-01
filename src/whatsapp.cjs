@@ -18,6 +18,7 @@ const {captionText,readAttachment,MAX,discardBody,mediaKind}=require('./inbound-
 const {audioAsset,videoAsset,speechAsset,transcribeWithLanguageRecovery,withSpeechSlot,createSpeechLimiter}=require('./speech.cjs');
 const {classifyDetailed}=require('./cloud-intent.cjs');
 const {createLearning}=require('./intent-learning.cjs');
+const {reviewPlan,suspect}=require('./first-review.cjs');
 const {createCorrections,adStoreQuestion}=require('./handoff-correction.cjs');
 const {pausedDecision,shortContext}=require('./handoff-intent.cjs');
 const {pendingReply}=require('./special-requests.cjs');
@@ -452,7 +453,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         const name=callAsset(m.attachment)?statement(db,'SELECT name FROM contacts WHERE phone=?').get(m.from)?.name||m.name:m.name;
         const body=captionText(m.text,m.attachment),translationConfig=getTranslation(),translationEnabledAt=Number(translationConfig?.enabledAt),kind=m.attachment?mediaKind(m.attachment):'';
-        const translationPending=!!translationConfig?.enabled&&Number.isSafeInteger(translationEnabledAt)&&translationEnabledAt>0&&now()>=translationEnabledAt&&m.timestamp>=translationEnabledAt&&(!!body.trim()||kind==='audio'||kind==='video');
+        const translationPending=!!translationConfig?.enabled&&Number.isSafeInteger(translationEnabledAt)&&translationEnabledAt>0&&now()>=translationEnabledAt&&m.timestamp>=translationEnabledAt&&(!!body.trim()||kind==='audio'||kind==='video'&&!(m.attachment.size>MAX));
         const quiet=!m.history&&!m.attachment&&isQuietAcknowledgement(body);
         if(insert.run(m.id,m.from,name,body,m.timestamp,m.history?'history':'pending',m.attachment?JSON.stringify(m.attachment):'',m.history?0:1,meta,translationPending?'pending':'',now(),quiet?1:0).changes){
           added++;contact.run(m.from,name,m.timestamp,phone,meta);if(!m.history&&!quiet){liveAdded++;queueNotification(m,body);}
@@ -639,6 +640,17 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
       if(!vision?.enabled||image.vision||!visualCandidate(image,'image')||!s?.enabled||s.archived||!customer||customer.paused||customer.opted_out||pendingStop(db,m.phone)||!m.received||m.received>now()+60000||now()-m.received>=86400000||imageTextRoute(matcher(),m.body,options)||/^(stop|unsubscribe|退订|取消订阅|start|subscribe|重新订阅)$/i.test(m.body))return processMessage(m,s);
       return recognizeVisual(m,s,image,vision,'image');
     }
+    // Do not charge ASR, feed a failed video into the welcome flow, or
+    // leave a blank transcript waiting for translation. Keep captions routable.
+    const largeVideo=!m.body&&videoAsset(m.attachment);
+    if(largeVideo?.size>MAX&&s?.enabled&&!s.archived&&m.received&&m.received<=now()+60000&&now()-m.received<86400000){
+      const contact=statement(db,'SELECT opted_out FROM contacts WHERE phone=?').get(m.phone);
+      if(!contact||contact.opted_out||pendingStop(db,m.phone))return processMessage(m,s);
+      statement(db,"UPDATE messages SET translation_state='' WHERE id=? AND translation_state='pending'").run(m.id);
+      saveDecision.run(JSON.stringify({kind:'oversize_video'}),m.id);
+      update.run('failed','','','','视频超过 16 MiB，未下载或识别。可请客户改发短片、截图或文字。',m.id);
+      onChange();return;
+    }
     const speech=getSpeech(),asset=!m.body&&speech?.enabled&&!s?.archived?speechAsset(m.attachment,speech):null;
     if(!asset){
       const video=!caption?videoAsset(m.attachment):null,vision=getVision();
@@ -749,7 +761,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }catch{}
         const phoneInfo=country(c.phone_number||c.phone),advertisement=!!ad;
         const adPrefillLanguage=!m.attachment?adPrefillReplyLanguage(m.body,{first,ad,previousLanguage:oldLang,region:phoneInfo.region}):'';
-        const supportOptions={intent:c.intent,attachment:m.attachment,previousLanguage:oldLang,clock};
+        const supportOptions={intent:c.intent,attachment:m.attachment,previousLanguage:oldLang,clock,subject:corrections.subject(c,m)};
         const followup=!state&&!advertisement&&supportFollowup(m.body,supportOptions);
         const supportRoute=followup&&supportFollowupPlan(rules,m.body,supportOptions);
         lang=followup?.language||adPrefillLanguage||language(m.body,oldLang);
@@ -841,6 +853,13 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           }
           if(!c.paused&&plan?.handoff&&!plan.menu&&!plan.postAttachment&&!m.attachment&&(!cloud||reason.kind==='match')&&
             (rule?.receptionMode==='quick'||['local_dealer','technical_parameters'].includes(reason.kind)))trace.correctionSource=true;
+          if((!state||activeMenu&&!state.adChoice&&!trace.menuChoice)&&!advertisement&&!c.paused&&!c.intent_manual&&!m.attachment&&!m.quiet_ack&&
+             rule?.receptionMode==='quick'&&rule.mode==='contains'&&plan?.handoff&&!plan.menu&&
+             ['match','explicit_request','cloud_intent','buying_request','project'].includes(reason.kind)){
+            const check=reviewPlan(rules,corrections.brief(c,m),match.intent,lang,clock);
+            if(check)trace.firstReview={target:check.target,ruleId:check.ruleId};
+            else if(suspect(m.body,match.intent,cloud?.diagnostic))trace.reviewManual=true;
+          }
           if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
           if(reason.kind==='handoff_context')trace.context=reason.context;
           if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};
@@ -926,6 +945,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
           else if(plan.handoff)commitPlan(false);
           else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}
           set(id?'sent':'uncertain',match.intent,reply,id||'',!id&&asset?'附件发送结果未确认，请核对手机端':quickPdfWarning);
+          if(id&&plan.handoff&&!c.paused&&rule.receptionMode==='quick'){
+            // A review failure must never change a confirmed delivery.
+            try{corrections.initial(m.id,s);}catch{console.error('AutoMsg handoff review skipped');}
+          }
         }catch{utilities.task(m.id,'delivery',started,'uncertain',asset?'attachment':'text');if(plan.handoff)commitPlan(false);else if(asset||plan.menu||rule.steps?.length||switching){pauseContact.run(1,m.phone);clearFlow.run(m.phone);}set('uncertain',match.intent,reply,'',asset?'附件发送结果未知，请核对手机端，避免重复发送':'请求中断，避免重复发送');}
         })();
   }
