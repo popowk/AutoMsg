@@ -612,3 +612,74 @@ test('a burst of image albums retains the original support request across short 
  }
  assert.deepEqual([calls.length,sent.length],counts);
 });
+
+
+const {clearRequest}=require('../src/handoff-correction.cjs');
+const fault='My camera is not working';
+async function tick(h,ms){
+ h.advance(ms);await h.s.drain();
+ for(let i=0;i<100&&!h.s.idle();i++)await new Promise(r=>setImmediate(r));
+ assert.ok(h.s.idle());
+}
+async function pendingFix(h){
+ const first=await h.send('I want to buy cameras',phone,false);
+ assert.equal(first.state,'sent');
+ assert.equal(first.intent,'Purchase');
+ assert.ok(h.s.conversation(phone).customer.paused);
+ h.advance(10000);
+ const next=await h.send(fault,phone,false);
+ assert.equal(next.intent,'Support');
+ assert.equal(next.state,'paused');
+ assert.equal(h.sent.length,1);
+ return next;
+}
+test('a system handoff can correct a confirmed wrong reply once at five minutes, staying paused',async t=>{
+ const h=harness(t,{enabled:false}),m=await pendingFix(h);
+ await tick(h,289999);assert.equal(h.sent.length,1);
+ await tick(h,1);
+ assert.equal(h.sent.length,2);
+ assert.match(h.sent[1].body,/technical support/i);
+ assert.ok(!h.sent[1].asset);
+ assert.equal(h.s.conversation(phone).inbound.find(x=>x.id===m.id).state,'sent');
+ assert.ok(h.s.conversation(phone).customer.paused);
+ await tick(h,310000);assert.equal(h.sent.length,2);
+ assert.equal(h.calls.length,0);
+});
+for(const reason of ['pause','resume','manual','staff','newer','late','disabled','stop','disconnect']){
+ test('a queued correction is cancelled on '+reason,async t=>{
+  const h=harness(t,{enabled:false});await pendingFix(h);h.advance(5000);
+  if(reason==='manual')h.s.classifyCustomer(phone,'Purchase');
+  if(reason==='pause'||reason==='resume')h.s.pause(phone,reason==='pause');
+  if(reason==='staff')await h.send('Please share the serial number',phone,false,{outgoing:true});
+  if(reason==='newer')await h.send('Thanks',phone,false);
+  if(reason==='stop')await h.send('STOP',phone,false);
+  if(reason==='disabled')h.account.enabled=false;
+  if(reason==='disconnect')h.account.nativeReady=()=>false;
+  const n=h.sent.length;
+  await tick(h,reason==='late'?346000:285000);
+  assert.equal(h.sent.length,n);await tick(h,60000);assert.equal(h.sent.length,n);
+ });
+}
+test('a corrected reply with an unknown outcome is never retried',async t=>{
+ const h=harness(t,{enabled:false});await pendingFix(h);
+ let calls=0;h.account.nativeSend=async()=>{calls++;throw Error('network');};
+ await tick(h,290000);await tick(h,30000);assert.equal(calls,1);
+ assert.equal(h.s.conversation(phone).inbound.find(x=>x.id==='a2').state,'uncertain');
+});
+test('menu changes are evidence for staff only, using the menu actually offered',async t=>{
+ const h=harness(t,{enabled:false});await h.send('hello',phone,false);
+ h.advance(8000);const m=await h.send('4',phone,false);
+ assert.equal(m.state,'sent');
+ h.advance(5000);const n=await h.send('2',phone,false);
+ assert.equal(n.state,'paused');
+ assert.notEqual(m.intent,n.intent);assert.ok(n.intent);
+ assert.equal(h.s.conversation(phone).customer.intent,m.intent);
+ await tick(h,295000);assert.equal(h.sent.length,2);
+});
+test('a correction requires one independent affirmative request',()=>{
+ for(const value of ['support','2','?','No support','thanks','If my camera is not working','I need technical support and a quote','I need technical support, I want to become a dealer']){
+  assert.equal(clearRequest(value,'support'),false,value);
+ }
+ assert.ok(clearRequest('I want to become your dealer','distributor'));
+ assert.ok(clearRequest(fault,'support'));
+});

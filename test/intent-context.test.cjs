@@ -722,3 +722,17 @@ test('a delayed origin question needs a delivered choice and the same equipment 
  assert.equal(follow(q,[item,maker],{...reply,created:clock-241*60000}),undefined);
  assert.equal(follow(q,[item,maker],asked('Please choose a country')),undefined);
 });
+
+
+test('short answers use the last successful staff question and its actual business context',()=>{
+ const country=asked('Which country are you from?'),model=asked('Which model are you using?');
+ for(const role of ['Distributor','Local distributor inquiry','Purchase'])assert.equal(follow('Ghana',[previous(role)],country),role);
+ assert.equal(follow('Ghana',[],country),undefined);
+ assert.equal(follow('Ghana',[previous('Distributor')],asked(country.body,'failed')),undefined);
+ assert.equal(follow('JVS-N47-AOR',[previous('Support')],model),'Support');
+ assert.equal(follow('JVS-N47-AOR',[],model),undefined);
+ assert.equal(follow('Yes',[],asked('Do you need OEM?')),'OEM/ODM');
+ assert.equal(follow('Yes',[previous('Support')],asked('Do you need OEM?')),undefined);
+ assert.equal(follow('100',[],asked('How many units do you need?')),'Purchase');
+ assert.equal(follow('2',[],asked('How many units do you need?')),undefined);
+});

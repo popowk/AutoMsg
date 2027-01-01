@@ -263,7 +263,7 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     FROM intent_reviews r JOIN messages m ON m.id=r.id WHERE r.status='labeled'
     ORDER BY r.updated DESC,r.rowid DESC LIMIT 100`).all().filter(r=>Object.hasOwn(labels,r.label)&&r.text.trim()):heldOut?checks:library.slice(0,100);
   const rows=cases.map(item=>{
-   const sourceRow=statement(db,`SELECT m.rowid AS seq,m.received,m.phone,m.state,m.attachment<>'' media,
+   const sourceRow=statement(db,`SELECT m.rowid AS seq,m.received,m.phone,m.state,m.attachment<>'' media,m.attachment,
      m.decision_trace,c.automation_resumed_at FROM messages m JOIN contacts c ON c.phone=m.phone WHERE m.id=?`).get(item.id);
    const trace=parse(sourceRow?.decision_trace);
    const modeHint=trace.menuMode||item.mode;
@@ -276,7 +276,9 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     // Replay only what the local paused path can classify. Never pretend
     // that a live menu, attachment delivery or a model call happened here.
     const route=routeIntent(ruleSet,item.text,{first:false,clock,previousLanguage:item.lang});
-    const decided=!sourceRow.media&&pausedDecision(db,ruleSet,{...sourceRow,body:item.text},route,clock,
+    const attachment=parse(sourceRow.attachment);
+    const withText=!sourceRow.media||/^(?:audio|image|video)(?:\/|$)/iu.test(attachment.kind||attachment.type||attachment.mime||'')&&item.text.trim();
+    const decided=withText&&pausedDecision(db,ruleSet,{...sourceRow,body:item.text},route,clock,
      sourceRow.automation_resumed_at<sourceRow.received?sourceRow.automation_resumed_at:0);
     const actual=labelOf(decided?.intent||(!route?.plan?.menu&&route?.match?.intent));
     const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!decided?.context};
