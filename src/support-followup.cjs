@@ -1,4 +1,5 @@
 'use strict';
+const {waitingLocale}=require('./customer-context.cjs');
 const {prompts}=require('./followup-copy.cjs');
 const {supportFollowupReplies}=require('./sales-templates.js');
 
@@ -55,13 +56,20 @@ function complaintLanguage(text,previous){
  return matches.includes(previous)?previous:matches[0]||'';
 }
 
-function supportFollowup(message,{intent,attachment,previousLanguage}={}){
+function supportFollowup(message,{intent,attachment,previousLanguage,subject=''}={}){
  if(!isSupport(intent)||attachment)return null;
  const value=String(message??'').normalize('NFKC').trim();
  if(!value||value.length>2048)return null;
  const normalized=normalize(value);
  if(/[\r\n]/u.test(value)&&!englishNoReply(normalized))return null;
- const language=complaintLanguage(normalized,previousLanguage);
+ let language=waitingLocale(value)||complaintLanguage(normalized,previousLanguage);
+ // Join only an isolated human subject to an otherwise ambiguous status.
+ // A lone "support" menu choice or any device name cannot be a subject.
+ const who=normalize(subject);
+ if(!language&&/^(?:the technician|your technician|the engineer|the support team|技术人员|技术员|工程师|el técnico|le technicien|o técnico|الفني|المهندس|টেকনিশিয়ান|সাপোর্ট টিম|प्राविधिक|प्राविधिकले|juruteknik|teknisi|kỹ thuật viên)$/u.test(who)){
+  const joined=who+(/\p{Script=Han}/u.test(who)?'':' ')+normalized;
+  language=Object.keys(availability).find(k=>availability[k].test(joined));
+ }
  return language?{language,reply:supportFollowupReplies[language]}:null;
 }
 function wording(rule,report){

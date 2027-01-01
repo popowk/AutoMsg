@@ -1,4 +1,6 @@
 'use strict';
+const {storeLocale,waitingLocale}=require('./customer-context.cjs');
+const {detailed,focusText}=require('./business-brief.cjs');
 const {start,advance,startFromMessage,splitProductQuantity,reuseKnown,explicitProduct,purchaseList,startPurchaseList}=require('./flows.cjs');
 const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
@@ -59,6 +61,7 @@ function requestedLanguage(message){
 function language(message,previous){
  const input=norm(message),requested=requestedLanguage(input);
  if(requested)return requested;
+ const locale=storeLocale(input)||waitingLocale(input);if(locale)return locale;
  const holiday=holidayLanguage(message,previous);if(holiday)return holiday;
  // A short English greeting or acknowledgement does not reset a switched
  // conversation; an actual English request (or explicit language choice) can.
@@ -380,10 +383,10 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    // Keep the short close for actual project briefs or a product with a quantity.
    const input=String(prefill||message);
    const listedQuantity=/\b[1-9]\d{0,5}\s+(?:(?:solar|4g|wifi|wi-fi|ip|cctv|outdoor|ptz)\s+){0,3}(?:cameras?|nvrs?|dvrs?|xvrs?|recorders?)\b/iu.test(input);
-   const hasDetails=reason.kind==='project'||reason.kind==='product_list'||Boolean(splitProductQuantity(input))||listedQuantity;
+   const hasDetails=detailed(input)||reason.kind==='project'||reason.kind==='product_list'||Boolean(splitProductQuantity(input))||listedQuantity;
    const reply=sales&&(adContext||!hasDetails)?(localized(rule,lang,'completion')||quickSalesReply(lang,true)):localized(rule,lang,'reply');
    const mediaId=support?'':rule.completionMediaId||rule.mediaId||'';
-   const fields=support?[]:[{field:'Customer requirements',value:String(prefill||message).slice(0,2000)}];
+   const fields=support?[]:[{field:'Customer requirements',value:input.length>2000?focusText(input):input}];
    return {rule,match:{id:rule.id,intent:rule.intent,reply},plan:{reply,mediaId,state:null,fields,done:true,handoff:!!rule.handoff},reason:{...reason,quick:true}};
   }
   let plan=prefill?startFromMessage(rule,clock,account,prefill,lang):start(rule,clock,account,lang);plan=reuseKnown(rule,plan,knownCustomer,clock,prefill||message,phoneCountry);if(plan.state)plan.state={...plan.state,lang};return {rule,match:{id:rule.id,intent:rule.intent,reply:rule.reply},plan,reason};

@@ -1,4 +1,5 @@
 'use strict';
+const {oversizeDraft}=require('./customer-context.cjs');
 const {followupHint}=require('./handoff-intent.cjs');
 const {followupDraft}=require('./support-followup.cjs');
 const {statement,cachedQuery,transaction,pendingStop,columns}=require('./sql.cjs');
@@ -98,6 +99,16 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher})
   if(!data)return null;
   data.manualWindowRequired=false;
   const {customer,inbound,outgoing}=data;
+  const last=inbound[0];
+  if(customer.pending_manual&&last?.state==='sent'&&!outgoing.some(o=>o.created>=last.received)){
+   try{const trace=JSON.parse(last.decision_trace||'{}');
+    if(trace.reviewManual||trace.firstReview)data.followupHint='业务诉求与首次回复可能不符，请核对后跟进';
+   }catch{}
+  }
+  if(!customer.opted_out&&!timeline?.cursor&&!timeline?.q&&last?.state==='failed'&&last.error?.startsWith('视频超过 16 MiB')&&
+    now()-last.received<86400000&&!outgoing.some(o=>o.created>=last.received)){
+   last.support_suggested_reply=oversizeDraft[customer.language]||oversizeDraft.en;
+  }
   // Drafts are generated at read time: older paused messages can use the
   // current wording without rewriting history or sending anything.
   if(customer.paused&&!customer.opted_out&&!timeline?.cursor&&!timeline?.q){
@@ -326,7 +337,7 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher})
   if(c.opted_out||pendingStop(db,phone))throw Error('客户已退订');
   if(s.archived)throw Error('账号已归档');if(s.kind==='native'&&s.nativeReady&&!s.nativeReady())throw Error('扫码账号未连接');
   if(!c.paused&&takeover!==true)throw Error('请先人工接管');
-  if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state='sending'").get(phone))throw Error('已有消息正在发送');
+  if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND state='sending'").get(phone)||statement(db,"SELECT 1 FROM outgoing WHERE phone=? AND state IN ('sending','review_sending')").get(phone))throw Error('已有消息正在发送');
   const asset=file||(mediaId?media.get(mediaId):null);if(mediaId&&!asset)throw Error('素材不存在');
   let attachment='';
   if(file){
