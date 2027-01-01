@@ -661,11 +661,14 @@ $('save').onclick=action(async()=>{
  }catch(error){noteRuleWriteError(error);throw error;}finally{ruleWritePending=false;renderRuleSync();}
 });
 function intentReason(reason){if(!reason)return '';
+ if(reason.kind==='handoff_correction')return '接管满 5 分钟 · 按明确的新需求纠正回复';
+ if(reason.kind==='media_price')return '结合前一条图片或语音识别询价';
+ if(reason.kind==='media_brand')return '结合前一条图片或语音识别贴牌需求';
  if(reason.kind==='project_scope')return '客户补充工程场景 · 转人工跟进';
  if(reason.kind==='device_status')return '结合前文设备信息识别故障 · 技术支持';
  if(reason.kind==='holiday_greeting')return '节日问候 · 礼貌回祝，不计入销售意向';
  if(reason.kind==='handoff_context'){
-  const evidence={project_scope:'补充工程场景',device_status:'补充设备故障',quantity:'回复采购数量',status:'回复设备状态',symptom:'补充故障或求助',equipment:'补充设备资料',purchase:'补充采购需求',repeat_order:'核对上次采购配置',origin:'确认生产来源',supplier:'咨询生产及供货',region:'补充业务地区',translation:'请求翻译上文',staff_menu:'回答人工发送的菜单',model_confirmation:'确认采购型号',staff_contact:'询问对接人联系方式',custom_order:'确认定制需求',compatibility:'补充兼容性要求',visit:'到访咨询',contractor_intro:'补充工程背景',licensing:'技术授权合作',service_offer:'第三方推广服务'};
+  const evidence={menu_revision:'客户改选，需确认',model_detail:'补充型号或规格',brand_confirmation:'确认贴牌需求',media_price:'图文或语音询价',media_brand:'补充贴牌需求',media_spec:'补充参数咨询',project_scope:'补充工程场景',device_status:'补充设备故障',quantity:'回复采购数量',status:'回复设备状态',symptom:'补充故障或求助',equipment:'补充设备资料',purchase:'补充采购需求',repeat_order:'核对上次采购配置',origin:'确认生产来源',supplier:'咨询生产及供货',region:'补充业务地区',translation:'请求翻译上文',staff_menu:'回答人工发送的菜单',model_confirmation:'确认采购型号',staff_contact:'询问对接人联系方式',custom_order:'确认定制需求',compatibility:'补充兼容性要求',visit:'到访咨询',contractor_intro:'补充工程背景',licensing:'技术授权合作',service_offer:'第三方推广服务'};
   return '人工接管 · '+(evidence[reason.context]||'延续上文');
  }
  if(reason.kind==='integration')return '定制兼容性咨询 · 转人工';

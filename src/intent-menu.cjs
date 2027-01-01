@@ -469,6 +469,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
  }
  const special=specialCopy(matcher,specialRequest(message,lang),lang);
+ // A short price / customization question about an adjacent photo or
+ // voice transcript supplies context, not consent for another catalogue.
+ if(!special&&!current&&!role&&!change&&!adContext&&['media_price','media_brand','media_spec'].includes(shortContext)){
+  const check=matcher.decide(message,clock);
+  if(!check.match&&!check.candidates.length){
+   const roleName=shortContext==='media_brand'?'oem':'purchase',sale=matcher.quickFor?.(roleName,message,clock);
+   if(eligible(sale,clock)&&sale.handoff&&(!valid||state.menu?.some(e=>e.id===sale.id))){
+    if(shortContext==='media_spec')return reviewHandoff('technical_parameters','technical');
+    const intent=sale.intent,reply=pendingReply(lang);
+    return {rule:{intent},match:{intent,reply},reason:{kind:shortContext},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
+   }
+  }
+ }
  const dealerPlan=(reply,next,fields=[],handoff=false)=>{const intent='Local distributor inquiry',rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:next,fields,done:handoff,handoff,sideReply:true,dealerLocation:true},reason:{kind:'local_dealer'}};};
  if(special?.kind==='location'||special?.kind==='local_dealer'){
   const country=String(phoneCountry||'').trim().slice(0,80),replyLang=special.lang||lang,fields=[];
@@ -656,6 +669,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
    }
    // Traditional Chinese purchase replies must be affirmative, tied to
    // the delivered option and checked against its original exclusions.
+   // Distinguish the customer's own use from an application to resell.
+   // A country, a number, "yes" or a shop name alone remains ambiguous.
+   const use=answer.replace(/[?!。.!]+$/u,'').trim();
+   const personal=/^(?:(?:i |we )?(?:just |only )?(?:want|need)(?: to (?:buy|purchase))? (?:one|a|[1-9]\d?) (?:cctv |solar |ip |4g )?cameras? for (?:my|our) (?:own use|home|shop|office|farm)|(?:for )?my own (?:personal |private )?use|(?:我想买|我要买|买来)(?:一台)?(?:自己用|自用|家用)|saya (?:nak|mahu) beli untuk (?:kegunaan sendiri|rumah saya)|আমি নিজের জন্য কিনতে চাই)$/u.test(use);
+   const channel=/^(?:(?:i|we) (?:want|would like) to (?:resell|distribute) your (?:cctv |security )?(?:products|cameras) (?:in (?:my|our) (?:country|region|city|market)|as (?:a |an |your )?(?:local |authorized )?(?:dealer|distributor|reseller))|(?:想|我想|我们想)(?:在当地)?经销你们的(?:产品|摄像机)|saya (?:ingin|mahu) menjual semula produk anda|আমি আপনাদের পণ্য বিক্রি করতে চাই)$/u.test(use);
+   if(!decision.candidates.length&&(personal||channel)){
+    const index=channel?1:0,rule=matcher.semanticFor?.(channel?'distributor':'purchase',message,clock);
+    if(eligible(rule,clock)&&sales[index]?.id===rule.id&&state.menu[index]?.id===rule.id)return choose(rule,{kind:'ad_sales'},message);
+   }
    const purchaseAnswer=/^(?:我(?:們|们)?(?:想|要|打算|希望|需要)?|想|要|需要)?先?(?:採購|購買)(?:(?:一批|一台|幾台|一些|一套)?(?:產品|攝影機|監控設備|攝像機|樣機|商品)|一台|一批|一套)?(?:吧|好了|就好)?[.!。]*$/u.test(answer);
    if(!decision.candidates.length&&(purchaseAnswer||directSampleOrder(message))){
     const order=matcher.semanticFor?.('purchase',message,clock);

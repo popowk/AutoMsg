@@ -450,7 +450,7 @@ test('separate service offers from channel applications and preserve explicit re
 });
 test('advertising checks require a real opening and never treat greetings or units as menu selections',()=>{
  const report=verifyAdMenu(matcher,clock);
- assert.equal(report.available,true);assert.equal(report.rows.length,24);
+ assert.equal(report.available,true);assert.equal(report.rows.length,36);
  assert.deepEqual(report.rows.filter(r=>!r.passed),[]);
  assert.equal(verifyAdMenu(compileRules([rules[0]]),clock).available,false);
  for(const text of ['U can talk manderin?','Can you communicate in English?','Thank u','4 pic','5 pcs']){
