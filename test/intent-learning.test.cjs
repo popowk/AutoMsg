@@ -478,7 +478,7 @@ test('a missing legacy ad mode is recovered only after a delivered, unexpired an
  const replay=()=>learning.replay();
  const r=replay();assert.equal(r.rows[0].mode,'ad');assert.equal(r.rows[0].after,'distributor');
  assert.equal(r.coverage.ad,1);assert.equal(r.groups[0].total,1);
- assert.equal(r.adChecks.rows.length,18);assert.ok(r.adChecks.rows.every(x=>x.passed));
+ assert.equal(r.adChecks.rows.length,24);assert.deepEqual(r.adChecks.rows.filter(x=>!x.passed),[]);
  assert.equal(learning.detail(reply.id,phone).mode,'ad');
  assert.equal(learning.detail(menu.id,phone).mode,'first');
  const update=db.prepare('UPDATE messages SET state=?,received=?,auto_sent_at=? WHERE id=?');

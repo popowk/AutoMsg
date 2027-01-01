@@ -377,7 +377,7 @@ test('separate service offers from channel applications and preserve explicit re
 });
 test('advertising checks require a real opening and never treat greetings or units as menu selections',()=>{
  const report=verifyAdMenu(matcher,clock);
- assert.equal(report.available,true);assert.equal(report.rows.length,18);
+ assert.equal(report.available,true);assert.equal(report.rows.length,24);
  assert.deepEqual(report.rows.filter(r=>!r.passed),[]);
  assert.equal(verifyAdMenu(compileRules([rules[0]]),clock).available,false);
  for(const text of ['U can talk manderin?','Can you communicate in English?','Thank u','4 pic','5 pcs']){
@@ -387,6 +387,80 @@ test('advertising checks require a real opening and never treat greetings or uni
  }
  const switched=runConversation(matcher,['Hello','Can u speak manderin?','2'],{advertisement:true,clock});
  assert.equal(switched[1].language,'zh');assert.equal(switched[2].intent,'Distributor');
+});
+
+
+test('local application questions resolve directly before and after ordinary and ad menus',()=>{
+ const {pausedDecision}=require('../src/handoff-intent.cjs');
+ const m=compileRules(rules.map(r=>r.intent==='Distributor'?{...r,completionMediaId:'partner-pdf'}:r));
+ for(const [text,lang] of [
+  ['बितरक बन्न के के गर्नु पर्ने हुन्छ?', 'ne'],['वितरक बन्न केके गर्नुपर्छ ?', 'ne'],
+  ['वितरक कसरी बन्न सकिन्छ?', 'ne'],['नमस्ते, डिलर बन्ने प्रक्रिया के हो?', 'ne'],
+  ['बि\u200dतरक बन्नको लागि के चाहिन्छ।','ne'],['डीलर बन्न चाहन्छु','ne'],
+  ['ডিলার হতে কী কী করতে হবে?', 'bn'],['পরিবেশক হওয়ার শর্ত কী?', 'bn'],
+  ['Macam mana nak jadi pengedar rasmi?', 'ms'],['Apakah syarat untuk menjadi pengedar?', 'ms']
+ ]){
+  for(const advertisement of [false,true])for(const messages of [[text],['Hello',text]]){
+   const last=runConversation(m,messages,{clock,advertisement}).at(-1);
+   assert.equal(last.intent,'Distributor',text);assert.equal(last.reason.kind,'explicit_request',text);
+   assert.equal(last.language,lang);assert.equal(last.mediaId,'partner-pdf');
+   assert.equal(semanticMode(m,text,clock,last.reason,true),'');
+  }
+  const decision=pausedDecision(null,m,{body:text},route(text,{},m),clock,0);
+  assert.deepEqual(decision,{intent:'Distributor',replace:true});
+ }
+});
+test('local partner lookups do not send sales files and cannot be displaced by a sales suggestion',()=>{
+ const m=compileRules(rules.map(r=>r.intent==='Distributor'?{...r,completionMediaId:'partner-pdf'}:r));
+ for(const text of ['नजिकको बितरक कहाँ छ?', 'वितरकको सम्पर्क नम्बर?', 'पोखरामा बितरक छ?', 'ডিলার কোথায় আছে?', 'পরিবেশকের ঠিকানা?', 'Ada pengedar tempatan?']){
+  for(const messages of [[text],['Hi',text]]){
+   const last=runConversation(m,messages,{clock,advertisement:messages.length>1}).at(-1);
+   assert.equal(last.intent,'Local distributor inquiry',text);
+   assert.equal(last.mediaId,'');assert.equal(last.state,'handoff');
+   assert.equal(semanticMode(m,text,clock,last.reason,true),'');
+  }
+ }
+});
+test('negative answers and plain introductions do not recover a dealer alias or call the model',()=>{
+ for(const text of ['म डिलर बन्न चाहन्न','वितरक बन्न मन छैन।','ডিলার হতে চাই না','আমি পরিবেশক হতে চাইনা','Saya tidak mahu menjadi pengedar','म वितरक हुँ','আমি একজন ডিলার','Saya sudah pengedar']){
+  assert.notEqual(turn(text).intent,'Distributor',text);
+  const last=runConversation(matcher,['Hi',text],{clock,advertisement:true}).at(-1);
+  assert.equal(last.reason.kind,'ad_wait',text);assert.equal(last.mediaId,'');
+  assert.equal(semanticMode(matcher,text,clock,last.reason,true),'');
+  assert.equal(matcher.semanticFor('distributor',text,clock),null);
+  assert.equal(matcher.quickFor('distributor',text,clock),null);
+ }
+ for(const text of ['डिलर बन्न चाहन्न, पासवर्ड बिर्सेँ','ডিলার হতে চাই না, ক্যামেরা কাজ করছে না']){
+  assert.equal(turn(text).intent,'Support');assert.equal(turn(text).mediaId,'');
+ }
+});
+test('local application questions honor exclusions, business hours, custom rules and the offered option',()=>{
+ const text='बितरक बन्न के गर्नुपर्छ?',partner=rules[1],state=route('Hi',{advertisement:true}).plan.state;
+ for(const variants of [[{...partner,enabled:false}],[{...partner,exclusions:['बितरक']}],[partner,{...partner,id:'duplicate'}],
+  [{...partner,schedule:{mode:'inside',zone:'UTC',days:[0],start:'00:00',end:'00:01'}}]]){
+  const m=compileRules([rules[0],...variants,...rules.slice(2)]);
+  for(const options of [{},{advertisement:true},{state,first:false}]){
+   const res=route(text,options,m);
+   assert.equal(res.plan.mediaId,'');assert.equal(res.plan.handoff,true);
+   assert.equal(semanticMode(m,text,clock,res.reason,true),'');
+  }
+ }
+ const changed=compileRules(rules.map(r=>r===partner?{...r,id:'new'}:r));
+ assert.equal(route(text,{state,first:false},changed).reason.kind,'ad_handoff');
+ const custom=compileRules([...rules,{id:'custom',mode:'exact',keywords:[text],intent:'Regional team',priority:30,reply:'Custom'}]);
+ assert.equal(route(text,{},custom).rule.id,'custom');
+});
+test('abbreviated greetings keep language and the active menu without consuming a choice',()=>{
+ const {isGreeting,language}=require('../src/intent-menu.cjs');
+ for(const t of ['HLW?', 'Hlo！', 'Helo', 'Ｈｌｗ。']){
+  assert.equal(isGreeting(t),true);assert.equal(language(t,'ne'),'ne');
+  assert.equal(semanticMode(matcher,t,clock,{kind:'ad_wait'},true),'');
+  const seq=runConversation(matcher,['नमस्ते',t,'2'],{clock,advertisement:true});
+  assert.equal(seq[1].reply,'');assert.equal(seq[1].language,'ne');
+  assert.equal(seq[2].intent,'Distributor');
+ }
+ for(const t of ['Hlw, I forgot my password','HLO-401','HLW price?', 'hello world'])assert.equal(isGreeting(t),false);
+ assert.equal(turn('Hlw, I forgot my password').intent,'Support');
 });
 
 test('an empty album envelope is transparent only beside an image and a device note',()=>{

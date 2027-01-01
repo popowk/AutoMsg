@@ -85,9 +85,38 @@ function distributorTypo(word){
  return word.slice(i+1)===target.slice(i+1)||
   word[i]===target[i+1]&&word[i+1]===target[i]&&word.slice(i+2)===target.slice(i+2);
 }
+// Match an application or process question as a whole. Do not promote
+// the alternative spelling of a role to a general sales keyword.
+const dealerText=s=>normalize(s).replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ').replace(/[.!?। ]+$/u,'');
+function dealerApplicationQuestion(message){
+ if(message.length>320)return false;
+ const t=dealerText(message);
+ const nepali=t.match(/^(?:(?:नमस्ते|नमस्कार),? )?(?:(?:म|हामी|मलाई) )?(?:(?:तपाईंको|तपाईको|जुभिजनको|jovision को|jovision) )?(?:स्थानीय |आधिकारिक )?(?:[वब]ितरक|ड[िी]लर|डिस्ट्रिब्युटर) (.+)$/u);
+ if(nepali){
+  const question=nepali[1];
+  return /^बन्न (?:चाहन्छु|चाहन्छौं|चाहन्छौँ|के(?: ?के)? गर्नु ?(?:पर्छ|पर्ने (?:हुन्छ|हो|छ))|कसरी (?:सकिन्छ|मिल्छ))$/u.test(question)||
+   /^कसरी बन्न(?:े| सकिन्छ| सक्छु| मिल्छ)$/u.test(question)||
+   /^बन्न(?:को)? लागि (?:के(?: ?के)? (?:चाहिन्छ|गर्नु ?पर्छ)|(?:आवश्यक )?(?:शर्त|सर्त|प्रक्रिया) के (?:छ|हो)|कति लगानी चाहिन्छ)$/u.test(question)||
+   /^बन्ने (?:प्रक्रिया|सर्त|शर्त) के (?:हो|छ)$/u.test(question);
+ }
+ return /^(?:আমি |আমরা )?(?:আপনাদের )?(?:ডিলার|পরিবেশক|ডিস্ট্রিবিউটর) (?:হতে (?:চাই|(?:কি|কী)(?: (?:কি|কী))? (?:করতে হবে|লাগবে))|হওয়ার (?:নিয়ম|শর্ত|প্রক্রিয়া) (?:কি|কী))$/u.test(t)||
+  /^(?:macam mana (?:nak )?|bagaimana (?:cara )?|apa(?:kah)? (?:syarat|prosedur) (?:untuk )?|(?:saya|kami) (?:nak|mahu|ingin|mau) )(?:menjadi|jadi) (?:pengedar|distributor)(?: (?:rasmi|resmi))?(?: jovision)?$/u.test(t);
+}
+// Negation can follow the keyword. Do not recover a rejected role from a
+// shorter alias or from a second semantic pass over the same message.
+function dealerDisclaimer(message){
+ if(!/[\p{Script=Devanagari}\p{Script=Bengali}]|\b(?:tak|tidak|bukan|saya)\b/iu.test(message))return false;
+ const t=dealerText(message);
+ return /(?:[वब]ितरक|ड[िी]लर|डिस्ट्रिब्युटर) बन्न (?:चाहन्न|चाहँदैन|चाहदैन|चाहेको होइन|मन छैन)/u.test(t)||
+  /(?:ডিলার|পরিবেশক|ডিস্ট্রিবিউটর) হতে (?:চাই না|চাইনা|ইচ্ছুক নই)/u.test(t)||
+  /\b(?:tak|tidak|bukan) (?:(?:nak|mahu|mau|ingin) )?(?:menjadi|jadi) (?:pengedar|distributor)\b/u.test(t)||
+  /^(?:म (?:पहिले नै )?(?:[वब]ितरक|ड[िी]लर) हुँ|আমি (?:একজন )?(?:ডিলার|পরিবেশক)|saya (?:sudah )?(?:pengedar|distributor))$/u.test(t);
+}
 // Applying for distribution rights is different from asking for the address
 // of a distributor or identifying oneself as an existing dealer.
 function distributorApplication(t){
+ if(dealerDisclaimer(t))return false;
+ if(dealerApplicationQuestion(t))return true;
  if(/\b(?:do not|don['’]?t|not|never|no longer)\s+(?:(?:want|wish|intend|looking)\s+to\s+|interested\s+(?:in|to)\s+|looking\s+for\s+)?(?:become|becoming|be|take|taking|apply|applying|obtain|obtaining|seeking|(?:a |the |your )?(?:dealership|distributorship|distribution rights))\b/u.test(t))return false;
  t=t.replace(/\b[a-z]{10,12}\b/gu,word=>distributorTypo(word)?'distributor':word);
  if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
@@ -161,7 +190,7 @@ function compileRules(rules=[],presentation=null){
  function decide(message,clock=Date.now(),accept=()=>true){
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const hits=[];
-  let role;
+  let role,disclaimed;
   const requestRole=()=>role??=explicitRequestRole(input.raw);
   for(const {rule,terms,exclusions} of entries){
    if(!accept(rule)||!terms.length||exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))||!inSchedule(rule.schedule,clock))continue;
@@ -169,6 +198,7 @@ function compileRules(rules=[],presentation=null){
     const exact=terms.find(({term})=>input.raw===term);if(exact)hits.push({rule,tier:3,count:1,evidence:[{keyword:exact.term,matched:exact.term,kind:'exact'}]});
     continue;
    }
+   if(rule.mode==='contains'&&adRole(rule)==='distributor'&&(disclaimed??=dealerDisclaimer(input.raw)))continue;
    // Warranty policies in applications and specifications are not support
    // cases, even if the relevant sales rule is temporarily unavailable.
    if(rule.mode==='contains'&&rule.intent==='Support'&&['purchase','distributor'].includes(requestRole()))continue;
@@ -203,11 +233,13 @@ function compileRules(rules=[],presentation=null){
  // If all recognized terms of an intent were explicitly negated, neither AI nor a strong-request shortcut may resurrect it.
  function denied(terms,input){const specs=terms.flatMap(t=>[t,...t.aliases]);return specs.some(t=>phrasePresent(input,t,false))&&!specs.some(t=>phrasePresent(input,t));}
  function quickFor(role,message,clock=Date.now()){
+  if(role==='distributor'&&dealerDisclaimer(message))return null;
   const input={raw:normalize(message),words:' '+lexical(message)+' '},name={purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog'}[role];
   const candidates=entries.filter(({rule,exclusions,terms})=>!denied(terms,input)&&rule.receptionMode==='quick'&&rule.mode==='contains'&&rule.intent===name&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false)));
   return candidates.length===1||candidates.length>1&&candidates[0].rule.priority>candidates[1].rule.priority?candidates[0].rule:null;
  }
  function semanticFor(role,message,clock=Date.now()){
+  if(role==='distributor'&&dealerDisclaimer(message))return null;
   const input={raw:normalize(message),words:' '+lexical(message)+' '};
   const candidates=entries.filter(({rule,exclusions,terms})=>!denied(terms,input)&&rule.mode==='contains'&&inSchedule(rule.schedule,clock)&&!exclusions.some(t=>input.raw.includes(t.term)||phrasePresent(input,t,false))&&(role==='catalog'?['catalog','catalogue','产品目录','目录'].includes(normalize(rule.intent)):role==='oem'?['oem/odm','oem','odm','定制','贴牌','oem/odm 定制'].includes(normalize(rule.intent)):['purchase','distributor'].includes(role)&&adRole(rule)===role));
   if(!candidates.length)return null;
@@ -249,4 +281,4 @@ function validateRules(rules) {
 }
 // Static audit uses the same configured alias vocabulary as the runtime matcher.
 function keywordAliasKey(keyword){return aliasByTerm.get(normalize(keyword))?.[0]||'';}
-module.exports = {catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, distributorTypo, explicitRequestRole, mixedSalesSupport, keywordAliasKey};
+module.exports = {dealerDisclaimer,dealerApplicationQuestion,catalogueRequest,isCatalogueRule,matchIntent, compileRules, validateRules, mediaIds, distributorTypo, explicitRequestRole, mixedSalesSupport, keywordAliasKey};

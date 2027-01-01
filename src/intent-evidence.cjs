@@ -2,6 +2,8 @@
 // Text-only evidence for the current turn. Never treat a customer category,
 // a reply from staff, or the content of a training label as a request.
 const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[’]/gu,"'").replace(/[\u200b-\u200d]/gu,'').replace(/\s+/gu,' ').trim().replace(/ ([.!?]+)$/u,'$1');
+// Standalone chat spellings only. Keep model numbers and full requests intact.
+const isHelloVariant=s=>/^(?:helo|hlw|hlo)[.!?。！？\s]*$/u.test(clean(s));
 const device=/\b(?:cameras?|cctv|[dnx]vrs?|recorders?|ipcs?|cloudsee|jvs-[a-z0-9-]+)\b|摄像[机头]|录像机|监控设备|ক্যামেরা|ডিভিআর|এনভিআর|क्यामेरा|كاميرا|kamera\b/iu;
 const owned=/\b(?:my|our|(?:i|we) (?:have|use)|using|installed|bought|purchased|already)\b|我的|我家|在用|已安装|আমার|আমাদের|ব্যবহার|কিনেছি|मेरो|saya\b/iu;
 const negative=/\b(?:don't|do not|not (?:interested|looking|wanting|buying|need|want)|no need|no longer|never)\b|不需要|不想|不要|无需|চাই না/u;
@@ -189,4 +191,4 @@ function buyingRequest(message){
  const action=/\b(?:looking (?:for|to source)|interested in (?:buying|purchasing)|would like to order|want to (?:order|get)|need(?: to source)?|where (?:can|do) (?:i|we) (?:get|order)|can (?:i|we) get|do you sell|are you selling) (?:(?:an?|the|some|this|that|your|new|more|[1-9]\d{0,4}|[1-9]\d?mp|security|surveillance|outdoor|indoor|solar|4g|wi-?fi|ip|poe|wireless|ptz|dome|bullet|analog|cctv|jovision) ){0,6}(?:ipcs?|cameras?|[ndx]vrs?|cctv systems?)\b(?=$|[.!?,]| (?:for|with|that|which|to|please|in|from)\b)/u;
  return action.test(t)||/(?:ক্যামেরা|ডিভিআর|এনভিআর).{0,28}(?:কিনতে চাই|দাম কত|নিতে চাই)|(?:想买|哪里可以买|哪里有卖).{0,18}(?:摄像头|摄像机|录像机)/u.test(t);
 }
-module.exports={productInterest,briefRole,technologyTransfer,echoedQuote,businessContext,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing,commercialBrief,directSampleOrder,manufacturingPartner};
+module.exports={isHelloVariant,productInterest,briefRole,technologyTransfer,echoedQuote,businessContext,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,rejectsManufacturing,commercialBrief,directSampleOrder,manufacturingPartner};

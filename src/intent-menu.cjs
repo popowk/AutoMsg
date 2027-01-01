@@ -4,8 +4,8 @@ const {active:inSchedule}=require('./reply-policy.cjs');
 const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
-const {distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
-const {productInterest,briefRole,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
+const {dealerDisclaimer,dealerApplicationQuestion,distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
+const {isHelloVariant,productInterest,briefRole,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -61,7 +61,7 @@ function language(message,previous){
  if(requested)return requested;
  // A short English greeting or acknowledgement does not reset a switched
  // conversation; an actual English request (or explicit language choice) can.
- if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||/^(?:hi|hello|helo|hey)[.!?\s]*$/u.test(input)))return previous;
+ if(previous&&Object.hasOwn(copy,previous)&&(isAcknowledgement(input)||isHelloVariant(input)||/^(?:hi|hello|hey)[.!?\s]*$/u.test(input)))return previous;
  if(/\p{Script=Han}/u.test(input))return 'zh';
  if(/\p{Script=Arabic}/u.test(input))return 'ar';
  if(/\p{Script=Bengali}/u.test(input))return 'bn';
@@ -96,7 +96,7 @@ function adPrefillReplyLanguage(message,{first,ad,previousLanguage,region}={}){
  return /\b(?:looking for|wanted|become (?:a|our)|buy (?:our|from)|shop (?:now|our)|request a quote|wholesale prices)\b/iu.test(headline)?'en':'';
 }
 function isGreeting(message){
- return /^(?:hi(?: vai| bhai)?|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|helo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
+ return isHelloVariant(message)||/^(?:hi(?: vai| bhai)?|hello|hey|good morning|good afternoon|good evening|how are you(?: doing)?|how(?: is|[’\x27]s) it going|how are things|hola|(?:hola[, ]+)?(?:buenos d[ií]as|buen d[ií]a|buenas tardes|buenas noches)|bonjour|bonsoir|olá|bom dia|boa tarde|你好|您好|selamat pagi|selamat petang|selamat siang|selamat sore|halo|xin chào|مرحبا|مرحبًا|السلام عليكم|হ্যালো|নমস্কার|আসসালামু আলাইকুম|नमस्कार|नमस्ते|नमस्ते जी|سلام|السلام علیکم)[!！.。?？\s]*$/u.test(norm(message));
 }
 function isAcknowledgement(message){
  return /^(?:thanks(?: a lot)?|thank u|thank you(?: very much)?|ok(?:ay)?|got it|understood|noted|well noted|acknowledged|received|thx|ty|alright|明白|知道了|谢谢(?:你|您)?|好的|收到|明白了|merci(?: beaucoup)?|d'accord|gracias|muchas gracias|entendido|obrigad[oa]|entendi|terima kasih|baik|cảm ơn|đã hiểu|شكرا|شكرًا|تمام|ধন্যবাদ|ঠিক আছে|ठीक छ|धन्यवाद|ठीक है|शुक्रिया|شکریہ|ٹھیک ہے)[!！.。?\s]*$/iu.test(norm(message));
@@ -193,7 +193,7 @@ function postAttachmentRoute(matcher,message,state,clock,lang,phoneCountry='',ph
 // The live queue and both previews must agree on which local decisions
 // are eligible for review. Callers separately enforce consent and state.
 function semanticMode(matcher,message,clock,reason,preferSemantic){
- if(reason?.recognizedIntent)return '';
+ if(reason?.recognizedIntent||dealerDisclaimer(message))return '';
  if(['ad_wait','menu_wait'].includes(reason?.kind)){
   // Only review substantive free text after a delivered ad menu. Never let
   // semantics override a local selection, explicit request or rule conflict.
@@ -387,9 +387,15 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   return rule?.mode==='contains'&&rule.receptionMode==='quick'&&businesses.includes(rule.intent);
  };
  const standardOnly=check=>(!check.match||standard(check.match))&&check.candidates.every(standard);
- const inferred=role&&role!=='support'&&briefRole(message);
- const strong=role&&(!inferred||standardOnly(matcher.decide(message,clock)))&&
+ const application=role==='distributor'&&dealerApplicationQuestion(message);
+ const inferred=application||role&&role!=='support'&&briefRole(message);
+ const useStandard=role&&(!inferred||standardOnly(matcher.decide(message,clock)));
+ const strong=useStandard&&
   (matcher.quickFor?.(role,message,clock)||(!current&&role==='distributor'&&matcher.semanticFor?.(role,message,clock)));
+ if(application&&useStandard&&!current&&(!strong||valid&&state.menu&&!state.menu.some(item=>item.id===strong.id))){
+  // A disabled or replaced option must never cause a different sales reply.
+  return reviewHandoff(adContext?'ad_handoff':'menu_handoff','human');
+ }
  if(strong&&(!current||current.receptionMode==='quick')){
   if(preferSemantic&&role==='support'&&['purchase','support'].includes(semanticIntent)&&mixedSalesSupport(message)){
    const reviewed=matcher.quickFor(semanticIntent,message,clock);
@@ -633,6 +639,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   }
   if(!sales.length)return null;
   if(decision.candidates.length&&decision.candidates.some(rule=>!sales.some(r=>r.id===rule.id)))return null;
+  if(sales.length===1&&dealerDisclaimer(message))return reviewHandoff('ad_handoff');
   if(sales.length===1)return choose(sales[0],{kind:'ad_sales'},prefillInput||message);
   const opening=adGuide(sales,clock,account,lang,splitProductQuantity(message)?message:'');
   // Product interest identifies the topic, not a completed menu choice.
