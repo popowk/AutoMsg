@@ -6,6 +6,7 @@ const {compileRules,validateRules,keywordAliasKey}=require('./rules.cjs');
 const {assistanceLabel,confirmConflict,semanticMode,routeIntent,language,postAttachmentState}=require('./intent-menu.cjs');
 const {classifyDetailed}=require('./cloud-intent.cjs');
 const {supportFollowupPlan}=require('./support-followup.cjs');
+const {supportDetail}=require('./support-context.cjs');
 const {pendingReply}=require('./special-requests.cjs');
 const {rememberKnown}=require('./flows.cjs');
 const {renderReply}=require('./reply-policy.cjs');
@@ -16,17 +17,28 @@ function runConversation(matcher,messages,{advertisement=false,semantic=null,rev
  if(!Array.isArray(messages)||!messages.length||messages.length>30||messages.some(m=>typeof m!=='string'||!m.trim()||m.length>4096))throw Error('请输入 1 至 30 条消息');
  if(typeof phone!=='string'||(phone&&!/^\+?[1-9]\d{6,14}$/.test(phone)))throw Error('模拟号码请输入国际格式，或留空');
  const phoneInfo=country(phone);
- let state=null,priorId=null,paused=false,optedOut=false,previousLanguage,knownCustomer={},contactIntent='',supportSent=false;const result=[];
+ let state=null,priorId=null,paused=false,optedOut=false,previousLanguage,knownCustomer={},contactIntent='',supportSent=false,pending=null;const result=[];
+ // Preview the final decision for one burst, including withdrawal of a
+ // provisional response when a subsequent turn changes the request.
+ const withdraw=()=>{if(pending){Object.assign(pending,{reply:'',deferred:false,state:'paused'});pending=null;}};
  for(const [i,message] of messages.entries()){
-  if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
+  if(/^(stop|unsubscribe|退订|取消订阅)$/i.test(message.trim())){withdraw();paused=true;optedOut=true;state=null;result.push({message,state:'opted_out'});continue;}
   if(optedOut&&/^(start|subscribe|重新订阅)$/i.test(message.trim())){optedOut=false;result.push({message,state:'opted_in'});continue;}
   const followup=!optedOut&&!state&&supportFollowupPlan(matcher,message,{intent:contactIntent,previousLanguage,clock:clock+i});
   if(followup){
+   withdraw();
    const {language,rule:{intent}}=followup;
    result.push({message,language,intent,reason:followup.reason,deferred:paused&&!supportSent,state:supportSent?'cooldown':'answered',reply:supportSent?'':followup.plan.reply,fields:[],mediaId:''});
-   supportSent=true;continue;
+   if(paused&&!supportSent)pending=result.at(-1);
+   else supportSent=true;
+   previousLanguage=language;
+   continue;
   }
-  if(paused){result.push({message,state:'paused'});continue;}
+  if(paused){
+   const context=pending&&i-result.indexOf(pending)<=20&&supportDetail(message);
+   if(!context)withdraw();
+   result.push({message,state:'paused',...(context?{intent:'Support',reason:{kind:'handoff_context',context}}:{})});continue;
+  }
   previousLanguage=language(message,previousLanguage);
   const options={state,first:i===0,clock:clock+i,shortContext:i===messages.length-1?shortContext:'',account:'simulation',previousLanguage,knownCustomer,advertisement:advertisement===true&&i===0,phoneCountry:phoneInfo.countryEn,phoneCountryCode:phoneInfo.region};
   let route=routeIntent(matcher,message,options);

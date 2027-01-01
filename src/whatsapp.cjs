@@ -816,7 +816,9 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         // Classification is local and separate from delivery. Keep the existing
         // opt-in support follow-up path, never resume a flow or send a file here.
-        const paused=c.paused&&s?.enabled&&!s.archived&&!supportRoute&&!followup&&!cloud&&
+        const extension=c.paused&&!supportRoute&&!followup&&!state&&!cloud&&corrections.extend(m,s);
+        const paused=extension?.context?{intent:'Support',context:extension.context,replace:false}:
+          c.paused&&s?.enabled&&!s.archived&&!supportRoute&&!followup&&!cloud&&
           (!m.attachment||m.body.trim()&&(audio||image||video))&&!m.quiet_ack&&!state&&
           (!advertisement||route?.reason?.kind==='local_dealer'&&adStoreQuestion(m.body))&&m.received>c.automation_resumed_at&&
           m.received+999>=c.takeover_at&&!pendingStop(db,m.phone)&&
@@ -864,7 +866,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
               .run(paused.intent,m.phone,Number(paused.replace),m.phone,m.received,m.received,m.seq);
           }
           if(match&&!plan.menu&&!plan.sideReply&&!c.paused)statement(db,'UPDATE contacts SET intent=? WHERE phone=? AND intent_manual=0').run(match.intent,m.phone);
-          if(paused&&!m.attachment&&!m.quiet_ack)corrections.consider(m,s,paused.intent,lang);
+          if(paused&&!extension&&!m.attachment&&!m.quiet_ack)corrections.consider(m,s,paused.intent,lang);
           set(c.paused?'paused':'disabled',followup?'Support':plan?.menu?'':match?.intent||'','','',c.paused?(c.takeover_reason==='device'?'其他设备已发送消息 · 自动回复已暂停':'人工接管中 · 未自动回复'):'');return;
         }
         if(!rule){if(existing)clearFlow.run(m.phone);set('unmatched');return;}
