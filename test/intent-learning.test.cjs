@@ -764,7 +764,11 @@ for(const reason of ['manual','staff','newer','stop','pause','disabled','disconn
 test('an ambiguous offline message or an explicit operator pause yields only a draft',async t=>{
  const h=harness(t,{enabled:false});
  const n=await supportWait(h,'Not online');
- assert.match(n.support_suggested_reply,/device is offline/);await tick(h,300000);assert.equal(h.sent.length,1);
+ assert.match(n.support_suggested_reply,/device is offline/);
+ const page=(q='')=>h.s.conversation(phone,true,[],200,{cursor:'',q}).inbound.find(x=>x.id===n.id);
+ assert.equal(page().support_suggested_reply,n.support_suggested_reply);
+ assert.equal(page('online').support_suggested_reply,undefined);
+ await tick(h,300000);assert.equal(h.sent.length,1);
  h.s.pause(phone,true);h.advance(5000);
  const y=await h.send('He was not available',phone,false);
  assert.equal(y.state,'paused');assert.match(y.support_suggested_reply,/working hours/);await tick(h,300000);
@@ -774,7 +778,26 @@ test('sales follow-ups are editable only and the suggestion goes away when staff
  const h=harness(t,{enabled:false});await h.send('I want to buy cameras',phone,false);
  h.advance(10000);const n=await h.send('¿Cuánto cuesta?',phone,false);
  assert.equal(n.state,'paused');assert.equal(n.support_suggested_reply,require('../src/followup-copy.cjs').prompts.es.purchase);
+ const latest=()=>h.s.conversation(phone,true,[],200,{cursor:'',q:''}).inbound.find(x=>x.id===n.id);
+ assert.equal(latest().support_suggested_reply,n.support_suggested_reply);
  await tick(h,300000);assert.equal(h.sent.length,1);
  await h.send('Happy to help',phone,false,{outgoing:true});
- assert.equal(h.s.conversation(phone,true).inbound.find(x=>x.id===n.id).support_suggested_reply,undefined);
+ assert.equal(latest().support_suggested_reply,undefined);
+});
+
+
+test('the queued support path uses the matching locale, never the sales reply or a PDF',async t=>{
+ const reports={"en":"He is not online yet","zh":"技术人员一直不理我","es":"El técnico no está disponible","fr":"Le technicien n’est pas en ligne","pt":"O técnico não está disponível","ar":"الفني غير متاح","bn":"তিনি এখনও অনলাইনে নেই","ne":"प्राविधिक उपलब्ध हुनुहुन्न","ms":"Juruteknik tak angkat telefon","id":"Teknisi belum online","vi":"Kỹ thuật viên chưa trả lời tôi"};
+ const copy=require('../src/sales-templates.js').supportFollowupReplies;
+ for(const [lang,message] of Object.entries(reports)){
+  const h=harness(t,{enabled:false});
+  const n=await supportWait(h,message);
+  assert.equal(n.support_suggested_reply,copy[lang],lang);
+  await tick(h,240000);
+  assert.equal(h.sent.length,2,lang);
+  assert.equal(h.sent[1].body,copy[lang],lang);
+  assert.ok(!h.sent[1].asset);
+  assert.equal(h.s.conversation(phone).customer.intent,'Support');
+  assert.equal(h.calls.length,0);
+ }
 });

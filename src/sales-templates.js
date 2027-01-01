@@ -87,7 +87,7 @@ function migrateSalesConfig(config){
  return changed?{...config,rules,accounts}:config;
 }
 const supportFollowupReplies=Object.freeze({
- "en": "Sorry you’ve had to wait. Our technical team reviews WhatsApp messages during working hours. If you haven’t already, please leave the device model and a brief description of the issue in the support chat. No need to resend anything. Please don’t share passwords or verification codes.",
+ "en": "Sorry you’ve had to wait. Our technical team replies on WhatsApp during working hours. If you haven’t already, please leave the device model and a short description of the issue in the support chat. No need to resend details. Please don’t share passwords or verification codes.",
  "zh": "抱歉让您久等了。技术团队会在工作时间查看并回复 WhatsApp 留言。如果还没说明情况，请在技术支持的对话里留下设备型号和故障现象。已发过的内容无需重发，请勿发送密码或验证码。",
  "es": "Disculpe la espera. El equipo técnico atiende los mensajes de WhatsApp en horario laboral. Si aún no lo ha hecho, deje el modelo del equipo y una breve descripción del problema en el chat de soporte. No hace falta reenviar nada. No comparta contraseñas ni códigos de verificación.",
  "fr": "Veuillez nous excuser pour l’attente. L’équipe technique répond sur WhatsApp pendant les heures de travail. Si ce n’est pas déjà fait, indiquez le modèle et décrivez brièvement le problème dans la conversation avec le support. Inutile de renvoyer vos messages. Ne communiquez ni mot de passe ni code de vérification.",

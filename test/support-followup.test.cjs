@@ -71,12 +71,16 @@ test('every supported locale has distinct follow-up, clarification, quote, deale
  }
 });
 test('person-specific reports, availability questions and guards',()=>{
- for(const text of ['He is not answering me','He is not online yet','They didn’t answer me','He was not available','What are your support hours?','技术人员一直不理我','技术支持几点上班？','El técnico no me responde','الدعم الفني غير متصل','তিনি ফোন ধরছেন না']){
+ for(const text of ['He is not answering me','He is not online yet','They didn’t answer me','He was not available','What are your support hours?','技术人员一直不理我','技术支持几点上班？','技术员没回复','技术人员没有回复我','What time does technical support open?','El técnico no me responde','الدعم الفني غير متصل','তিনি ফোন ধরছেন না']){
   assert.ok(supportFollowup(text,paused),text);
   assert.equal(supportFollowup(text,{intent:'Purchase'}),null);
  }
- for(const text of ['Not online','My camera is not online yet','The device was not available','Support is online now','My camera is offline','He was not available but just called','He is offline. Please quote','技术不回我，想买设备','摄像头不在线','الكاميرا غير متصلة','Kamera tidak online','ক্যামেরা অনলাইনে নেই','El técnico ya me respondió','He was not available\nNever mind','STOP']){
+ for(const text of ['Not online','My camera is not online yet','The technician did not reply. Do not contact me.','The technician did not reply. 已解决','The device was not available','Support is online now','My camera is offline','He was not available but just called','He is offline. Please quote','技术不回我，想买设备','摄像头不在线','الكاميرا غير متصلة','Kamera tidak online','ক্যামেরা অনলাইনে নেই','El técnico ya me respondió','He was not available\nNever mind','STOP']){
   assert.equal(supportFollowup(text,paused),null,text);
+ }
+ for(const [message,lang] of [['No responde','es'],['Não responde','pt'],['Không phản hồi','vi'],['لا يرد','ar'],['Offline','bn'],['没反应','zh']]){
+  assert.equal(supportFollowup(message,paused),null,message);
+  assert.equal(followupDraft(null,message,{...paused,previousLanguage:lang})?.reply,prompts[lang].clarify);
  }
  const rule={intent:'Support',supportFollowupEnabled:false,locales:{zh:{supportFollowupReply:'本地自定义'}}};
  const matcher={quickFor:()=>rule};
