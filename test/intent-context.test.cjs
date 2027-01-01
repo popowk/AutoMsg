@@ -341,6 +341,8 @@ test('project details need a recent contractor thread and cannot behave as a hid
   assert.notEqual(route(msg,{state})?.reason?.kind,'project_scope',msg);
  }
  assert.notEqual(route(detail,{state,clock:clock+120000})?.reason?.kind,'project_scope');
+ const late=route('2',{state,clock:clock+120000});
+ assert.equal(late.plan.menu,true);assert.equal(late.plan.mediaId,'');assert.match(late.plan.reply,/1\./);
  assert.notEqual(turn(background,'Something else',detail).reason?.kind,'project_scope');
  assert.equal(turn(background,'I forgot my recorder password').intent,'Support');
  assert.equal(turn(background,'I want to become a dealer').intent,'Distributor');
@@ -369,8 +371,14 @@ test('technical replies and sales attachments stay aligned on a first turn and a
    assert.notEqual(d.reply,'Purchase');
   }
  }
- const d=turn('Buy 20 4G cameras, does it support PoE?');
- assert.equal(d.intent,'Purchase');assert.equal(d.mediaId,'catalog-pdf');
+ for(const input of ['Buy 20 4G cameras, does it support PoE?', 'We want to buy 12 IP cameras. Do they support ONVIF?', 'Have you got 16-channel AI boxes in stock?']){
+  for(const d of [turn(input),turn('Hi',input)]){
+   assert.equal(d.intent,'Purchase',input);assert.equal(d.mediaId,'catalog-pdf');
+  }
+ }
+ for(const text of ['Do not buy 12 IP cameras. Do they support ONVIF?', 'Can I get help with a camera I already bought?', 'Can this NVR support 16 channels?']){
+  assert.notEqual(turn(text).reason?.kind,'buying_request');
+ }
 });
 test('a fragment needs a matching recent topic, never just a customer category',()=>{
  const support=previous('Support'),sales=previous('Purchase'),agent=previous('Distributor'),location=previous('Local distributor inquiry');

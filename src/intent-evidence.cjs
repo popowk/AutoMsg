@@ -162,6 +162,9 @@ function commercialBrief(message){
  if(/\b(?:we|i|our (?:company|team)) (?:require|request|need|are looking for|seek) (?:the )?supply of (?:[\w-]+ ){0,4}(?:cctv equipment|surveillance (?:equipment|systems?)|cameras?|nvrs?)\b/u.test(t)&&
     /\b(?:project|tender)\b/u.test(t)&&/\b(?:quotation|quote|rfq)\b/u.test(t)&&
     /\b(?:unit prices?|equipment list|bill of quantities)\b/u.test(t))return 'project';
+ // A quantified order with a secondary capability question can contain
+ // both standard "buy" and "support" keywords. Keep the grammar narrow.
+ if(/^(?:(?:we|i) (?:want|need|would like) to |please )?(?:buy|purchase|order) [1-9]\d{0,4} (?:(?:ip|cctv|security|outdoor|4g|wi-?fi|solar|ptz|poe|wireless|[1-9]\d?mp) ){0,4}(?:cameras?|[dnx]vrs?|recorders?)[,.!? ]+(?:does (?:it|the (?:camera|recorder))|do (?:they|the cameras?)) support (?:poe|onvif|wi-?fi|4g|rtsp|h\.?26[45])[.?!]*$/u.test(t))return 'buying_request';
  // Wholesale/dealer prices describe the requested price sheet. An actual
  // application, program question or another business is handled separately.
  if(/\b(?:share|send|give|provide|request|do you have|need|want)\b/u.test(t)&&

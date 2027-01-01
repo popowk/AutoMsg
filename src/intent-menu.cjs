@@ -295,7 +295,7 @@ function confirmConflict(matcher,message,options,route,priorId,following=[]){
   for(const text of following){
    if(!text||isAcknowledgement(text)||isGreeting(text)||/^[+\d\s().-]{7,}$/u.test(norm(text)))continue;
    if(/^\d+$/u.test(norm(text))&&!(active&&state.menu))continue;
-   const next=candidate(routeIntent(matcher,text,{...options,first:false,advertisement:false}));
+   const next=candidate(routeIntent(matcher,text,{...options,first:false,advertisement:false,shortContext:''}));
    if(next&&first.intent!==next.intent)return ask(first,next);
   }
  }
@@ -481,9 +481,12 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  // A specification question is not an order. Preserve the configured
  // answer without silently switching to a purchase and attaching a PDF.
- if(special&&!special.custom&&!special.manualOnly&&(!current||current.receptionMode==='quick')&&special.kind==='special_followup'){
+ if(special&&!special.custom&&!special.manualOnly&&(!current||current.receptionMode==='quick')&&
+    (special.kind==='special_followup'||special.kind==='technical_parameters'&&buyingRequest(message)&&standardOnly(matcher.decide(message,clock)))){
   const sales=matcher.quickFor?.('purchase',message,clock)||matcher.quickFor?.('catalog',message,clock);
-  if(sales)return choose(sales,{kind:special.kind},prefillInput||message);
+  if(sales&&(special.kind==='special_followup'||!valid||state.menu?.some(e=>e.id===sales.id&&e.label===label(sales,state.lang)))){
+    return choose(sales,{kind:special.kind==='special_followup'?special.kind:'buying_request'},prefillInput||message);
+   }
  }
  if(special){const {intent,reply,kind,handoff=false}=special,rule={intent};return {rule,match:{intent,reply},plan:{reply,mediaId:'',state:handoff?null:valid?state:null,fields:[],done:handoff||!valid,handoff,sideReply:true},reason:{kind}};}
  if(valid&&state.localDealer){
@@ -559,14 +562,14 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const brief=commercialBrief(message);
   if(brief&&!faultReport(message)){
    const sale=matcher.quickFor?.('purchase',message,clock);
-   const competing=brief==='project'?'Support':'Distributor';
+   const competing=brief==='price_catalogue'?'Distributor':'Support';
    const hits=decision0.match?[decision0.match]:decision0.candidates;
    const standard=hits.every(hit=>{
     const r=matcher.find(hit.id);
     return r?.mode==='contains'&&r.receptionMode==='quick'&&(r.id===sale?.id||r.intent===competing||isCatalogueRule(r));
    });
    if(standard&&eligible(sale,clock)&&(!waiting||state.menu.some(e=>e.id===sale.id&&e.label===label(sale,state.lang)))&&
-      (brief==='project'||catalogueRequest(message)))return choose(sale,{kind:brief},prefillInput||message);
+      (brief!=='price_catalogue'||catalogueRequest(message)))return choose(sale,{kind:brief},prefillInput||message);
   }
  }
  if(!role&&(!decision0.match||capabilityOnly)&&!decision0.candidates.length&&!change&&(!valid||waiting)){
@@ -693,7 +696,8 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const n=/^\d{1,2}$/.test(input)?Number(input):null;
   // A question about a project has no numbered options. A bare quantity
   // cannot select a hidden sales option or authorize a catalogue.
-  if(n!==null&&state.scopeOnly&&!state.adChoice)return reviewHandoff('project_scope','project');
+  if(n!==null&&state.scopeOnly&&!state.adChoice)return state.contractorIntro&&state.scopeUntil>clock?
+   reviewHandoff('project_scope','project'):guide(matcher,clock,account,false,null,lang);
   const localizedEntries=n===null&&lang!==state.lang?state.menu.filter(x=>{const r=matcher.find(x.id);return eligible(r,clock)&&norm(label(r,lang))===input;}):[];
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input)||(localizedEntries.length===1?localizedEntries[0]:null);
   if(entry){
