@@ -722,3 +722,82 @@ test('unrelated ad openers do not trigger delayed text',async t=>{
  await h.send('I would like to be a distributor',phone,false,{referral:{type:'ad'}});
  await tick(h,290000);assert.equal(h.sent.length,1);
 });
+
+async function supportWait(h,report='He is not online yet'){
+ const initial=await h.send(fault,phone,false);
+ assert.equal(initial.intent,'Support');assert.equal(initial.state,'sent');
+ h.advance(60000);
+ const n=await h.send(report,phone,false);
+ assert.equal(n.state,'paused');assert.equal(h.sent.length,1);
+ return n;
+}
+test('support waits from handoff, preserves the pause and suppresses repeated reports across languages',async t=>{
+ const h=harness(t,{enabled:false});
+ const n=await supportWait(h);
+ assert.match(n.support_suggested_reply,/working hours/);
+ await tick(h,239999);assert.equal(h.sent.length,1);
+ await tick(h,1);assert.equal(h.sent.length,2);
+ assert.match(h.sent[1].body,/working hours/);assert.ok(!h.sent[1].asset);
+ const c=h.s.conversation(phone);
+ assert.ok(c.customer.paused);assert.equal(c.customer.intent,'Support');
+ const delivered=c.inbound.find(x=>x.id===n.id);
+ assert.equal(delivered.state,'sent');assert.equal(JSON.parse(delivered.decision_trace).kind,'support_no_reply');
+ h.advance(2000);assert.equal((await h.send('技术人员一直不理我',phone,false)).state,'cooldown');
+ await tick(h,300000);assert.equal(h.sent.length,2);assert.equal(h.calls.length,0);
+});
+for(const reason of ['manual','staff','newer','stop','pause','disabled','disconnect','late','rule']){
+ test('support follow-up is withheld after '+reason,async t=>{
+  const serviceRules=structuredClone(rules),h=harness(t,{enabled:false,serviceRules});
+  await supportWait(h);h.advance(238000);
+  if(reason==='manual')h.s.classifyCustomer(phone,'Support',true);
+  if(reason==='pause')h.s.pause(phone,true);
+  if(reason==='staff')await h.send('Checking this now',phone,false,{outgoing:true});
+  if(reason==='newer')await h.send('It works now',phone,false);
+  if(reason==='stop')await h.send('STOP',phone,false);
+  if(reason==='disabled')h.account.enabled=false;
+  if(reason==='disconnect')h.account.nativeReady=()=>false;
+  if(reason==='rule')serviceRules[3].supportFollowupEnabled=false;
+  await tick(h,reason==='late'?65000:2000);await tick(h,60000);
+  assert.equal(h.sent.length,1);
+ });
+}
+test('an ambiguous offline message or an explicit operator pause yields only a draft',async t=>{
+ const h=harness(t,{enabled:false});
+ const n=await supportWait(h,'Not online');
+ assert.match(n.support_suggested_reply,/device is offline/);
+ const page=(q='')=>h.s.conversation(phone,true,[],200,{cursor:'',q}).inbound.find(x=>x.id===n.id);
+ assert.equal(page().support_suggested_reply,n.support_suggested_reply);
+ assert.equal(page('online').support_suggested_reply,undefined);
+ await tick(h,300000);assert.equal(h.sent.length,1);
+ h.s.pause(phone,true);h.advance(5000);
+ const y=await h.send('He was not available',phone,false);
+ assert.equal(y.state,'paused');assert.match(y.support_suggested_reply,/working hours/);await tick(h,300000);
+ assert.equal(h.sent.length,1);
+});
+test('sales follow-ups are editable only and the suggestion goes away when staff reply',async t=>{
+ const h=harness(t,{enabled:false});await h.send('I want to buy cameras',phone,false);
+ h.advance(10000);const n=await h.send('¿Cuánto cuesta?',phone,false);
+ assert.equal(n.state,'paused');assert.equal(n.support_suggested_reply,require('../src/followup-copy.cjs').prompts.es.purchase);
+ const latest=()=>h.s.conversation(phone,true,[],200,{cursor:'',q:''}).inbound.find(x=>x.id===n.id);
+ assert.equal(latest().support_suggested_reply,n.support_suggested_reply);
+ await tick(h,300000);assert.equal(h.sent.length,1);
+ await h.send('Happy to help',phone,false,{outgoing:true});
+ assert.equal(latest().support_suggested_reply,undefined);
+});
+
+
+test('the queued support path uses the matching locale, never the sales reply or a PDF',async t=>{
+ const reports={"en":"He is not online yet","zh":"技术人员一直不理我","es":"El técnico no está disponible","fr":"Le technicien n’est pas en ligne","pt":"O técnico não está disponível","ar":"الفني غير متاح","bn":"তিনি এখনও অনলাইনে নেই","ne":"प्राविधिक उपलब्ध हुनुहुन्न","ms":"Juruteknik tak angkat telefon","id":"Teknisi belum online","vi":"Kỹ thuật viên chưa trả lời tôi"};
+ const copy=require('../src/sales-templates.js').supportFollowupReplies;
+ for(const [lang,message] of Object.entries(reports)){
+  const h=harness(t,{enabled:false});
+  const n=await supportWait(h,message);
+  assert.equal(n.support_suggested_reply,copy[lang],lang);
+  await tick(h,240000);
+  assert.equal(h.sent.length,2,lang);
+  assert.equal(h.sent[1].body,copy[lang],lang);
+  assert.ok(!h.sent[1].asset);
+  assert.equal(h.s.conversation(phone).customer.intent,'Support');
+  assert.equal(h.calls.length,0);
+ }
+});
