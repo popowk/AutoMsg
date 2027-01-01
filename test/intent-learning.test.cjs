@@ -413,9 +413,19 @@ test('priority review is bounded before filtering, retains the full queue and pa
  assert.equal(h.learning.list({view:'all',keyword:'First question'}).items[0].id,msg.id);
 });
 
+test('a holiday exchange leaves the first real enquiry available and never calls the semantic provider',async t=>{
+ const {s,send,calls,sent,advance}=harness(t);
+ const greeting=await send('Happy New Year 2027!',phone,false);
+ assert.equal(greeting.intent,'节日问候');assert.equal(s.contactRow(phone).intent,'');
+ assert.equal(calls.length,0);assert.equal(sent.length,1);assert.equal(useful(greeting.body),false);
+ advance(65000);
+ const hello=await send('Hi',phone,false);
+ assert.equal(JSON.parse(hello.decision_trace).kind,'directory');
+ assert.equal((await send('4',phone,false)).intent,'Support');
+});
 test('observed agreement uses the original receipt and approved labels, not live categories or a new replay',async t=>{
  const {s,send,advance,record,learning,calls,sent}=harness(t,{enabled:false});
- const imported=await send('Old technical details');
+ const imported=await send('Old technical details','111222333');
  const doc=await send('Please share your product catalogue',other,false);
  await send('Hi',phone,false);advance(2000);
  const menu=await send('4',phone,false);

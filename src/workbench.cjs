@@ -75,13 +75,14 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher})
   return {inbound:page.filter(x=>x.source===0).map(x=>x.row),outgoing:page.filter(x=>x.source===1).map(x=>x.row),moreHistory,nextCursor:moreHistory&&last?Buffer.from(JSON.stringify([last.time,last.source,last.row.seq])).toString('base64url'):''};
  }
  function readConversation(phone,compact,limit,timeline=null){
-  const customer=statement(db,"SELECT c.*,"+manualColumns+",COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
+  const customer=statement(db,"SELECT c.*,COALESCE(p.tags,'[]') AS tags,COALESCE(p.note,'') AS note,COALESCE(p.stage,'new') AS stage,COALESCE(p.owner,'') AS owner,COALESCE(l.level,'normal') AS level,COALESCE(l.fields,'[]') AS fields,COALESCE(l.completed,0) AS completed,"+manualColumns+" FROM contacts c LEFT JOIN profiles p ON p.phone=c.phone LEFT JOIN leads l ON l.phone=c.phone WHERE c.phone=?").get(phone);
   if(!customer)return null;
   const page=timeline?timelineRows(phone,compact,limit,timeline):null;
   const outgoing=page?page.outgoing:statement(db,outgoingSql.replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
   const inbound=page?page.inbound:statement(db,(compact?compactConversationSql():'SELECT rowid AS seq,*,'+receiptSql('messages')+' FROM messages WHERE phone=? ORDER BY received DESC,rowid DESC LIMIT 200').replace('LIMIT 200','LIMIT ?')).all(phone,limit+1);
   const moreHistory=page?page.moreHistory:outgoing.length>limit||inbound.length>limit;
-  return {customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.speechRecognition&&typeof a.speechRecognition==='object'?{speechRecognition:{language:String(a.speechRecognition.language||'').slice(0,12),confidence:typeof a.speechRecognition.confidence==='number'?Math.max(0,Math.min(1,a.speechRecognition.confidence)):null}}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit,...(page?{nextCursor:page.nextCursor}:{})};
+  const hint=matcher&&customer.pending_manual?followupHint(db,matcher,customer,now()):'';
+  return {...(hint?{followupHint:hint}:{}),customer:attribution(customer),inbound:inbound.slice(0,limit).map(row=>{if(compact&&row.attachment){try{const a=JSON.parse(row.attachment);row.attachment=JSON.stringify({name:typeof a?.name==='string'?a.name.slice(0,120):'attachment',caption:typeof a?.caption==='string'?a.caption.slice(0,4096):'',...(a?.speech==='recognized'?{speech:'recognized'}:{}),...(a?.speechRecognition&&typeof a.speechRecognition==='object'?{speechRecognition:{language:String(a.speechRecognition.language||'').slice(0,12),confidence:typeof a.speechRecognition.confidence==='number'?Math.max(0,Math.min(1,a.speechRecognition.confidence)):null}}:{}),...(a?.vision&&typeof a.vision==='object'?{vision:{category:a.vision.category??undefined,status:a.vision.status??undefined,model:String(a.vision.model||'').slice(0,120),description:String(a.vision.description||'').slice(0,400)}}:{}),...(callAsset(a)?{kind:a.kind}:['image','audio','video','document','sticker'].includes(a?.kind)?{kind:a.kind}:/^audio\//i.test(a?.mime||'')?{kind:'audio'}:{})});}catch{row.attachment='';}}return attribution({...row,phone_number:customer.phone_number});}),outgoing:outgoing.slice(0,limit),moreHistory,historyLimit:limit,...(page?{nextCursor:page.nextCursor}:{})};
  }
  // Cache one compact conversation per account connection, not full attachment envelopes.
  // Pending reply lookups stay separate and are scoped to the requested customer.
@@ -97,10 +98,6 @@ function createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher})
   if(!data)return null;
   data.manualWindowRequired=false;
   const {customer,inbound,outgoing}=data;
-  if(matcher&&customer.pending_manual){
-   const hint=followupHint(db,matcher,customer,now());
-   if(hint)data.followupHint=hint;
-  }
   // Drafts are generated at read time: older paused messages can use the
   // current wording without rewriting history or sending anything.
   if(customer.paused&&!customer.opted_out&&customer.intent==='Support')for(const row of inbound){

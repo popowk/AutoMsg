@@ -713,7 +713,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
-        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
+        // A courtesy exchange does not consume the customer's first business turn.
+        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND COALESCE(CASE WHEN intent='节日问候' AND json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END,'')<>'holiday_greeting' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const oldLang=c.language||(state&&state.account===s?.phone&&clock<state.expires?state.lang:'');
         let lang=language(m.body,oldLang);
         let prefillInput;
