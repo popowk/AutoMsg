@@ -325,6 +325,53 @@ const previous=(intent,body='',age=15000,more={})=>({intent,body,received:clock-
 const asked=(body,state='sent',age=1000)=>({body,state,created:clock-age});
 const follow=(body,prior=[],staff)=>continuation(body,{prior,staff,received:clock})?.intent;
 
+test('project details need a recent contractor thread and cannot behave as a hidden sales menu',()=>{
+ const background='We work on installation projects.',detail='Public tenders, hospitals and hotel projects.';
+ const a=route(background),state=a.plan.state;
+ assert.match(a.plan.reply,/type of project/i);assert.doesNotMatch(a.plan.reply,/1\.\s|catalog/i);
+ for(const msg of [detail,'School projects','Airports and offices','政府、酒店和学校项目']){
+  const b=route(msg,{state,clock:clock+16000});
+  assert.equal(b.rule.intent,'Commercial inquiry',msg);assert.equal(b.plan.handoff,true);
+  assert.equal(b.plan.mediaId,'');assert.equal(b.plan.reply,'');
+ }
+ for(const msg of ['1','2','4']){
+  const b=route(msg,{state});assert.equal(b.rule.intent,'Commercial inquiry');assert.equal(b.plan.mediaId,'');
+ }
+ for(const msg of ['Hotels','Tenders cancelled','We are hiring','Looking for hotel jobs','My order has not arrived']){
+  assert.notEqual(route(msg,{state})?.reason?.kind,'project_scope',msg);
+ }
+ assert.notEqual(route(detail,{state,clock:clock+120000})?.reason?.kind,'project_scope');
+ assert.notEqual(turn(background,'Something else',detail).reason?.kind,'project_scope');
+ assert.equal(turn(background,'I forgot my recorder password').intent,'Support');
+ assert.equal(turn(background,'I want to become a dealer').intent,'Distributor');
+ assert.equal(turn(background,'I need to buy 60 cameras').intent,'Purchase');
+});
+test('project continuity considers only adjacent factual customer messages or a confirmed staff question',()=>{
+ const a=previous('Commercial inquiry','We work on projects',20000,{kind:'contractor_project',state:'completed'});
+ const details='Tenders, hospitals and public projects.';
+ assert.equal(follow(details,[a]),'Commercial inquiry');
+ assert.equal(follow(details,[a],asked('What types of projects do you handle?')),'Commercial inquiry');
+ assert.equal(follow(details,[a],asked('What types of projects do you handle?','uncertain')),undefined);
+ assert.equal(follow(details,[a],asked('How many units?')),undefined);
+ const p=previous('','We work on projects.',18000,{state:'unmatched'});
+ const q=previous('','We have worked in video surveillance for 8 years.',25000,{state:'unmatched'});
+ assert.equal(follow(details,[p,q]),'Commercial inquiry');
+ for(const prior of [[p],[q],[{...p,media:true},q],[{...a,received:clock-120000}],[{...q,body:'hotel reservation'},a],[previous('Commercial inquiry')],[p,{...q,body:'We stopped working with CCTV 8 years ago'}]]){
+  assert.equal(follow(details,prior),undefined);
+ }
+ assert.equal(follow('Hotels, please quote a DVR',[a]),undefined);
+ assert.equal(follow('After a reboot',[a]),undefined);
+});
+test('technical replies and sales attachments stay aligned on a first turn and after a menu',()=>{
+ for(const input of ['What is the night vision range?','这款摄像头支持ONVIF吗？','¿Cuál es la resolución?','রেজোলিউশন কত?']){
+  for(const d of [turn(input),turn('Hi',input),runConversation(matcher,['Hello',input],{clock,advertisement:true}).at(-1)]){
+   assert.equal(d.intent,'Technical parameter inquiry',input);assert.equal(d.mediaId,'');assert.equal(d.state,'handoff');
+   assert.notEqual(d.reply,'Purchase');
+  }
+ }
+ const d=turn('Buy 20 4G cameras, does it support PoE?');
+ assert.equal(d.intent,'Purchase');assert.equal(d.mediaId,'catalog-pdf');
+});
 test('a fragment needs a matching recent topic, never just a customer category',()=>{
  const support=previous('Support'),sales=previous('Purchase'),agent=previous('Distributor'),location=previous('Local distributor inquiry');
  for(const s of ['Not online','Still offline','Pless help','sin conexión','还是离线','offline দেখাচ্ছে']){

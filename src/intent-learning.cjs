@@ -6,7 +6,7 @@ const {redact,vector,cosine,prepareExamples,assess,MIN_SCORE,MIN_MARGIN,LEARNED_
 const {routeIntent,isGreeting,isAcknowledgement,isQuietAcknowledgement,isPeerAwayReply,language,semanticMode}=require('./intent-menu.cjs');
 const {runConversation}=require('./reception-tools.cjs');
 const {verifyAdMenu}=require('./ad-verification.cjs');
-const {pausedDecision}=require('./handoff-intent.cjs');
+const {pausedDecision,shortContext}=require('./handoff-intent.cjs');
 const {mentionsEquipment}=require('./intent-evidence.cjs');
 const labels=Object.freeze({purchase:'Purchase',distributor:'Distributor',oem:'OEM/ODM',support:'Support',catalog:'Catalog',technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'});
 const labelOf=name=>Object.keys(labels).find(k=>labels[k]===name)||(name==='Technical support'?'support':'');
@@ -283,11 +283,13 @@ function createLearning(db,{now,matcher,getConfig,fetchImpl,cloudGuard,writable,
     if(localOnly)return {...common,actual,attachment:false,state:'paused'};
     return score(common,actual,actual,0);
    }
-   const options={clock,advertisement,preferSemantic:config?.priority==='ai'};
+   const link=!advertisement&&!sourceRow.media?shortContext(db,{...sourceRow,body:item.text},
+    sourceRow.automation_resumed_at<sourceRow.received?sourceRow.automation_resumed_at:0):'';
+   const options={clock,advertisement,preferSemantic:config?.priority==='ai',shortContext:link};
    const opening=context==='menu'?menuOpener(item,ruleSet,options):'';
    const messages=menu?[opening||'Hello',item.text]:[item.text];
    const local=runConversation(ruleSet,messages,options).at(-1);
-   const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!opening};
+   const common={text:item.text,lang:item.lang,mode:context,target:item.label,usedContext:!!opening||!!(link&&local.reason?.kind===link)};
    if(localOnly)return {...common,actual:labelOf(local.reason?.recognizedIntent||local.intent),attachment:!!local.mediaId,state:local.state};
    const mode=semanticMode(ruleSet,item.text,clock,local.reason,options.preferSemantic);
    const peers=library.filter(s=>s.phone!==item.phone&&plain(s.text)!==plain(item.text));

@@ -5,7 +5,7 @@ const {localized,localDigits}=require('./localization.cjs');
 const {specialRequest,requestsEmail,dealerReply,pendingReply}=require('./special-requests.cjs');
 const {templateLocaleCopy,quickSalesReply}=require('./sales-templates.js');
 const {dealerDisclaimer,dealerApplicationQuestion,distributorTypo,explicitRequestRole,mixedSalesSupport,catalogueRequest,isCatalogueRule}=require('./rules.cjs');
-const {isHelloVariant,productInterest,briefRole,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
+const {contractorProfile,projectScope,isHelloVariant,productInterest,briefRole,businessContext,echoedQuote,onlyCatalogue,asksForPerson,mentionsEquipment,faultReport,buyingRequest,commercialBrief,directSampleOrder,manufacturingPartner}=require('./intent-evidence.cjs');
 const {receptionText,specialField}=require('./reception-presentation.cjs');
 const norm=s=>localDigits(String(s??'').normalize('NFKC')).trim().toLowerCase();
 const label=(r,lang)=>String(localized(r,lang,'label')||r.intent||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,100);
@@ -313,21 +313,18 @@ function contractorReply(matcher,message,options,decision,purchase){
  if(decision.candidates.length||decision.match&&decision.match.id!==purchase.id)return null;
  const text=norm(message).replace(/\s+/gu,' ');
  if(text.length>600||/[?？]|\b(?:not|no|never|cannot|can't|stopped|failed|broken|problems?|issues?|offline|repair|password|support|need|want|looking|buy|order|purchase|quote|pricing|price|catalog(?:ue)?|dealer|distributor|oem|odm|apply|jobs?|vacanc(?:y|ies))\b/iu.test(text))return null;
- const intro=/\b(?:we|i|our company|our team)\b/u.test(text)&&
-  /\b(?:cctv|video surveillance|security (?:cameras?|systems?)|surveillance systems?)\b/u.test(text)&&
-  (/\b(?:work(?:ing|ed)?|install(?:ing|ed)?|experience|been in)\b/u.test(text)&&/\b(?:\d{1,2}\+?|one|two|three|five|ten|fifteen|twenty)\s*(?:years?|yrs?)\b/u.test(text)||
-   /\b(?:system[s]? integrators?|installers?|contractors?)\b/u.test(text));
+ const intro=contractorProfile(text);
  const projects=/\b(?:projects?|tenders?|bids?)\b/u.test(text);
  const bidding=projects&&/\b(?:cctv|video surveillance|security cameras?|surveillance systems?)\b/u.test(text)&&
   /\b(?:we|i|our (?:team|company)) (?:are |am |is |have |currently ){0,3}(?:bidding (?:on|for)|preparing (?:an? |our |the )?(?:bid|tender)|working on|won|undertaking|handling|install(?:ing)?|implement(?:ing)?)\b/u.test(text);
  const contract=contractUse.test(text)&&!decision.match&&matcher.quickFor?.('purchase',message,clock)?.id===purchase.id;
- if(!intro&&!bidding&&!contract&&!state?.contractorIntro)return null;
+ if(!intro&&!bidding&&!contract&&!(state?.contractorIntro&&state.scopeUntil>clock))return null;
  if(!intro&&!projects)return null;
  const intent='Commercial inquiry',rule={intent};
  if(contract&&!state){
   const menu=guide(matcher,clock,account,false,null,lang,'What do you need for the project?');
   if(!menu||!menu.plan.state.menu.some(item=>item.id===purchase.id))return null;
-  menu.plan.state.contractorIntro=true;
+  menu.plan.state.contractorIntro=true;menu.plan.state.scopeUntil=clock+120000;
   return {...menu,reason:{kind:'directory',recognizedIntent:intent}};
  }
  if(projects){
@@ -337,12 +334,12 @@ function contractorReply(matcher,message,options,decision,purchase){
  const next=state||guide(matcher,clock,account,false,null,lang)?.plan.state;
  if(!next)return null;
  const reply=state?.contractorIntro?'':'Thanks for sharing your background. Are you sourcing equipment for a current project or exploring a longer-term partnership? For a project, could you share the equipment list or specifications?';
- return {rule,match:{intent,reply},reason:{kind:'contractor_intro',recognizedIntent:intent},plan:{reply,state:{...next,contractorIntro:true},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
+ return {rule,match:{intent,reply},reason:{kind:'contractor_intro',recognizedIntent:intent},plan:{reply,state:{...next,contractorIntro:true,scopeOnly:!state||!!state.scopeOnly,scopeUntil:clock+120000},menu:true,mediaId:'',fields:[],done:false,handoff:false}};
 }
 function assistanceLabel(role){
  return ({technical:'Technical parameter inquiry',dealer:'Local distributor inquiry',project:'Commercial inquiry',human:'Human assistance'})[role]||'Human assistance';
 }
-function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false,menuReviewed=false}={}){
+function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),account,previousLanguage,adPrefillLanguage,prefillInput,knownCustomer,advertisement=false,phoneCountry='',phoneCountryCode='',semanticIntent='',preferSemantic=false,adReviewed=false,menuReviewed=false,shortContext=''}={}){
  const valid=state&&state.account===account&&clock<state.expires;
  const current=valid&&!state.menu?matcher.find(state.ruleId):null;
  const requested=requestedLanguage(message),lang=requested||adPrefillLanguage||language(message,previousLanguage||(valid?state.lang:'')),change=valid?switchRequest(message):null;
@@ -450,9 +447,12 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
      if(buyer&&next?.menu?.some(item=>item.id===buyer.id)&&(echo||!check.match&&!check.candidates.length)&&
          !(topic==='project_background'&&valid&&state.contractorIntro&&!state.adChoice)){
       if(echo&&opening)return opening;
-      const intent=echo?'广告销售接待':'Commercial inquiry',reply=opening?.plan.reply||'';
+      const question=lang==='zh'?'请问项目涉及哪些场景？如有设备清单、数量或技术要求，也可以一并发给我们。':
+       lang==='en'?'What type of project are you working on? If you have an equipment list, quantities or specifications, please share them with us.':'';
+      const intent=echo?'广告销售接待':'Commercial inquiry';
+      const reply=echo||adContext||!question?opening?.plan.reply||'':next.contractorIntro?'':question;
       const reason=echo?{kind:'ad_prefill'}:{kind:'contractor_intro',recognizedIntent:intent};
-      return {rule:{intent},match:{intent,reply},reason,plan:{reply,mediaId:'',state:echo?next:{...next,contractorIntro:true},fields:[],menu:true,done:false,handoff:false}};
+      return {rule:{intent},match:{intent,reply},reason,plan:{reply,mediaId:'',state:echo?next:{...next,contractorIntro:true,scopeOnly:!!next.scopeOnly||!!(opening&&question&&!adContext),scopeUntil:clock+120000},fields:[],menu:true,done:false,handoff:false}};
      }
     }else if(topic==='integration'){
      const maker=matcher.quickFor?.('oem',message,clock);
@@ -479,7 +479,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   // location only if unknown, without keeping an automated collection flow.
   return dealerPlan(localCopy(matcher,replyLang,special.place||country?2:0),null,fields,true);
  }
- if(special&&!special.custom&&!special.manualOnly&&(!current||current.receptionMode==='quick')&&['technical_parameters','special_followup'].includes(special.kind)){
+ // A specification question is not an order. Preserve the configured
+ // answer without silently switching to a purchase and attaching a PDF.
+ if(special&&!special.custom&&!special.manualOnly&&(!current||current.receptionMode==='quick')&&special.kind==='special_followup'){
   const sales=matcher.quickFor?.('purchase',message,clock)||matcher.quickFor?.('catalog',message,clock);
   if(sales)return choose(sales,{kind:special.kind},prefillInput||message);
  }
@@ -570,9 +572,19 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  if(!role&&(!decision0.match||capabilityOnly)&&!decision0.candidates.length&&!change&&(!valid||waiting)){
   const available=rule=>eligible(rule,clock)&&(!waiting||state.menu.some(item=>item.id===rule.id&&item.label===label(rule,state.lang)));
   const equipment=waiting&&state.equipmentUntil>clock;
-  if(faultReport(message,equipment)){
+  if(!adContext&&!decision0.match&&projectScope(message)&&
+     (shortContext==='project_scope'||waiting&&state.contractorIntro&&state.scopeUntil>clock)){
+   const buyer=matcher.quickFor?.('purchase',message,clock);
+   if(buyer?.handoff&&available(buyer)){
+    const intent='Commercial inquiry',rule={intent};
+    // If the project question was already sent, hand over silently.
+    const reply=waiting&&state.contractorIntro?'':pendingReply(lang);
+    return {rule,match:{intent,reply},reason:{kind:'project_scope'},plan:{reply,state:null,mediaId:'',fields:[],done:true,handoff:true}};
+   }
+  }
+  if(shortContext==='device_status'||faultReport(message,equipment)){
    const support=matcher.quickFor?.('support',message,clock);
-   if(available(support))return choose(support,{kind:'device_fault'},message);
+   if(available(support))return choose(support,{kind:shortContext==='device_status'?'device_status':'device_fault'},message);
    if(adContext&&support)return reviewHandoff('ad_fault');
   }else if(!decision0.match&&asksForPerson(message)&&matcher.menu(clock).some(r=>r.handoff)){
    return reviewHandoff('human_request');
@@ -679,6 +691,9 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
  }
  if(waiting){
   const n=/^\d{1,2}$/.test(input)?Number(input):null;
+  // A question about a project has no numbered options. A bare quantity
+  // cannot select a hidden sales option or authorize a catalogue.
+  if(n!==null&&state.scopeOnly&&!state.adChoice)return reviewHandoff('project_scope','project');
   const localizedEntries=n===null&&lang!==state.lang?state.menu.filter(x=>{const r=matcher.find(x.id);return eligible(r,clock)&&norm(label(r,lang))===input;}):[];
   const entry=n!==null?state.menu[n-1]:state.menu.find(x=>norm(x.label)===input)||(localizedEntries.length===1?localizedEntries[0]:null);
   if(entry){
@@ -715,6 +730,7 @@ function routeIntent(matcher,message,{state=null,first=false,clock=Date.now(),ac
   const rule={intent:'业务目录'};
   const draft=splitProductQuantity(message)?String(message).normalize('NFKC').trim():'';
   const next={...state};if(draft)next.purchaseDraft=draft;else delete next.purchaseDraft;
+  delete next.contractorIntro;delete next.scopeUntil;
   if(mentionsEquipment(message))next.equipmentUntil=clock+10*60000;
   else delete next.equipmentUntil;
   return {rule,match:{intent:rule.intent,reply:''},plan:{reply:'',mediaId:'',state:next,fields:[],done:false,handoff:false,menu:true},reason:{kind:'menu_wait'}};
