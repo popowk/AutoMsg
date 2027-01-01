@@ -56,7 +56,7 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
   const saveLead=statement(db,'INSERT INTO leads(phone,level,fields,completed) VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET level=excluded.level,fields=excluded.fields,completed=excluded.completed');
   const media=createMedia(db,now);
   if(!statement(db,'PRAGMA table_info(contacts)').all().some(c=>c.name==='intent_manual'))db.exec("ALTER TABLE contacts ADD COLUMN intent_manual INTEGER NOT NULL DEFAULT 0");
-  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache});
+  const workbench=createWorkbench(db,{getSettings,fetchImpl,now,media,chatCache,matcher});
   const putReceipt=statement(db,"INSERT INTO outbound_receipts(phone,remote_id,level) VALUES(?,?,?) ON CONFLICT(phone,remote_id) DO UPDATE SET level=excluded.level WHERE excluded.level>outbound_receipts.level");
   function recordReceipt(phone,id,level){
     if(closed||!(digits(phone)||lid(phone))||typeof id!=='string'||!id||id.length>256||![1,2].includes(level))return false;
@@ -713,7 +713,8 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         }
         if(!m.body&&!image&&!audio&&!video&&!state?.postAttachment){set('unsupported');return;}
         if(!m.received||m.received>now()+60000||now()-m.received>=86400000){set('expired');return;}
-        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
+        // A courtesy exchange does not consume the customer's first business turn.
+        const first=!statement(db,"SELECT 1 FROM messages WHERE phone=? AND state NOT IN ('grouped','peer_away_reply') AND COALESCE(CASE WHEN intent='节日问候' AND json_valid(decision_trace) THEN json_extract(decision_trace,'$.kind') END,'')<>'holiday_greeting' AND "+notCall+" AND (received<? OR (received=? AND rowid<?)) LIMIT 1").get(m.phone,m.received,m.received,m.seq);
         const oldLang=c.language||(state&&state.account===s?.phone&&clock<state.expires?state.lang:'');
         let lang=language(m.body,oldLang);
         let prefillInput;
@@ -820,7 +821,10 @@ function createReception({file,getSettings,getRules,getPresentation=()=>null,get
         const reason=route?.reason||(followup?{kind:'support_no_reply'}:null)||(!route?{kind:'unmatched'}:image?{kind:'image'}:audio||video?{kind:'media'}:null);
         if(reason){
           const trace={kind:reason.kind,intent:String(followup?'Support':match?.intent||'').slice(0,120),...(rule?.id?{ruleId:rule.id}:{}),language:lang,...(adPrefillLanguage?{languageEvidence:'ad_prefill_crosscheck'}:{}),...(reason.quick?{quick:true}:{})};
-          if(activeMenu&&!state.confirmIntent&&!state.postAttachment)trace.menuMode=state.adChoice?'ad':'menu';
+          if(activeMenu&&!state.confirmIntent&&!state.postAttachment){
+            trace.menuMode=state.adChoice?'ad':'menu';
+            if(reason.kind==='selection'||state.menu.some(x=>x.label&&x.label.trim().toLowerCase()===m.body.trim().toLowerCase())||/^[1-9]\d?$/.test(m.body.trim())&&Number(m.body)<=state.menu.length)trace.menuChoice=true;
+          }
           if(reason.recognizedIntent)trace.recognizedIntent=reason.recognizedIntent;
           if(reason.kind==='handoff_context')trace.context=reason.context;
           if(cloud?.diagnostic)trace.diagnostic={...cloud.diagnostic,route:reason.kind};

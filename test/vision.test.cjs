@@ -57,6 +57,26 @@ test('default image reception does not download or call a model and captions use
   assert.equal(s.conversation('987654321').customer.intent,'Price');
  }finally{s.close();}
 });
+test('only unambiguous greeting cards without caption or active request receive a fixed courtesy reply',async t=>{
+ const calls=[],opts={clock,account},matcher=compileRules(rules);
+ await assert.rejects(classifyImage(config,{data:png},async()=>answer('greeting','Happy New Year','Camera 123')),/结果无效/);
+ assert.equal(routeImage(matcher,'price',opts,'greeting').rule.intent,'Price');
+ assert.notEqual(routeImage(matcher,'other words',opts,'greeting').reason?.kind,'holiday_greeting');
+ const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push(text);return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>({data:png})};
+ const s=createReception({file:':memory:',now:()=>clock,getSettings:()=>settings,getVision:()=>config,getRules:()=>rules,fetchImpl:async()=>answer('greeting','Untrusted card content','')});
+ t.after(()=>s.close());
+ const from='123456789',card={id:'card',from,text:'',name:'Customer',timestamp:clock,attachment:{provider:'native',kind:'image',mime:'image/png',name:'photo.png'}};
+ const enqueue=async m=>{s.enqueue([m]);for(let i=0;i<100&&!s.idle();i++)await new Promise(r=>setImmediate(r));assert.ok(s.idle());};
+ await enqueue(card);
+ const v=s.conversation(from,true);
+ assert.equal(v.customer.intent,'');assert.equal(v.customer.paused,0);assert.equal(v.inbound[0].body,'');
+ assert.match(calls[0],/Thank you for your wishes/);assert.doesNotMatch(calls[0],/Untrusted|1\.|Purchase/);
+ await enqueue({...card,id:'second'});assert.equal(calls.length,1);
+ await enqueue({...card,id:'quote',text:'price',attachment:null});assert.equal(calls[1],rules[0].reply);
+ s.pause(from,true);
+ await enqueue({...card,id:'paused',text:'Happy new year!',attachment:null});
+ assert.equal(calls.length,2);assert.equal(s.contactRow(from).intent,'Price');
+});
 test('optional vision does not fabricate customer text or directly start an intent, and failures fall back',async()=>{
  let downloads=0,modelCalls=0;const calls=[];
  const settings={kind:'native',phone:account,enabled:true,nativeReady:()=>true,nativeSend:async(to,text)=>{calls.push({to,text});return {ok:true,id:'out'+calls.length};},nativeDownload:async()=>{downloads++;return {data:png};}};

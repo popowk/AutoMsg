@@ -413,6 +413,54 @@ test('priority review is bounded before filtering, retains the full queue and pa
  assert.equal(h.learning.list({view:'all',keyword:'First question'}).items[0].id,msg.id);
 });
 
+test('a holiday exchange leaves the first real enquiry available and never calls the semantic provider',async t=>{
+ const {s,send,calls,sent,advance}=harness(t);
+ const greeting=await send('Happy New Year 2027!',phone,false);
+ assert.equal(greeting.intent,'节日问候');assert.equal(s.contactRow(phone).intent,'');
+ assert.equal(calls.length,0);assert.equal(sent.length,1);assert.equal(useful(greeting.body),false);
+ advance(65000);
+ const hello=await send('Hi',phone,false);
+ assert.equal(JSON.parse(hello.decision_trace).kind,'directory');
+ assert.equal((await send('4',phone,false)).intent,'Support');
+});
+test('observed agreement uses the original receipt and approved labels, not live categories or a new replay',async t=>{
+ const {s,send,advance,record,learning,calls,sent}=harness(t,{enabled:false});
+ const imported=await send('Old technical details','111222333');
+ const doc=await send('Please share your product catalogue',other,false);
+ await send('Hi',phone,false);advance(2000);
+ const menu=await send('4',phone,false);
+ assert.equal(menu.intent,'Support');advance(10000);
+ const missed=await send('Another detail here',phone,false);
+ assert.equal(missed.state,'paused');assert.equal(missed.intent,'');
+ s.classifyCustomer(other,'Distributor',true);
+ await learning.save([record(doc,{status:'labeled',label:'catalog'}),record(menu,{status:'labeled'}),record(missed,{status:'labeled'}),record(imported,{status:'labeled'})]);
+ const before=[sent.length,calls.length],r=learning.replay().observed;
+ assert.deepEqual(r.all,{total:3,matched:2,unresolved:1});
+ assert.deepEqual(r.menu,{total:1,matched:1,unresolved:0});
+ assert.deepEqual(r.natural,{total:2,matched:1,unresolved:1});
+ assert.deepEqual(r.paused,{total:1,matched:0,unresolved:1});
+ assert.equal(r.recent.total,3);advance(8*86400000);
+ assert.equal(learning.replay().observed.recent.total,0);
+ assert.deepEqual([sent.length,calls.length],before);
+});
+test('a local translation cue can be recovered from an old decision and clears after a confirmed reply',async t=>{
+ const {DatabaseSync}=require('node:sqlite');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'legacy-cue-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'test.sqlite'),{s,send,advance,calls,sent}=harness(t,{file}),db=new DatabaseSync(file);
+ t.after(()=>db.close());
+ await send('Distributer Kenya?',phone,false);advance(4000);
+ const a=await send('Pls sent to English translation',phone,false);
+ assert.equal(a.state,'paused');
+ db.prepare("UPDATE messages SET intent='',decision_trace=? WHERE id=?").run('{"kind":"unmatched"}',a.id);
+ const before=[sent.length,calls.length],view=s.conversation(phone,true);
+ assert.match(view.followupHint,/英语/);
+ assert.equal(view.customer.pending_manual,1);assert.equal(view.customer.last_manual_at,null);
+ assert.equal(db.prepare('SELECT intent FROM messages WHERE id=?').get(a.id).intent,'');
+ advance(1000);await send('We will reply in English.',phone,false,{outgoing:true});
+ const done=s.conversation(phone,true);
+ assert.ok(done.customer.last_manual_at);assert.equal(done.customer.pending_manual,0);
+ assert.equal(done.followupHint,undefined);assert.deepEqual([sent.length,calls.length],before);
+});
 test('a paused status report preserves the operator, uses no AI and replays without a sales file',async t=>{
  const {s,send,learning,record,calls,sent,advance}=harness(t);
  await send('I need technical support',phone,false);
@@ -424,6 +472,7 @@ test('a paused status report preserves the operator, uses no AI and replays with
  assert.equal(answer.state,'paused');assert.equal(answer.intent,'Support');assert.equal(answer.reply,'');
  const trace=JSON.parse(answer.decision_trace);
  assert.equal(trace.kind,'handoff_context');assert.equal(trace.context,'symptom');
+ assert.match(s.conversation(phone,true).followupHint,/设备还是技术人员/);
  assert.doesNotMatch(answer.decision_trace,/technical support|Private Customer|123456789/i);
  assert.equal(s.contactRow(phone).intent,'OEM/ODM');assert.equal(s.contactRow(phone).intent_manual,1);
  assert.equal(s.contactRow(phone).paused,1);
@@ -494,7 +543,7 @@ test('a missing legacy ad mode is recovered only after a delivered, unexpired an
 test('a burst of image albums retains the original support request across short diagnostic captions',async t=>{
  const {DatabaseSync}=require('node:sqlite');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'image-context-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const file=path.join(dir,'test.sqlite'),{send,advance,calls,sent}=harness(t,{file}),db=new DatabaseSync(file);
+ const file=path.join(dir,'test.sqlite'),{s,send,advance,calls,sent}=harness(t,{file}),db=new DatabaseSync(file);
  t.after(()=>db.close());
  const start=await send('I need technical support',phone,false);
  const counts=[calls.length,sent.length];
@@ -509,6 +558,7 @@ test('a burst of image albums retains the original support request across short 
   const row=await send(body,phone,false);
   assert.equal(row.state,'paused');assert.equal(row.intent,'Support');
   assert.equal(JSON.parse(row.decision_trace).context,'equipment');
+  assert.match(s.conversation(phone,true).followupHint,/设备资料/);
   advance(10000);
  }
  assert.deepEqual([calls.length,sent.length],counts);

@@ -1,6 +1,15 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createNative,parse,jid}=require('../src/native.cjs');
+test('skip only the empty album container, never captions, media or unrelated unknown updates',()=>{
+ const row=message=>parse({key:{fromMe:false,id:'album',remoteJid:'123456789@s.whatsapp.net'},messageTimestamp:1800000000,message},{});
+ const albumMessage={expectedImageCount:3};
+ assert.equal(row({albumMessage}),null);
+ assert.equal(row({ephemeralMessage:{message:{albumMessage}}}),null);
+ assert.equal(row({albumMessage,conversation:'A note'}).text,'A note');
+ assert.equal(row({albumMessage,imageMessage:{caption:'label'}}).attachment.caption,'label');
+ assert.equal(row({locationMessage:{}}).id,'album');
+});
 test('native socket lifecycle and direct inbound messages',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'automsg-native-')),rows=[],calls=[],ev=new EventEmitter();
  const lib={useMultiFileAuthState:async()=>({state:{},saveCreds:async()=>{}}),default:()=>({ev,end(){},user:{id:'1'},sendMessage:async(to,payload)=>{calls.push({to,payload});return {key:{id:'out'}};},logout:async()=>{}}),qr:async()=>Buffer.from('qr'),DisconnectReason:{loggedOut:401}};

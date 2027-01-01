@@ -3,6 +3,15 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {createReception}=require('../src/whatsapp.cjs');
 const {validateNotification,payload}=require('../src/notifications.cjs');
 const {matchIntent,validateRules}=require('../src/rules.cjs');
+test('one line per consecutive photo group without losing captions or structured events',()=>{
+ const row=(id,body='')=>({id,phone:'123456789',body,received:1800000000000,attachment:'{"kind":"image"}'});
+ const msg={...row('a'),handoffMinutes:1,handoffCount:5,handoffRecords:[row('b'),row('c','Serial label'),row('d'),row('e')]};
+ assert.equal(payload(msg,'json').handoff_messages.length,5);
+ for(const text of [payload(msg,'dingtalk').text.content,payload(msg,'feishu').content.text]){
+  assert.match(text,/1–2．\[图片\] 2 张/);assert.match(text,/3．\[图片\] Serial label/);
+  assert.match(text,/4–5．\[图片\] 2 张/);assert.doesNotMatch(text,/非文本消息/);
+ }
+});
 test('all-keyword and exclusions rule',()=>{
  const rules=validateRules([{id:'r',intent:'wholesale',keywords:['camera','price'],exclusions:['repair'],reply:'Quantity?',mode:'all',priority:5}]);
  assert.equal(matchIntent('CAMERA price',rules).id,'r');assert.equal(matchIntent('camera',rules),null);assert.equal(matchIntent('camera price repair',rules),null);
