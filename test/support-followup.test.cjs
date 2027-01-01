@@ -16,14 +16,20 @@ test('support draft does not override other intents or new requests',()=>{
 test('simulation previews this one exception and leaves all other manual messages alone',()=>{
  const {simulate}=require('../src/reception-tools.cjs');
  const rules=[{id:'support',intent:'Support',mode:'contains',priority:1,receptionMode:'quick',handoff:true,keywords:['warranty'],reply:'WhatsApp support'}];
- const [,first,duplicate,unrelated]=simulate(rules,['warranty','He is not answering me','Ils ne répondent pas','Need a new password']);
+ const [,first]=simulate(rules,['warranty','He is not answering me']);
  assert.equal(first.state,'answered');
  assert.match(first.reply,/working hours/);
  assert.equal(first.deferred,true);
- assert.equal(duplicate.state,'cooldown');
- assert.equal(unrelated.state,'paused');
+ const [,prior,duplicate,related]=simulate(rules,['warranty','He is not answering me','Ils ne répondent pas','Need a new password']);
+ assert.equal(prior.state,'paused');assert.equal(prior.reply,'');
+ assert.equal(duplicate.language,'fr');assert.equal(duplicate.deferred,true);
+ assert.equal(related.state,'paused');assert.equal(related.intent,'Support');
  const repeated=simulate(rules,['warranty','He is not answering me','He is not answering me']);
- assert.equal(repeated[2].state,'cooldown');assert.equal(repeated[2].reply,'');
+ assert.equal(repeated.slice(1).filter(x=>x.reply).length,1);
+ for(const extra of ['It works now','STOP','I want a quote','Thanks','Maybe']){
+  const group=simulate(rules,['warranty','He is not answering me','My camera is still offline',extra,'JVS-X123']);
+  assert.ok(!group.slice(1).some(row=>row.reply||row.deferred),extra);
+ }
 });
 
 test('long support reports need technician context and must not answer mixed or resolved requests',()=>{

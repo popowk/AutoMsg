@@ -2,6 +2,7 @@
 const {statement,transaction,pendingStop}=require('./sql.cjs');
 const {deliver}=require('./media.cjs');
 const {supportFollowupPlan}=require('./support-followup.cjs');
+const {supportDetail}=require('./support-context.cjs');
 const {renderReply}=require('./reply-policy.cjs');
 const {routeIntent}=require('./intent-menu.cjs');
 const {faultReport}=require('./intent-evidence.cjs');
@@ -48,13 +49,16 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
  const received=id=>statement(db,'SELECT rowid AS seq,* FROM messages WHERE id=?').get(id);
  const systemHandoff=c=>c&&c.paused&&!c.intent_manual&&!c.opted_out&&c.takeover_at>c.automation_resumed_at&&['flow_complete','special_request'].includes(c.takeover_reason);
  const validAccount=(s,key)=>s?.enabled&&!s.archived&&s.kind==='native'&&s.phone===key;
- function uninterrupted(c,m){
+ function uninterrupted(c,m,checkTailSeparately=false){
   const canonical=digits(c.phone)||digits(c.phone_number)||'';
   const related=statement(db,"SELECT phone,opted_out,intent_manual FROM contacts WHERE phone=? OR (?<>'' AND (phone_number=? OR phone=?))").all(c.phone,canonical,canonical,canonical);
   for(const a of related){
    if(a.opted_out||a.intent_manual||pendingStop(db,a.phone))return false;
    if(statement(db,'SELECT 1 FROM outgoing WHERE phone=? AND (created>=? OR state IN (\'pending\',\'sending\')) LIMIT 1').get(a.phone,c.takeover_at-999))return false;
-   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND id<>? AND (state IN ('pending','sending') OR rowid>? OR received>? OR (auto_sent_at>? AND state='sent')) LIMIT 1").get(a.phone,m.id,m.seq,m.received,c.takeover_at+999))return false;
+   // Later inbound rows of this exact chat are checked individually below.
+   // Never relax staff, opt-out, manual classification or linked-number checks.
+   const separate=Number(checkTailSeparately&&a.phone===m.phone);
+   if(statement(db,"SELECT 1 FROM messages WHERE phone=? AND id<>? AND (?=0 OR rowid<=?) AND (state IN ('pending','sending') OR rowid>? OR received>? OR (auto_sent_at>? AND state='sent')) LIMIT 1").get(a.phone,m.id,separate,m.seq,m.seq,m.received,c.takeover_at+999))return false;
   }
   return true;
  }
@@ -76,24 +80,56 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
  function preceding(m){
   return statement(db,"SELECT rowid AS seq,* FROM messages WHERE phone=? AND rowid<? AND state IN ('sent','sending','uncertain','failed','interrupted') ORDER BY rowid DESC LIMIT 1").get(m.phone,m.seq);
  }
- function supportAllowed(c,m,anchor,s,clock){
+ function supportAllowed(c,m,anchor,s,clock,checkTailSeparately=false){
   return validAccount(s,s?.phone)&&systemHandoff(c)&&c.intent==='Support'&&
    m.ingested_at>=c.takeover_at&&m.received+999>=c.takeover_at&&m.received<=clock+999&&clock-m.received<86400000&&
    !m.attachment&&!m.quiet_ack&&safeParse(m.referral).type!=='ad'&&
    anchor?.intent==='Support'&&anchor.phone===m.phone&&anchor.seq<m.seq&&anchor.received<=m.received&&
    anchor.state==='sent'&&anchor.remote_id&&anchor.reply&&anchor.auto_sent_at&&Math.abs(anchor.auto_sent_at-c.takeover_at)<=1000&&
-   !supportReplyBlocked(m)&&uninterrupted(c,m);
+   !supportReplyBlocked(m)&&uninterrupted(c,m,checkTailSeparately);
  }
  function support(m,s,route,enqueue=false){
   const c=getContact(m.phone),clock=now(),anchor=preceding(m);
-  if(!supportAllowed(c,m,anchor,s,clock))return 'blocked';
+  const defer=enqueue&&clock<c?.takeover_at+wait;
+  if(!supportAllowed(c,m,anchor,s,clock,defer))return 'blocked';
   if(clock>=c.takeover_at+wait)return 'send';
   if(enqueue)statement(db,'INSERT OR REPLACE INTO correction_wait(phone,account,inbound,anchor,due,target,lang) VALUES(?,?,?,?,?,?,?)')
    .run(m.phone,s.phone,m.id,anchor.id,c.takeover_at+wait,'Support',route.language);
   return 'wait';
  }
+ // Only a live, queued support complaint can carry context. Preserve its
+ // inbound id and five-minute deadline across details, photos and restarts.
+ // Validate every later row, including messages processed in the same batch.
+ function tailContext(report,job,clock,current=null){
+  const tail=statement(db,"SELECT rowid AS seq,state,received,ingested_at,body,attachment,quiet_ack,referral,intent,reply,remote_id FROM messages WHERE phone=? AND rowid>? ORDER BY rowid LIMIT 21").all(report.phone,report.seq);
+  if(tail.length>20)return '';
+  let previous=report,context='support_no_reply';
+  for(const row of tail){
+   if(current&&row.seq>current.seq)break;
+   const processing=current&&row.seq===current.seq;
+   if(row.received<previous.received||row.received>Math.min(job.due,clock+999)||
+      row.ingested_at<previous.ingested_at||row.ingested_at>job.due||row.quiet_ack||row.reply||row.remote_id||
+      row.state!==(processing?'pending':'paused')||row.intent&&row.intent!=='Support'||safeParse(row.referral).type==='ad')return '';
+   context=supportDetail(row.body,row.attachment);
+   if(!context)return '';
+   previous=row;
+  }
+  return current&&previous.seq!==current.seq?'':context;
+ }
+ function extend(m,s){
+  const job=statement(db,"SELECT * FROM correction_wait WHERE phone=? AND target='Support'").get(m.phone);
+  if(!job||job.inbound===m.id)return null;
+  const report=received(job.inbound);
+  // An unrelated correction *to* Support keeps the strict old interruption policy.
+  if(!report||safeParse(report.decision_trace).kind!=='support_no_reply')return null;
+  const c=getContact(m.phone),clock=now();
+  const context=validAccount(s,job.account)&&systemHandoff(c)&&job.due===c.takeover_at+wait&&report.state==='paused'&&
+   supportAllowed(c,report,received(job.anchor),s,clock,true)&&tailContext(report,job,clock,m);
+  if(!context)cancel(m.phone);
+  return {context:context||''};
+ }
  function supportText(c,m,anchor,s,job,clock){
-  if(!supportAllowed(c,m,anchor,s,clock))return '';
+  if(!supportAllowed(c,m,anchor,s,clock,true)||!tailContext(m,job,clock))return '';
   const route=supportFollowupPlan(matcher(),m.body,{intent:c.intent,attachment:m.attachment,previousLanguage:c.language,clock});
   if(!route||route.language!==job.lang||route.rule.id!==safeParse(m.decision_trace).ruleId)return '';
   return renderReply(route.plan.reply,{name:c.name,phone:m.phone,fields:[]}).slice(0,4096);
@@ -116,13 +152,14 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
   if(stopped()||!validAccount(s,job.account)||!systemHandoff(c)||c.takeover_at+wait!==job.due||clock<job.due||
      clock>=job.due+60000||!m||m.phone!==job.phone||m.state!=='paused'||m.intent!==job.target||
      m.attachment||m.reply||m.remote_id||m.received>clock||clock-m.received>=86400000||
-     (s.nativeReceptionReady||s.nativeReady)?.()===false||!uninterrupted(c,m))return null;
+     (s.nativeReceptionReady||s.nativeReady)?.()===false)return null;
   const anchor=received(job.anchor);
   if(c.intent&&![anchor?.intent,job.target,'Human assistance'].includes(c.intent))return null;
   if(job.target==='Support'&&safeParse(m.decision_trace).kind==='support_no_reply'){
    const text=supportText(c,m,anchor,s,job,clock);
    return text.trim()?{m,anchor,text,s,supplement:true}:null;
   }
+  if(!uninterrupted(c,m))return null;
   const text=proposal(c,m,anchor,job.target,job.lang,clock);
   if(!text)return null;
   return {m,anchor,text,s};
@@ -178,6 +215,6 @@ function createCorrections(db,{getSettings,matcher,now,active,stopped,wake,notif
    running=false;active.delete(job.phone);if(!stopped())wake();finish();
   });
  }
- return {consider,support,poll,arm,cancel,pending:()=>!!timer||running,close:()=>clearTimeout(timer)};
+ return {consider,support,extend,poll,arm,cancel,pending:()=>!!timer||running,close:()=>clearTimeout(timer)};
 }
 module.exports={createCorrections,clearRequest,adStoreQuestion};

@@ -801,3 +801,89 @@ test('the queued support path uses the matching locale, never the sales reply or
   assert.equal(h.calls.length,0);
  }
 });
+
+
+const burstScenarios={
+ en:["He is not online yet","This is urgent","My camera is still offline","They replied. It works now","How much is the camera?"],
+ zh:["技术人员一直不理我","客户还在等我","摄像头还是连不上","已经回复了，问题解决了","我想买摄像头"],
+ es:["El técnico no está disponible","Mi cliente está esperando","La cámara no se conecta","Ya lo solucioné","Quiero comprar cámaras"],
+ fr:["Le technicien n’est pas en ligne","Mon client attend","Ma caméra ne fonctionne toujours pas","Le problème est résolu","Combien ça coûte ?"],
+ pt:["O técnico não está disponível","Meu cliente está esperando","A câmera continua offline","Já foi resolvido","Quero comprar câmeras"],
+ ar:["الفني غير متاح","العميل ينتظرني","الكاميرا لا تعمل","تم حل المشكلة","كم السعر؟"],
+ bn:["তিনি এখনও অনলাইনে নেই","খুব জরুরি","ক্যামেরা কাজ করছে না","সমস্যা সমাধান হয়েছে","দাম কত?"],
+ ne:["प्राविधिक उपलब्ध हुनुहुन्न","धेरै जरुरी छ","क्यामेरा अझै अफलाइन छ","समस्या समाधान भयो","कति पर्छ?"],
+ ms:["Juruteknik tak angkat telefon","Pelanggan saya sedang menunggu","Kamera saya tidak berfungsi","Masalah sudah selesai","Berapa harga?"],
+ id:["Teknisi belum online","Saya tidak punya banyak waktu","Kamera saya tidak bisa terhubung","Masalah sudah selesai","Harganya berapa?"],
+ vi:["Kỹ thuật viên chưa trả lời tôi","Tôi không có nhiều thời gian","Camera vẫn không kết nối được","Đã giải quyết xong","Giá bao nhiêu?"]
+};
+const supportCopy=require('../src/sales-templates.js').supportFollowupReplies;
+const photo=(caption='')=>({attachment:{kind:'image',mime:'image/jpeg',caption}});
+for(const [locale,[report,rush,detail,solved,sale]] of Object.entries(burstScenarios)){
+ test('unanswered support survives urgency, detail, a model and an album in '+locale,async t=>{
+  const h=harness(t,{enabled:false});
+  const first=await supportWait(h,report);
+  for(const [body,extra,why] of [[rush,{},'support_urgency'],[detail,{},'symptom'],['JVS-N47-AOR',{},'model_detail'],['',photo(),'support_photo'],['',photo(detail),'support_photo']]){
+   h.advance(5000);
+   const d=await h.send(body,phone,false,extra);
+   assert.equal(d.state,'paused');assert.equal(d.intent,'Support',body);
+   assert.equal(JSON.parse(d.decision_trace).context,why,body);
+  }
+  await tick(h,214999);assert.equal(h.sent.length,1);
+  await tick(h,1);assert.equal(h.sent.length,2);
+  assert.equal(h.sent[1].body,supportCopy[locale]);assert.ok(!h.sent[1].asset);
+  const c=h.s.conversation(phone);
+  assert.equal(c.inbound.find(x=>x.id===first.id).state,'sent');
+  assert.equal(c.inbound.filter(x=>x.state==='sent').length,2);
+  assert.equal(c.customer.intent,'Support');assert.ok(c.customer.paused);
+  h.advance(1000);assert.equal((await h.send('No reply yet',phone,false)).state,'cooldown');
+  await tick(h,300000);assert.equal(h.sent.length,2);assert.equal(h.calls.length,0);
+ });
+ test('resolved or switched support remains cancelled even after a new image in '+locale,async t=>{
+  for(const changed of [solved,sale]){
+   const h=harness(t,{enabled:false});await supportWait(h,report);
+   h.advance(8000);await h.send(rush,phone,false);
+   h.advance(1000);await h.send(changed,phone,false);
+   h.advance(1000);await h.send('',phone,false,photo());
+   await tick(h,230000);assert.equal(h.sent.length,1,changed);
+  }
+ });
+}
+test('same batch and timestamp only produce one supported follow-up, in the last explicit complaint language',async t=>{
+ const h=harness(t,{enabled:false});await h.send(fault,phone,false);
+ h.advance(10000);
+ h.s.enqueue(['No reply yet','技术员没回复','客户还在等我','JVS-X123'].map((text,i)=>({id:'batch'+i,from:phone,name:'Demo',timestamp:1800000010000,text})));
+ await tick(h,0);await tick(h,289999);assert.equal(h.sent.length,1);
+ await tick(h,1);assert.equal(h.sent.length,2);assert.equal(h.sent[1].body,supportCopy.zh);
+});
+test('the latest human or device reply always wins and follow-up details cannot initiate a report',async t=>{
+ for(const mode of ['no report','staff','manual','optout','ad','missing','voice','unrecognized','caption','silent history','mixed','other customer']){
+  const h=harness(t,{enabled:false});
+  if(mode==='no report'){await h.send(fault,phone,false);h.advance(60000);}
+  else await supportWait(h);
+  h.advance(20000);await h.send('My client is waiting',phone,false);
+  h.advance(200000);
+  if(mode==='staff')await h.send('I can help now',phone,false,{outgoing:true});
+  if(mode==='manual')h.s.pause(phone,true);
+  if(mode==='optout')await h.send('STOP',phone,false);
+  if(mode==='ad')await h.send('Urgent',phone,false,{referral:{type:'ad'}});
+  if(mode==='missing')await h.send('',phone,false);
+  if(mode==='voice')await h.send('',phone,false,{attachment:{kind:'audio',mime:'audio/ogg'}});
+  if(mode==='unrecognized')await h.send('Something else',phone,false);
+  if(mode==='caption')await h.send('',phone,false,photo('It works now'));
+  if(mode==='silent history')await h.send('My camera is still offline',phone,true);
+  if(mode==='mixed')await h.send('Still offline, can you give me the price?',phone,false);
+  if(mode==='other customer')await h.send('It works now',other,true);
+  h.advance(10000);await h.send('',phone,false,photo());
+  await tick(h,10000);await tick(h,310000);
+  assert.equal(h.sent.length,mode==='other customer'?2:1,mode);
+ }
+});
+test('later support details survive restarts without a new deadline or an extra reply',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'support-burst-')),file=path.join(dir,'db.sqlite');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const h=harness(t,{file,enabled:false});await supportWait(h);
+ h.advance(51000);await h.send("I'm with a client so I don't have much time",phone,false);h.s.close();
+ const r=harness(t,{file,enabled:false});await tick(r,299999);assert.equal(r.sent.length,0);
+ await tick(r,1);assert.equal(r.sent.length,1);assert.equal(r.sent[0].body,supportCopy.en);
+ r.s.close();const after=harness(t,{file,enabled:false});await tick(after,301000);assert.equal(after.sent.length,0);
+});
