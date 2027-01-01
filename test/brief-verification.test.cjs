@@ -15,6 +15,9 @@ test('eleven languages distinguish policies, real failures, store locations and 
 });
 test('a long brief retains the middle objective after redacting identifiers, without relaxing negations',()=>{
  const body='Intro. '+'A description of the available range. '.repeat(64)+'We hope to become an official national distributor. Contact us at sales@example.invalid or +12345678901. '+'Installation and product information. '.repeat(60)+'End.';
+ const {storeLocale}=require('../src/customer-context.cjs');
+ assert.equal(storeLocale('Showroom kataï, showroom kataï.'),'bn');
+ assert.equal(storeLocale('Showroom installation problem'),'');
  const clean=redact(body);assert.ok(Array.from(clean).length<=1800);
  assert.match(clean,/official national distributor/);assert.doesNotMatch(clean,/example\.invalid|12345678901/);
  assert.equal(explicitRequestRole('We do not want to be limited to retail. '+body+' Please send your technical support policy.'),'distributor');

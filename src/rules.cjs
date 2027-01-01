@@ -117,11 +117,12 @@ function dealerDisclaimer(message){
 // Applying for distribution rights is different from asking for the address
 // of a distributor or identifying oneself as an existing dealer.
 function distributorApplication(t){
- if(dealerDisclaimer(t)||declinesDealer.test(t))return false;
+ if(dealerDisclaimer(t))return false;
  if(dealerApplicationQuestion(t))return true;
  // Scope negation to the role. "We do not want to be limited to retail"
  // does not negate a subsequent application for distribution rights.
  t=t.replace(/\b[a-z]{10,12}\b/gu,word=>distributorTypo(word)?'distributor':word);
+ if(declinesDealer.test(t))return false;
  if(/(?:\b(?:become|becoming|be|apply as|apply to be|work as|register as)\s+(?:(?:an?|your|authorized|authorised|official|exclusive|local|regional|national|countrywide)\s+)*(?:distributor|dealer|reseller)\b|\b(?:distributorship|dealership)\s+(?:application|opportunity)\b|(?:想|希望|申请|如何|怎么)(?:成为|做|当)?(?:贵司|你们的)?(?:代理商|经销商)|ডিলার হতে চাই|পরিবেশক হতে চাই|^(?:我|我们)(?:想|希望|要)(?:在当地|在本地)?(?:经销|代理|分销)(?:你们的|贵司的?|贵公司的)(?:产品|摄像机|监控)[。！.! ]*$|डिलर बन्न|devenir (?:distributeur|revendeur)|ser distribuidor|menjadi (?:distributor|pengedar)|trở thành đại lý|أصبح موزع)/iu.test(t))return true;
  // Only an explicit agency application is a distribution request. An
  // existing agent, a vacancy, or a request to speak to one is insufficient.

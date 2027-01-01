@@ -7,7 +7,7 @@ const stores={
  fr:/^où (?:se trouve|est|trouver) (?:votre |le |un )?(?:magasin|showroom|revendeur)(?: le plus proche| local)?$/u,
  pt:/^onde (?:fica|está|encontro) (?:a |o |sua |seu )?(?:loja|showroom|revendedor)(?: mais próxim[oa]| local)?$/u,
  ar:/^(?:أين|اين|وين) (?:يوجد |يقع )?(?:أقرب |اقرب )?(?:معرض|متجر|وكيل|موزع)(?: لكم| محلي| قريب)?$/u,
- bn:/^(?:(?:আপনাদের|কাছের) )?(?:শো ?রুম|দোকান|ডিলার)(?:টি)? কোথা(?:য়|য়)(?: আছে)?$|^(?:i understand this[, ]+)?(?:(?:apnader |nearest )?(?:show ?room|shop|dealer) (?:kothay|kothai|kothae|katai|kothay ache))(?:[, ]+(?:show ?room|shop|dealer) (?:kothay|kothai|kothae|katai))?$/u,
+ bn:/^(?:(?:আপনাদের|কাছের) )?(?:শো ?রুম|দোকান|ডিলার)(?:টি)? কোথা(?:য়|য়)(?: আছে)?$|^(?:i understand this[, ]+)?(?:(?:apnader |nearest )?(?:show ?room|shop|dealer) (?:kothay|kothai|kothae|kata[iï]|kothay ache))(?:[, ]+(?:show ?room|shop|dealer) (?:kothay|kothai|kothae|kata[iï]))?$/u,
  ne:/^(?:(?:तपाईंको|नजिकको) )?(?:शोरुम|शोरूम|डिलर|पसल) (?:कहाँ|कहा)(?: छ)?$|^(?:najik ko |najikko )?(?:show ?room|pasal|dealer) (?:kata|kaha|kahaan)(?: cha| chha)?$/u,
  ms:/^(?:di mana|kat mana) (?:lokasi )?(?:bilik pameran|kedai|pengedar)(?: anda| terdekat| yang terdekat)?$/u,
  id:/^(?:di mana|dimana) (?:lokasi )?(?:ruang pamer|toko|distributor)(?: anda| terdekat| yang terdekat)?$/u,
